@@ -15,7 +15,7 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Optional, Tuple, Union
 
 from .app_permissions import SHARED_FILE_MODE
 
@@ -25,19 +25,57 @@ PathLike = Union[str, os.PathLike]
 MAX_DOCUMENT_BYTES = 65536
 
 
-def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_MODE) -> Path:
+def stack_file_owner(target: PathLike) -> Optional[Tuple[int, int]]:
+    """The owner a rewrite of ``target`` keeps: the file's own, else its folder's.
+
+    Composer runs as root in its container, and a rename leaves the new inode
+    owned by root, so the host's deploy user could no longer overwrite its own
+    ``compose.yml``. None when neither can be read.
+    """
+    target = Path(target)
+    for candidate in (target, target.parent):
+        try:
+            info = os.stat(candidate)
+        except OSError:
+            continue
+        return info.st_uid, info.st_gid
+    return None
+
+
+def keep_owner(file: Union[int, PathLike], owner: Optional[Tuple[int, int]]) -> None:
+    """Give ``file`` (a descriptor or a path) to ``owner``.
+
+    Only root may hand a file to another user; anyone else keeps the file as
+    theirs, which is already the owner when they own the stack.
+    """
+    if owner is None:
+        return
+    try:
+        if isinstance(file, int):
+            os.fchown(file, *owner)
+        else:
+            os.chown(file, *owner)
+    except (OSError, AttributeError, NotImplementedError):
+        pass
+
+
+def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_MODE,
+                       stack_owned: bool = False) -> Path:
     """Write ``data`` to a fresh random temp file beside ``path``, then rename it over.
 
     The rename replaces whatever ``path`` was, a planted symlink included,
-    without following it.
+    without following it. ``stack_owned`` keeps a host stack file's owner
+    (see :func:`stack_file_owner`).
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    owner = stack_file_owner(target) if stack_owned else None
     descriptor, temporary = tempfile.mkstemp(
         dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
     )
     try:
         os.fchmod(descriptor, mode)
+        keep_owner(descriptor, owner)
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(data)
             stream.flush()
@@ -52,8 +90,9 @@ def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_M
     return target
 
 
-def atomic_write_text(path: PathLike, text: str, *, mode: int = SHARED_FILE_MODE) -> Path:
-    return atomic_write_bytes(path, text.encode("utf-8"), mode=mode)
+def atomic_write_text(path: PathLike, text: str, *, mode: int = SHARED_FILE_MODE,
+                      stack_owned: bool = False) -> Path:
+    return atomic_write_bytes(path, text.encode("utf-8"), mode=mode, stack_owned=stack_owned)
 
 
 def atomic_write_json(path: PathLike, payload: Any, *, sort_keys: bool = True,

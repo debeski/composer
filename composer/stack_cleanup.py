@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
+from . import safe_files
 from .proxy_cleanup import (
     PROXY_ROUTE_FILES,
     inspect_legacy_proxy_routes,
@@ -178,7 +179,9 @@ def _stage_candidate(source: Path, contents: str) -> Path:
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
-        path.chmod(stat.S_IMODE(source.stat().st_mode))
+        original = source.stat()
+        path.chmod(stat.S_IMODE(original.st_mode))
+        safe_files.keep_owner(path, (original.st_uid, original.st_gid))
     except Exception:
         path.rename(path.with_name(f"{path.name}.failed"))
         raise

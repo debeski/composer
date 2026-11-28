@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
+from . import safe_files
 from .constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
 from .registry_login import KEYS as REGISTRY_LOGIN_KEYS, REGISTRY_ROLES as REGISTRY_LOGIN_ROLES
 from .stack_lifecycle import APPLY_COMMAND
@@ -1084,13 +1085,15 @@ def _atomic_write(path: Path, contents: str):
     from .stack_schema import line_ending
 
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    mode = stat.S_IMODE(path.stat().st_mode)
+    original = path.stat()
+    mode = stat.S_IMODE(original.st_mode)
     # The file's own line endings: a CRLF compose.yml stays CRLF.
     with temporary.open("w", encoding="utf-8", newline=line_ending(path)) as stream:
         stream.write(contents)
         stream.flush()
         os.fsync(stream.fileno())
     temporary.chmod(mode)
+    safe_files.keep_owner(temporary, (original.st_uid, original.st_gid))
     os.replace(temporary, path)
 
 

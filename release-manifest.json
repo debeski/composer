@@ -1,17 +1,11 @@
 {
   "schema_version": 1,
-  "version": "1.11.0",
-  "summary": "Composer 1.11 is a fix and security line, paired with DjangoLux 1.17. check and check --fix name the real way out of an old stack, re-stamp every schema stamp, fail on a missing worker or secrets file, keep line endings, and finish the job: dropped services are removed, changed ones recreated and health-checked. A plain check now changes nothing on a stack that never started. Deploys wait until every container stays healthy, keep the proxy up on failure, name the service that really crashed, and refuse an older image, also after a host move. Deploys and check --fix take one lock, and a stray .env can no longer replace .secrets/.env. check --fix adds the headers that stop an uploaded file from running as the site, and Composer reads the files the app writes and the maintenance folder defensively. Redis moves to crash-safe snapshots. The agent no longer reads other containers' secrets. Composer pins its own image to a digest its release job signs and never moves it backwards. From 1.11.0b1, update with ./start.sh agent update.",
+  "version": "1.11.1b1",
+  "summary": "A fix to Composer 1.11.0. Composer runs as root in its container, and every rewrite of compose.yml (the Composer pin from ./start.sh update self or agent update, the resident block and obsolete services from check --fix), .composer-image and .composer-channel left the file owned by root, so the host's deploy user could no longer overwrite its own compose.yml and the next deploy failed. Each rewrite now keeps the file's owner, or for a new file its folder's.",
   "highlights": [
-    "Security: check --fix adds the /media/ headers that keep uploaded HTML and SVG from running as the site.",
-    "Request files, the relay folder and the maintenance override are read without following links, with size caps.",
-    "Deploys and check --fix take one lock; a stray .env no longer shadows .secrets/.env (wrapper 8).",
-    "The downgrade guard holds after a host move; a failed deploy names the service that really crashed.",
-    "A plain check creates nothing on a never-started stack; fresh non-root installs start after it.",
-    "check --fix finishes the job: removes dropped services, recreates changed ones, health-checks them.",
-    "Redis switches to crash-safe snapshots; the agent no longer reads container secrets.",
-    "Composer pins its own image to a signed digest; updates verify it and never move back.",
-    "Pairs with DjangoLux 1.17; run ./start.sh check --fix after updating. From 1.11.0b1, use ./start.sh agent update."
+    "Rewrites of compose.yml, .composer-image and .composer-channel keep the host owner; a deploy user can overwrite them again.",
+    "A stack already hit needs one chown of its compose.yml back to the deploy user; later updates and check --fix keep it.",
+    "No stack, wrapper or DjangoLux changes: works with DjangoLux 1.17."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.0"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.1b1"
 }

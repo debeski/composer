@@ -30,6 +30,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from . import safe_files
+
 STABLE = "stable"
 BETA = "beta"
 CHANNELS = (STABLE, BETA)
@@ -77,10 +79,7 @@ def write_channel(channel, project_dir=".") -> Path:
     channel = normalize_channel(channel)
     path = channel_file(project_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(channel + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-    return path
+    return safe_files.atomic_write_text(path, channel + "\n", mode=0o644, stack_owned=True)
 
 
 def image_for_channel(channel) -> str:
