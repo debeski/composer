@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "version": "1.11.1b1",
+  "version": "1.11.1",
   "summary": "A fix to Composer 1.11.0. Composer runs as root in its container, and every rewrite of compose.yml (the Composer pin from ./start.sh update self or agent update, the resident block and obsolete services from check --fix), .composer-image and .composer-channel left the file owned by root, so the host's deploy user could no longer overwrite its own compose.yml and the next deploy failed. Each rewrite now keeps the file's owner, or for a new file its folder's.",
   "highlights": [
     "Rewrites of compose.yml, .composer-image and .composer-channel keep the host owner; a deploy user can overwrite them again.",
     "A stack already hit needs one chown of its compose.yml back to the deploy user; later updates and check --fix keep it.",
     "No stack, wrapper or DjangoLux changes: works with DjangoLux 1.17."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.1b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.1"
 }

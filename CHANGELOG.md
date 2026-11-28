@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.11.1
+
+- **Stable 1.11.1 (fix)**: Promote the published and accepted 1.11.1b1. Rewrites of `compose.yml` (the Composer pin from `update self` / `agent update`, the resident block, `check --fix` renames), `.composer-image` and `.composer-channel` keep the host owner (`safe_files.stack_file_owner` / `keep_owner`), so a deploy user can overwrite them again after Composer, which runs as root, edits them. A stack already hit needs one `chown` of `compose.yml` back to the deploy user. No stack, wrapper or DjangoLux changes; pairs with DjangoLux 1.17.
+
 ## v1.11.1b1
 
 - **Stack File Rewrites Keep The Host Owner**: Composer runs as root in its container, and `agent_installer._atomic_write` (the Composer pin from `update self` / `agent update`, the resident block and every other `check --fix` rename of `compose.yml`), `stack_cleanup._stage_candidate` (obsolete services), `image_pin.write_lock` (`.composer-image`) and `channel_config.write_channel` (`.composer-channel`) renamed a root-owned temp file over the original, so a host deploy user could no longer overwrite its own `compose.yml` (an Eldorado `deploy-prod` failed at the recipe copy with `Permission denied` after `check --fix`). New `safe_files.stack_file_owner` / `keep_owner` and `atomic_write_bytes(..., stack_owned=True)` give the temp file the original's `st_uid`/`st_gid` (a new file its folder's) before the rename, as `wrappers.install_wrapper` already did; a run that may not `chown` keeps the file as its own and does not fail. Runtime-volume writes are unchanged. A stack already hit needs one `chown` of `compose.yml` back to the deploy user.
