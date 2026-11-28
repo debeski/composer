@@ -81,7 +81,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    archived under `.xclude/composer-check/` first (the secrets file excepted: only
    its stamp changes, see [stamps](stack-migrations.md#stamps)). A rewritten file
    keeps its line endings, so a CRLF `compose.yml` stays CRLF and a CR-only file stays
-   CR. While a stack file mixes endings ([`line-endings`](#line-endings)), no repair
+   CR, and its owner, also when the repair replaces it by rename. While a stack file mixes endings ([`line-endings`](#line-endings)), no repair
    that writes a stack file runs. A file Composer cannot write stops the repair before
    anything is validated, archived or written, with a message naming the file and the
    `chmod`/`chown` that fixes it; the repairs that replace a Compose or proxy file by

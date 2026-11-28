@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.11.1b1
+
+- **Stack File Rewrites Keep The Host Owner**: Composer runs as root in its container, and `agent_installer._atomic_write` (the Composer pin from `update self` / `agent update`, the resident block and every other `check --fix` rename of `compose.yml`), `stack_cleanup._stage_candidate` (obsolete services), `image_pin.write_lock` (`.composer-image`) and `channel_config.write_channel` (`.composer-channel`) renamed a root-owned temp file over the original, so a host deploy user could no longer overwrite its own `compose.yml` (an Eldorado `deploy-prod` failed at the recipe copy with `Permission denied` after `check --fix`). New `safe_files.stack_file_owner` / `keep_owner` and `atomic_write_bytes(..., stack_owned=True)` give the temp file the original's `st_uid`/`st_gid` (a new file its folder's) before the rename, as `wrappers.install_wrapper` already did; a run that may not `chown` keeps the file as its own and does not fail. Runtime-volume writes are unchanged. A stack already hit needs one `chown` of `compose.yml` back to the deploy user.
+
 ## v1.11.0
 
 - **Stable 1.11.0 For DjangoLux 1.17.0 (fix line, security)**: Promote the published and accepted 1.11.0b3, which includes 1.11.0b1 and b2. The resident pair is pinned to a Sigstore-signed digest (`.composer-image`, wrapper 8), the executor serves Docker reads (`docker-socket-proxy` removed), and every break-it round 1 and 2 finding is fixed: `check --fix` adds the `/media/` serving headers and the maintenance-page CSP, request, relay and maintenance files are opened without following links, the downgrade guard holds across restored volumes, one lock covers deploys and `check --fix`, failed deploys name the failing service, and `./start.sh` asks for `ADMIN_PASS` before a stack's first deploy at a terminal. No changes from the beta.

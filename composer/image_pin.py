@@ -165,7 +165,7 @@ def lock_state(project_dir=".") -> "tuple[str, Optional[Pin]]":
 
 def write_lock(pin: Pin, project_dir=".") -> Path:
     path = lock_file(project_dir)
-    atomic_write_text(path, pin.ref + "\n", mode=0o644)
+    atomic_write_text(path, pin.ref + "\n", mode=0o644, stack_owned=True)
     return path
 
 
