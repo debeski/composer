@@ -44,7 +44,7 @@ IMAGE_AND_COMPOSER = f"{IMAGE_UPDATE},{COMPOSER_UPDATE}"
 
 #: The first DjangoLux that reads a list (``image``, ``image,composer``); older
 #: ones read it as ``none``. ``check --fix`` offers the lists only from here on.
-PATH_LIST_DJANGOLUX = (1, 17, 1)
+PATH_LIST_DJANGOLUX = (1, 18, 0)
 #: The first Composer whose resident pair reads a list.
 PATH_LIST_COMPOSER = "1.12.0b2"
 

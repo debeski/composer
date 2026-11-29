@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "version": "1.12.0b2",
-  "summary": "Second beta of Composer 1.12: image-only update policies, dormant until DjangoLux 1.17.1. DLUX_UPDATE_POLICY takes a comma list of the update paths it allows (inline, image, composer), so image or image,composer gives a deployment only its developer's built images. The resident pair enforces lists. check --fix offers them only once the running DjangoLux and the resident pair read them, and check warns when an older reader would read one as none. Also everything in 1.12.0b1: the optional post-deploy check.",
+  "summary": "Second beta of Composer 1.12: image-only update policies, dormant until DjangoLux 1.18.0. DLUX_UPDATE_POLICY takes a comma list of the update paths it allows (inline, image, composer), so image or image,composer gives a deployment only its developer's built images. The resident pair enforces lists. check --fix offers them only once the running DjangoLux and the resident pair read them, and check warns when an older reader would read one as none. Also everything in 1.12.0b1: the optional post-deploy check.",
   "highlights": [
     "DLUX_UPDATE_POLICY=image or image,composer: application images (and Composer) only, no inline DjangoLux updates.",
     "Fails closed: DjangoLux 1.17.0 and Composer before 1.12.0b2 read a list as none, and check names them.",
-    "check --fix offers the new values only when DjangoLux 1.17.1+ and the resident pair 1.12.0b2+ run; until then it is unchanged.",
+    "check --fix offers the new values only when DjangoLux 1.18.0+ and the resident pair 1.12.0b2+ run; until then it is unchanged.",
     "The update-policy question also takes the value's name (all, inline, none, image,composer, image).",
     "From 1.12.0b1: --post-check / --post-check-fix / COMPOSER_POST_CHECK, exit 3 when the check fails.",
     "No stack, wrapper or scaffold changes."

@@ -51,7 +51,7 @@ canonical form, and DjangoLux warns when that differs from its own.
 Only `all`, `inline` and `none` exist for DjangoLux 1.17.0 and Composer 1.11 and
 1.12.0b1, which read any other value, a list of all three paths included, as
 `none`. The policy fails closed: a reader that does not know a list refuses every
-update instead of allowing one. A list needs DjangoLux 1.17.1 or later, and a
+update instead of allowing one. A list needs DjangoLux 1.18.0 or later, and a
 resident pair on Composer 1.12.0b2 or later (`./start.sh agent update`).
 
 - At a terminal, `check --fix` offers `image,composer` and `image` only when the
