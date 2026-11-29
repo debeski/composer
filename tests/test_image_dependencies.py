@@ -45,3 +45,21 @@ class ImageDependencyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DebianRefreshTests(unittest.TestCase):
+    """A release never ships a cached Debian upgrade that predates a security fix."""
+
+    def test_the_upgrade_step_reads_the_refresh_argument(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        declared = dockerfile.index('ARG DEBIAN_REFRESH=""')
+        upgrade = dockerfile.index("apt-get -y upgrade")
+        self.assertLess(declared, upgrade)
+        self.assertIn("${DEBIAN_REFRESH:-", dockerfile[declared:upgrade])
+
+    def test_both_release_builds_pass_the_run_id(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("DEBIAN_REFRESH=${{ github.run_id }}"), 2)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("DEBIAN_REFRESH", ci)
+

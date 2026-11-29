@@ -3,8 +3,12 @@ FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87
 WORKDIR /app
 ENV PYTHONPATH=/app
 
-# `upgrade` pulls the Debian security fixes published after the base image.
-RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
+# `upgrade` pulls the Debian security fixes published after the base image. A
+# release build passes DEBIAN_REFRESH (its run id), so every step below runs again
+# instead of reusing a cached layer that predates a fix; CI leaves it unset.
+ARG DEBIAN_REFRESH=""
+RUN echo "Debian refresh: ${DEBIAN_REFRESH:-cached layers allowed}" && \
+    apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
