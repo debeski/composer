@@ -1,13 +1,12 @@
 {
   "schema_version": 1,
-  "version": "1.11.2",
-  "summary": "A fix to Composer 1.11.1: one way to write a stack's files, and the repair for files 1.11.0 left owned by root. Every stack file Composer writes in the project folder (Compose files, proxy configs, .composer-image, .composer-channel, the deploy record) is rewritten in place, so it keeps its owner, group, mode, ACLs and hard links although Composer runs as root. The wrappers and the secrets file are replaced by rename, the secrets file always 0600; new files and archives take the folder's owner. check reports stack files owned by root in a folder root does not own, and check --fix gives them back, so moving off 1.11.0 needs no chown by hand.",
+  "version": "1.11.3b1",
+  "summary": "A fix to Composer 1.11.2 that brings check --fix back in line with DjangoLux's scaffold. Moving a stack off its bind-mounted maintenance page now serves the page and its assets with their Content-Security-Policy in the same step. A new admin-pass-default finding reports Compose files that still pass ADMIN_PASS with the default admin, and check --fix drops that default without reading or changing the secrets file.",
   "highlights": [
-    "Stack files are rewritten in place: owner, group, mode, ACLs and hard links stay as they were.",
-    "The wrappers and the secrets file are replaced by rename; the secrets file is always 0600 and never half written.",
-    "Archives under .xclude/ and new files take the project folder's owner, so a deploy user can move or restore them.",
-    "New check finding stack-file-owner; check --fix gives root-owned stack files back to the folder's owner.",
-    "From 1.11.0: run ./start.sh agent update (or update self), then ./start.sh check --fix. No stack, wrapper or DjangoLux changes."
+    "The schema-3 maintenance migration writes the page's Content-Security-Policy on the asset route and the 502/503/504 page (Caddy and nginx).",
+    "New check finding admin-pass-default; check --fix rewrites ${ADMIN_PASS:-admin} to ${ADMIN_PASS:-}, as DjangoLux's scaffold passes it.",
+    "The secrets file is not read or changed; services are recreated only when it leaves ADMIN_PASS out or empty.",
+    "No wrapper or DjangoLux changes: works with DjangoLux 1.17."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.3b1"
 }

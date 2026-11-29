@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.11.3b1
 
 - **Schema-3 Migration Writes The Maintenance CSP**: `maintenance_migration.caddy_asset_block` and `NGINX_ASSET_LOCATION` carry `Content-Security-Policy` (`MAINTENANCE_CSP`, moved here from `media_migration`, which imports it), and `migrate_caddyfile` / `migrate_nginx` add it to the 502/503/504 page too, so a stack moved off `.proxy/maintenance.html` gets DjangoLux's scaffold blocks in one step instead of a later `stored-files` repair. `DjangoLuxScaffoldTests` compares the Caddy route and both nginx locations with the scaffold again.
 - **`admin-pass-default` Check And Repair**: new `composer.admin_pass_env`; `check` WARNs when a Compose file still passes `ADMIN_PASS: ${ADMIN_PASS:-admin}` (web and celery at stack schema 4, and the `worker` the schema-5 migration copies from celery), and `check --fix` rewrites only that default to `${ADMIN_PASS:-}`, as DjangoLux's scaffold passes it, archiving the original under `.xclude/composer-check/<UTC>/admin-pass/`. The secrets file is not read or changed; the services are recreated only when it leaves `ADMIN_PASS` out or empty. The Operations preview lists the diff, and a repaired finding leaves the re-check report.
