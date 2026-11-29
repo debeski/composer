@@ -437,7 +437,10 @@ off unless asked for.
   image update from the panel) ignore the variable.
 
 A pipeline whose deploy step runs one command on the server puts the flag in it,
-for example `./start.sh update --post-check` as the step's start command.
+for example `./start.sh update --post-check` as the step's start command. The flags
+need Composer 1.12: an older deployer refuses them (exit `2`, nothing deployed),
+while it ignores the variable and deploys without a check, so a pipeline that must
+not pass unchecked uses the flag.
 
 ### Exit status
 
