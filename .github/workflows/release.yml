@@ -131,6 +131,10 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE }}:ci-test
+          # A fresh Debian upgrade on every release; the push below passes the
+          # same value, so it reuses these layers.
+          build-args: |
+            DEBIAN_REFRESH=${{ github.run_id }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -163,6 +167,7 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ github.ref_name }}
           build-args: |
             COMPOSER_RELEASE_MANIFEST=${{ steps.manifest.outputs.label }}
+            DEBIAN_REFRESH=${{ github.run_id }}
           labels: |
             org.opencontainers.image.version=${{ needs.classify.outputs.version }}
           cache-from: type=gha

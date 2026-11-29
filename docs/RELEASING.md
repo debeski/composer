@@ -193,7 +193,12 @@ trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-cod
   --ignorefile .trivyignore debeski/composer:vX.Y.Z
 ```
 
-It is a manual step: neither workflow runs Trivy. `.trivyignore` lists the findings
+It is a manual step: neither workflow runs Trivy. The release build passes its run id
+as `DEBIAN_REFRESH`, so the image's `apt-get -y upgrade` and every step after it run
+again on each release instead of coming from the build cache: a published image
+carries the Debian fixes of its release day. CI keeps its cache, so a CI image can
+lag; scan the published `:vX.Y.Z` (`--platform linux/amd64`) or a `--no-cache` local
+build. `.trivyignore` lists the findings
 accepted for now, each with its reason and an expiry date (`exp:`). After that date
 the gate fails on it again, and the finding is rechecked: drop the entry once Docker
 ships a fixed plugin, or renew it with the reason still true.
