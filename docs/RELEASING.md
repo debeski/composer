@@ -59,6 +59,20 @@ changelog records which versions each release moves to.
 
    The unit suite runs the same gate whenever a sibling DjangoLux checkout is present
    (`DLUX_CHECKOUT` picks it).
+
+   Then run the whole suite with the paired DjangoLux checkout beside this one
+   (`~/Desktop/depy/pkg-django-lux/main`), using its interpreter:
+
+   ```bash
+   ../../pkg-django-lux/main/.venv/bin/python -m unittest discover -s tests
+   ```
+
+   CI has no DjangoLux checkout, so it skips every comparison with the scaffold (the
+   `DjangoLuxScaffoldTests` classes and the like: the maintenance asset route, the
+   nginx locations, the migrated worker, the `ADMIN_PASS` default). Most of them read
+   `pkg-django-lux/main`, so run them while it holds the paired DjangoLux. They compare
+   what `check --fix` produces with the scaffold, so a failure there is drift to fix in
+   the same paired release: no paired beta is tagged while one fails.
 6. Tag and push:
 
    ```bash

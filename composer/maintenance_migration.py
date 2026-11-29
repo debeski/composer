@@ -48,13 +48,18 @@ NGINX_TEMPLATE = Path(".proxy") / "default.conf.template"
 LEGACY_PAGE = Path(".proxy") / "maintenance.html"
 
 RUNTIME_PAGE_DIR = "/opt/dlux-runtime/proxy/maintenance"
+#: The maintenance page and its assets run only their own files.
+MAINTENANCE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
 # The page move is the only change in stack schema 3, so a migrated stack that was
 # stamped 2 is fully schema 3 and is restamped; an unstamped stack stays unstamped.
 LEGACY_SCHEMA = 2
 TARGET_SCHEMA = 3
 _LEGACY_MOUNT = re.compile(r"^[ \t]*#?[ \t]*-[ \t]*\./\.proxy/maintenance\.html:[^\n]*\n", re.M)
 _CADDY_LEGACY_ROOT = "root * /usr/share/caddy/maintenance"
-_CADDY_LEGACY_REWRITE = "rewrite * /maintenance.html"
+_CADDY_LEGACY_REWRITE = re.compile(r"^([ \t]*)rewrite \* /maintenance\.html\b([^\n]*)\n", re.M)
 _CADDY_LOG_HANDLE = re.compile(r"^([ \t]*)handle /_update/log\.txt \{\n(?:.*\n)*?\1\}\n", re.M)
 _NGINX_LEGACY_LOCATION = re.compile(
     r"location = /dlux-maintenance\.html \{\n[ \t]*root /usr/share/nginx/html;\n", re.M
@@ -71,6 +76,7 @@ def caddy_asset_block(indent: str) -> str:
         "\troot * /opt/dlux-runtime/proxy",
         "\turi strip_prefix /_dlux",
         '\theader Cache-Control "no-store"',
+        f'\theader Content-Security-Policy "{MAINTENANCE_CSP}"',
         "\tfile_server",
         "}",
     ]
@@ -81,6 +87,7 @@ NGINX_ASSET_LOCATION = (
     "    location ^~ /_dlux/maintenance/ {\n"
     f"        alias {RUNTIME_PAGE_DIR}/;\n"
     '        add_header Cache-Control "no-store";\n'
+    f'        add_header Content-Security-Policy "{MAINTENANCE_CSP}";\n'
     "    }\n\n"
 )
 
@@ -112,13 +119,32 @@ def migrate_caddyfile(contents: str) -> str:
         contents[: match.end()] + "\n" + caddy_asset_block(match.group(1)) + contents[match.end():]
     )
     updated = updated.replace(_CADDY_LEGACY_ROOT, f"root * {RUNTIME_PAGE_DIR}", 1)
-    return updated.replace(_CADDY_LEGACY_REWRITE, "rewrite * /index.html", 1)
+    errors = updated.find("handle_errors {")
+    csp = "" if errors >= 0 and "Content-Security-Policy" in updated[errors:] else (
+        '{indent}header Content-Security-Policy "' + MAINTENANCE_CSP + '"\n'
+    )
+    return _CADDY_LEGACY_REWRITE.sub(
+        lambda match: f"{match.group(1)}rewrite * /index.html{match.group(2)}\n"
+        + csp.format(indent=match.group(1)),
+        updated,
+        count=1,
+    )
 
 
 def migrate_nginx(contents: str) -> str:
-    updated = _NGINX_LEGACY_LOCATION.sub(
-        f"location = /dlux-maintenance.html {{\n        alias {RUNTIME_PAGE_DIR}/index.html;\n", contents, count=1
-    )
+    match = _NGINX_LEGACY_LOCATION.search(contents)
+    updated = contents
+    if match:
+        close = re.compile(r"^([ \t]*)\}[ \t]*\n", re.M).search(contents, match.end())
+        body = contents[match.end():close.start()] if close else ""
+        csp = "" if re.search(r"\bContent-Security-Policy\b", body, re.I) else (
+            f'        add_header Content-Security-Policy "{MAINTENANCE_CSP}" always;\n'
+        )
+        page = f"location = /dlux-maintenance.html {{\n        alias {RUNTIME_PAGE_DIR}/index.html;\n"
+        if close:
+            updated = contents[:match.start()] + page + body + csp + contents[close.start():]
+        else:
+            updated = contents[:match.start()] + page + contents[match.end():]
     marker = "    location = /_update/status.json {"
     if marker in updated and "/_dlux/maintenance/" not in updated:
         updated = updated.replace(marker, NGINX_ASSET_LOCATION + marker, 1)

@@ -33,6 +33,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
+from .maintenance_migration import MAINTENANCE_CSP
 from .stack_schema import (
     STAMPED_FILES,
     ensure_writable,
@@ -76,11 +77,6 @@ MEDIA_CSP = "default-src 'none'; sandbox"
 INLINE_MEDIA = ("avif", "bmp", "gif", "ico", "jpeg", "jpg", "pdf", "png", "webp")
 NOSNIFF, MEDIA_CSP_HEADER, DISPOSITION = "X-Content-Type-Options", "Content-Security-Policy", "Content-Disposition"
 MEDIA_HEADERS = (NOSNIFF, MEDIA_CSP_HEADER, DISPOSITION)
-#: The maintenance page and its assets run only their own files.
-MAINTENANCE_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
-    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
-)
 MAINTENANCE_GAP = "the maintenance page's Content-Security-Policy"
 CADDY_SNIPPET = "dlux_media_headers"
 

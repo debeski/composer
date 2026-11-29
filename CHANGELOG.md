@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.11.3b1
+
+- **Schema-3 Migration Writes The Maintenance CSP**: `maintenance_migration.caddy_asset_block` and `NGINX_ASSET_LOCATION` carry `Content-Security-Policy` (`MAINTENANCE_CSP`, moved here from `media_migration`, which imports it), and `migrate_caddyfile` / `migrate_nginx` add it to the 502/503/504 page too, so a stack moved off `.proxy/maintenance.html` gets DjangoLux's scaffold blocks in one step instead of a later `stored-files` repair. `DjangoLuxScaffoldTests` compares the Caddy route and both nginx locations with the scaffold again.
+- **`admin-pass-default` Check And Repair**: new `composer.admin_pass_env`; `check` WARNs when a Compose file still passes `ADMIN_PASS: ${ADMIN_PASS:-admin}` (web and celery at stack schema 4, and the `worker` the schema-5 migration copies from celery), and `check --fix` rewrites only that default to `${ADMIN_PASS:-}`, as DjangoLux's scaffold passes it, archiving the original under `.xclude/composer-check/<UTC>/admin-pass/`. The secrets file is not read or changed; the services are recreated only when it leaves `ADMIN_PASS` out or empty. The Operations preview lists the diff, and a repaired finding leaves the re-check report.
+- **Release Gate: The Suite Beside DjangoLux**: `docs/RELEASING.md` step 5 runs the whole suite with the paired DjangoLux checkout alongside before a paired beta, since CI skips every scaffold comparison; a failure there blocks the beta instead of being carried as a known failure.
+
 ## v1.11.2
 
 - **Stable 1.11.2 (fix)**: Promote the published and accepted 1.11.2b1: one way to write a stack file (in place, so owner, group, mode, ACLs and hard links stay; the wrappers and the secrets file by rename, the secrets file always 0600, refused where the owner cannot be kept), archives and new files owned like the project folder, and the `stack-file-owner` check whose `check --fix` gives back what 1.11.0 left root-owned. Accepted with a real 1.11.0 -> 1.11.2b1 `update self` by a deploy user on a Linux filesystem: the deploy user's `cp` over `compose.yml` failed before `check --fix` and succeeded after it, with no manual `chown`. No stack, wrapper or DjangoLux changes; pairs with DjangoLux 1.17.

@@ -220,6 +220,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_front_proxy_repair(launcher))
     repairs.extend(_relay_env_repair(launcher))
     repairs.extend(_update_policy_repair(launcher))
+    repairs.extend(_admin_pass_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
     repairs.extend(_worker_repair(launcher))
     repairs.extend(_celery_repair(launcher))
@@ -315,6 +316,27 @@ def _update_policy_repair(launcher):
         "files": outcome["files"],
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
+    }]
+
+
+
+def _admin_pass_repair(launcher):
+    """The old `admin` default dropped from ADMIN_PASS, which `check --fix` does."""
+    from . import admin_pass_env
+
+    try:
+        outcome = admin_pass_env.preview(".", launcher._maintenance_compose_files())
+    except Exception as exc:
+        return [{"name": "admin-pass-default", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "admin-pass-default",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "ADMIN_PASS is passed with no default, as DjangoLux's scaffold passes it; the secrets file is not "
+                "read or changed.",
     }]
 
 

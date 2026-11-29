@@ -74,8 +74,9 @@ Stacks generated before schema 3 serve `.proxy/maintenance.html` from a bind mou
 `check` reports that as a `maintenance-page` warning and `check --fix` (resident
 agent 1.7+) migrates it:
 
-1. it rewrites `.proxy/Caddyfile` / `.proxy/default.conf.template` and drops the
-   mount from compose;
+1. it rewrites `.proxy/Caddyfile` / `.proxy/default.conf.template` to serve the page
+   and its assets from the runtime volume with the Content-Security-Policy above, and
+   drops the mount from compose;
 2. it validates the new proxy config in a throwaway container before changing
    anything;
 3. it keeps a customised page as the `.proxy/maintenance/` override;

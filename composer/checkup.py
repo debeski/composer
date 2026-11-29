@@ -1428,6 +1428,31 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             manual="set ADMIN_PASS in the secrets file, or './start.sh run -m web createsuperuser'",
         )
 
+    def _check_admin_pass_default(self) -> Optional[Dict[str, Any]]:
+        """Does a Compose file still give ``ADMIN_PASS`` the default ``admin``? Reported only while one does."""
+        from . import admin_pass_env
+
+        try:
+            state = admin_pass_env.inspect(Path("."), self._maintenance_compose_files())
+        except (OSError, ValueError):
+            return None
+        if not state["files"]:
+            return None
+        files = state["files"]
+        receivers = [
+            "every service that merges x-environment" if name == admin_pass_env.SHARED_BLOCK else name
+            for name in state["services"]
+        ]
+        return _result(
+            WARN,
+            "admin-pass-default",
+            f"{', '.join(files)} pass{'es' if len(files) == 1 else ''} ADMIN_PASS to "
+            f"{stack_lifecycle.join(receivers)} with the default 'admin', so without ADMIN_PASS in the "
+            "secrets file they receive the published password. DjangoLux's scaffold passes it with no default.",
+            fix="Run 'composer check --fix': it drops the default and leaves the secrets file alone.",
+            manual=f"change ${{ADMIN_PASS:-admin}} to {admin_pass_env.VALUE} in {', '.join(files)}",
+        )
+
     def _check_postgres_password(self) -> Optional[Dict[str, Any]]:
         """Is the database password the published default ``admin_pass``? Reported only, never changed."""
         referenced, value, supplied = self._compose_value("POSTGRES_PASSWORD")
@@ -2432,7 +2457,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if registry_check is not None:
                 results.append(registry_check)
             results.append(self._check_update_policy())
-            for credential in (self._check_admin_pass(), self._check_postgres_password()):
+            for credential in (
+                self._check_admin_pass(), self._check_admin_pass_default(), self._check_postgres_password()
+            ):
                 if credential is not None:
                     results.append(credential)
             redis = self._check_redis_persistence()
@@ -2536,8 +2563,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "compose-config": self._check_compose_parses,
             "celery": self._check_celery,
             "admin-pass": self._check_admin_pass,
+            "admin-pass-default": self._check_admin_pass_default,
             "stack-file-owner": self._check_stack_owners,
         } if confirmed else {}
+        # Checks that report only while there is something to repair: no answer means repaired.
+        cleared = ("admin-pass-default",)
         wrappers_now = {entry["name"]: entry for entry in self._check_wrappers()} if confirmed else {}
         # The service whose removal leaves a check with nothing to report.
         subject = {"docker-proxy": "docker-socket-proxy", "celery": "celery"}
@@ -2557,7 +2587,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             rechecked = check()
             if rechecked is not None:
                 current.append(rechecked)
-            elif not (confirmed and name in subject and subject[name] not in set(self.services)):
+            elif not confirmed or not (
+                name in cleared or (name in subject and subject[name] not in set(self.services))
+            ):
                 current.append(result)
         results[:] = current
         if confirmed and self.services:
@@ -2905,6 +2937,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             update_policy_files = update_policy_env.preview(".", self._maintenance_compose_files())["files"]
         except (OSError, ValueError, StackCleanupError):
             update_policy_files = []
+        from . import admin_pass_env
+
+        try:
+            admin_pass_state = admin_pass_env.inspect(".", self._maintenance_compose_files())
+        except (OSError, ValueError):
+            admin_pass_state = {"files": [], "services": []}
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
             key: choices[key] for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY) if key in choices
@@ -2977,6 +3015,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             front_proxy_files=front_proxy_files,
             relay_env_files=relay_env_files,
             update_policy_files=update_policy_files,
+            admin_pass_files=admin_pass_state["files"],
+            admin_pass_services=admin_pass_state["services"],
             grant_access=grant_access,
             stamp_repair=stamp_repair,
             redis_files=redis_files,
@@ -3009,6 +3049,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_files
+            or admin_pass_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal")
         )
@@ -3020,7 +3061,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "legacy", "needs_hardening", "needs_agent_block_migration", "needs_updater_migration", "needs_install",
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
-        "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "redis_files",
+        "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "redis_files",
     )
 
     def _read_only_stack_files(self, extra=()) -> List[Path]:
@@ -3065,6 +3107,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         front_proxy_files = plan["front_proxy_files"]
         relay_env_files = plan["relay_env_files"]
         update_policy_files = plan["update_policy_files"]
+        admin_pass_files = plan.get("admin_pass_files") or []
         grant_access = plan["grant_access"]
         stamp_repair = plan["stamp_repair"]
         redis_files = plan["redis_files"]
@@ -3151,6 +3194,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 + ", ".join(update_policy_files) + "), so the resident pair enforces "
                 "the deployment update policy. The original is archived under .xclude/composer-check/; "
                 "run './start.sh' afterwards to recreate the services."
+            )
+        if admin_pass_files:
+            consequences.append(
+                "Drop the default 'admin' from ADMIN_PASS (" + ", ".join(admin_pass_files) + "), as DjangoLux's "
+                "scaffold passes it: without ADMIN_PASS in the secrets file the services then receive an empty "
+                "value instead of the published password. The secrets file is not read or changed; the original "
+                "is archived under .xclude/composer-check/."
             )
         if grant_access:
             consequences.append(
@@ -3486,6 +3536,21 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     ))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:update-policy", str(exc)))
+
+        if admin_pass_files:
+            from . import admin_pass_env
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                outcome = admin_pass_env.migrate(".", self._maintenance_compose_files())
+                if outcome["applied"]:
+                    fixes.append(_result(
+                        OK, "fix:admin-pass-default",
+                        "ADMIN_PASS is passed with no default, as DjangoLux's scaffold passes it: "
+                        + ", ".join(outcome["files"]) + ". Backup: " + outcome["backup_root"],
+                    ))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:admin-pass-default", str(exc)))
 
         if relay_env_files:
             from .stack_cleanup import StackCleanupError
@@ -4420,6 +4485,16 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate |= shared
         if get("update_policy_files") or "DLUX_UPDATE_POLICY" in choices:
             recreate |= shared | resident_pair
+        if get("admin_pass_files") and (
+            self.resolve_compose_value("${ADMIN_PASS:-admin}") != self.resolve_compose_value("${ADMIN_PASS:-}")
+        ):
+            from . import admin_pass_env
+
+            # The resolved value changes only when the secrets file leaves ADMIN_PASS out or empty.
+            carriers = set(get("admin_pass_services") or [])
+            if admin_pass_env.SHARED_BLOCK in carriers:
+                carriers |= self._shared_environment_services()
+            recreate |= carriers
         if get("needs_init_containers"):
             recreate |= {get("init_host") or "celery", "web"}
         if get("needs_dev_override_migration"):

@@ -600,8 +600,11 @@ class MaintenanceRepairPreviewTests(unittest.TestCase):
                 patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}):
             repairs, digest = _dry_run_repairs(self.launcher, SimpleNamespace(file=None))
         # The fixture's redis still keeps an append-only file, so the rewrite to snapshots is previewed too.
-        self.assertEqual([r["name"] for r in repairs],
-                         ["maintenance-page", "front-proxy", "relay-env", "update-policy", "redis-persistence"])
+        self.assertEqual([r["name"] for r in repairs], [
+            "maintenance-page", "front-proxy", "relay-env", "update-policy", "admin-pass-default", "redis-persistence",
+        ])
+        self.assertEqual(repairs[4]["files"], ["compose.yml"])
+        self.assertIn("-      ADMIN_PASS: ${ADMIN_PASS:-admin}\n+      ADMIN_PASS: ${ADMIN_PASS:-}\n", repairs[4]["diff"])
         self.assertEqual(repairs[0]["files"], [".proxy/Caddyfile", "compose.yml"])
         self.assertIn("/_dlux/maintenance/", repairs[0]["diff"])
         self.assertEqual(repairs[1]["files"], [".proxy/Caddyfile", "compose.yml"])

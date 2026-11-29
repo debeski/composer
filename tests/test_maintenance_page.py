@@ -98,6 +98,11 @@ class MigrationTransformTests(unittest.TestCase):
         self.assertIn("rewrite * /index.html", caddy2)
         self.assertIn(f"alias {mm.RUNTIME_PAGE_DIR}/index.html;", nginx2)
         self.assertIn("location ^~ /_dlux/maintenance/", nginx2)
+        csp = f'Content-Security-Policy "{mm.MAINTENANCE_CSP}"'
+        self.assertIn(f"\t\t\trewrite * /index.html\n\t\t\theader {csp}\n\t\t\tfile_server {{", caddy2)
+        self.assertEqual(caddy2.count(csp), 2, "the asset route and the 502/503/504 page")
+        self.assertIn(f"        internal;\n        add_header {csp} always;\n    }}", nginx2)
+        self.assertEqual(nginx2.count(csp), 2, "the asset location and the error page")
         self.assertNotIn("maintenance.html:", compose2)
         self.assertEqual(mm.migrate_nginx(nginx2), nginx2, "nginx migration is idempotent")
 
@@ -332,3 +337,15 @@ class DjangoLuxScaffoldTests(unittest.TestCase):
         text = caddyfile.read_text(encoding="utf-8")
         self.assertIn(mm.caddy_asset_block("\t\t"), text)
         self.assertIn(f"root * {mm.RUNTIME_PAGE_DIR}", text)
+
+    def test_the_scaffold_nginx_template_carries_the_same_locations(self):
+        template = DLUX_PROJECT / ".proxy" / "default.conf.template.tmpl"
+        if not template.is_file() or mm.is_legacy_nginx(template.read_text(encoding="utf-8")):
+            self.skipTest("No schema-3 DjangoLux checkout alongside")
+        text = template.read_text(encoding="utf-8")
+        self.assertIn(mm.NGINX_ASSET_LOCATION, text)
+        self.assertIn(
+            f"location = /dlux-maintenance.html {{\n        alias {mm.RUNTIME_PAGE_DIR}/index.html;\n        internal;\n"
+            f'        add_header Content-Security-Policy "{mm.MAINTENANCE_CSP}" always;\n    }}\n',
+            text,
+        )
