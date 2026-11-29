@@ -94,10 +94,11 @@ class FrontProxyQuestionTests(unittest.TestCase):
 
 
 class UpdatePolicyQuestionTests(unittest.TestCase):
-    def _ask(self, current, *answers):
+    def _ask(self, current, *answers, path_lists=False):
         from composer.guidance import ask_update_policy
 
-        return ask_update_policy(current, reader=_reader(*answers), stream=io.StringIO())
+        self.stream = io.StringIO()
+        return ask_update_policy(current, path_lists=path_lists, reader=_reader(*answers), stream=self.stream)
 
     def test_answers(self):
         self.assertEqual(self._ask("all", ""), "all")
@@ -105,6 +106,20 @@ class UpdatePolicyQuestionTests(unittest.TestCase):
         self.assertEqual(self._ask("all", "2"), "inline")
         self.assertEqual(self._ask("all", "3"), "none")
         self.assertIsNone(self._ask("all", "s"))
+        self.assertNotIn("] image", self.stream.getvalue(), "no image-only choice before DjangoLux reads it")
+
+    def test_the_value_names_answer_too(self):
+        self.assertEqual(self._ask("all", "inline"), "inline")
+        self.assertEqual(self._ask("all", "NONE"), "none")
+        self.assertIsNone(self._ask("all", "image", "image", "image"), "not offered, so not accepted")
+
+    def test_the_image_only_choices_when_every_reader_knows_them(self):
+        self.assertEqual(self._ask("all", "2", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("all", "3", path_lists=True), "image")
+        self.assertEqual(self._ask("all", "4", path_lists=True), "inline")
+        self.assertEqual(self._ask("all", "5", path_lists=True), "none")
+        self.assertEqual(self._ask("all", "image, composer", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("image", "", path_lists=True), "image")
 
 
 class RedisQuestionTests(unittest.TestCase):
@@ -180,7 +195,7 @@ class QuestionWiringTests(_Project):
         {"level": WARN, "name": "redis-persistence", "message": "append-only file"},
     ]
 
-    def _ask(self, *answers, results=None):
+    def _ask(self, *answers, results=None, older_readers=("DjangoLux 1.17.0",)):
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "caddy", "redis", "composer-agent", "composer-executor"]
         launcher.active_compose_files = ["compose.yml"]
@@ -189,7 +204,8 @@ class QuestionWiringTests(_Project):
         reader = _reader(*answers)
         with patch("composer.front_proxy.inspect", return_value=state), \
                 patch("composer.front_proxy.blocked_reason", return_value=""), \
-                patch.object(launcher, "build_compose_env", return_value={}):
+                patch.object(launcher, "build_compose_env", return_value={}), \
+                patch.object(launcher, "_policy_path_list_readers", return_value=list(older_readers)):
             launcher._ask_operator_questions(results or self.RESULTS, reader=reader, stream=io.StringIO())
         return launcher
 
@@ -199,6 +215,11 @@ class QuestionWiringTests(_Project):
         self.assertEqual(launcher._operator_choices, {"DLUX_FRONT_PROXY": "10.0.0.5", "redis": "keep"})
         self.assertEqual([entry["name"] for entry in launcher._skipped_questions], ["update-policy", "redis-persistence"])
         self.assertTrue(all(entry["command"].startswith("./start.sh") for entry in launcher._skipped_questions))
+
+    def test_the_image_only_choices_wait_for_readers_that_know_them(self):
+        self.assertEqual(self._ask("3", "3", "n")._operator_choices["DLUX_UPDATE_POLICY"], "none")
+        launcher = self._ask("3", "3", "n", older_readers=())
+        self.assertEqual(launcher._operator_choices["DLUX_UPDATE_POLICY"], "image")
 
     def test_a_policy_already_in_the_secrets_file_is_not_asked(self):
         (self.root / ".secrets" / ".env").write_text("DLUX_UPDATE_POLICY=inline\n", encoding="utf-8")

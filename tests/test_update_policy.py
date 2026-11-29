@@ -38,6 +38,51 @@ class PolicyValueTests(unittest.TestCase):
             self.assertFalse(update_policy.allows(update_policy.COMPOSER_UPDATE))
 
 
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "update_policy_cases.json").read_text(encoding="utf-8"))
+
+
+def legacy_reading(value):
+    """DjangoLux 1.17.0's and Composer 1.11's normalize: only all, inline and none exist."""
+    text = str(value).strip().lower()
+    return "all" if not text else text if text in ("all", "inline", "none") else "none"
+
+
+class ContractTests(unittest.TestCase):
+    """tests/fixtures/update_policy_cases.json: the cases DjangoLux's policy.py tests too."""
+
+    def test_every_case(self):
+        for case in FIXTURE["cases"]:
+            with self.subTest(value=case["value"]):
+                self.assertEqual(update_policy.normalize(case["value"]), (case["policy"], case["valid"]))
+                self.assertEqual(sorted(update_policy.parse(case["value"])[0]), sorted(case["allows"]))
+                with policy(case["value"]):
+                    for kind in update_policy.PATHS:
+                        self.assertEqual(update_policy.allows(kind), kind in case["allows"], kind)
+                self.assertEqual(legacy_reading(case["value"]), case["legacy"])
+                self.assertEqual(
+                    update_policy.needs_path_lists(case["value"]),
+                    case["valid"] and case["legacy"] != case["policy"],
+                )
+
+    def test_intersections(self):
+        for case in FIXTURE["intersections"]:
+            with self.subTest(case=case):
+                self.assertEqual(update_policy.intersect(case["first"], case["second"]), case["policy"])
+                self.assertEqual(update_policy.intersect(case["second"], case["first"]), case["policy"])
+
+    def test_the_refusal_names_the_canonical_value(self):
+        with policy("Composer, Image"):
+            self.assertIn("DLUX_UPDATE_POLICY=image,composer", update_policy.refusal(update_policy.INLINE_UPDATE))
+
+    def test_describe(self):
+        self.assertEqual(update_policy.describe("all"), "every update path is allowed")
+        self.assertEqual(
+            update_policy.describe("image"),
+            "application image updates only; inline DjangoLux updates and Composer updates are refused "
+            "unless run from this shell",
+        )
+
+
 class ImageTriggerTests(unittest.TestCase):
     """A trigger web wrote is answered, never deployed, when the policy refuses it."""
 
@@ -72,6 +117,12 @@ class ImageTriggerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         child.assert_called_once()
 
+    def test_image_only_deploys(self):
+        for value in ("image", "image,composer"):
+            code, child, _status, _ack = self._run(value)
+            self.assertEqual(code, 0, value)
+            child.assert_called_once()
+
 
 class PackageTriggerTests(unittest.TestCase):
     def _process(self, value, mode):
@@ -101,6 +152,14 @@ class PackageTriggerTests(unittest.TestCase):
 
     def test_inline_applies(self):
         code, calls, _ack = self._process("inline", "apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+
+    def test_image_only_refuses_an_inline_apply_and_still_rolls_back(self):
+        code, calls, _ack = self._process("image,composer", "apply")
+        self.assertEqual(code, update_policy.REFUSED_EXIT)
+        self.assertEqual(calls, [])
+        code, calls, _ack = self._process("image", "rollback")
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 1)
 
@@ -150,6 +209,21 @@ class ExecutorTests(unittest.TestCase):
         apply.assert_not_called()
         rollback.assert_called_once()
 
+    def test_image_refuses_agent_update_and_runs_the_recovery_deploy(self):
+        with policy("image"), patch.object(executor_ops, "_run_agent_update") as agent_update, \
+                patch.object(executor_ops, "_run_recovery", return_value=(0, "")) as recovery:
+            refused = self._handle("agent_update", {"token": "x"})
+            self.assertEqual(refused["state"], "rejected")
+            self.assertIn("DLUX_UPDATE_POLICY=image", refused["detail"])
+            self.assertNotEqual(self._handle("recovery_deploy", {"token": "x"})["state"], "rejected")
+        agent_update.assert_not_called()
+        recovery.assert_called_once()
+
+    def test_image_and_composer_runs_agent_update(self):
+        with policy("image,composer"), patch.object(executor_ops, "_run_agent_update", return_value=(0, "")) as run:
+            self.assertNotEqual(self._handle("agent_update", {"token": "x"})["state"], "rejected")
+        run.assert_called_once()
+
     def test_inline_applies_a_package(self):
         with policy("inline"), patch.object(executor_ops, "_run_dlux_package_apply", return_value=(0, "")) as apply:
             self.assertEqual(self._handle("dlux_package_apply", {"version": "1"})["state"], "succeeded")
@@ -171,6 +245,9 @@ class AgentTests(unittest.TestCase):
             with policy("Inline"):
                 agent.publish_agent_status(force=True)
             self.assertEqual(json.loads(agent.agent_status_path.read_text())["update_policy"], "inline")
+            with policy("Composer, Image"):
+                agent.publish_agent_status(force=True)
+            self.assertEqual(json.loads(agent.agent_status_path.read_text())["update_policy"], "image,composer")
 
 
 LEGACY = """name: demo
@@ -232,11 +309,15 @@ class ComposeMappingTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def _check(self, secrets, model):
+    def _check(self, secrets, model, *, dlux=(1, 18, 0), resident="1.12.0b2"):
         stub = SimpleNamespace(
             _compose_env_with_secrets=lambda: secrets,
             compose_config_json=lambda: model,
+            services=list(model.get("services", {})),
+            _running_dlux_version=lambda: dlux,
+            _resident_agent_version=lambda: resident,
         )
+        stub._policy_path_list_readers = lambda: CheckupMixin._policy_path_list_readers(stub)
         return CheckupMixin._check_update_policy(stub)
 
     FULL = {"services": {name: {"environment": {"DLUX_UPDATE_POLICY": "x"}} for name in update_policy_env.READERS}}
@@ -261,6 +342,43 @@ class CheckTests(unittest.TestCase):
         result = self._check({"DLUX_UPDATE_POLICY": "maybe"}, self.FULL)
         self.assertEqual(result["level"], "warn")
         self.assertIn("counts as none", result["message"])
+        self.assertIn("comma list of inline, image and composer", result["fix"])
+
+    def test_an_image_only_policy_with_readers_that_know_it(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "image,composer"}, self.FULL)
+        self.assertEqual(result["level"], "ok")
+        self.assertIn("Update policy image,composer: application image updates and Composer updates only", result["message"])
+
+    def test_the_1_11_values_never_ask_for_new_readers(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "inline"}, self.FULL, dlux=(1, 17, 0), resident="1.11.2")
+        self.assertEqual(result["level"], "ok")
+
+    def test_older_readers_read_a_list_as_none(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "image"}, self.FULL, dlux=(1, 17, 0), resident="1.12.0b1")
+        self.assertEqual(result["level"], "warn")
+        self.assertIn("DjangoLux 1.17.0; the resident pair (Composer 1.12.0b1) read image as none", result["message"])
+        self.assertIn("agent update", result["fix"])
+
+    def test_djangolux_1_17_2_is_still_older(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "image"}, self.FULL, dlux=(1, 17, 2))
+        self.assertEqual(result["level"], "warn", "DjangoLux may ship lists in 1.17.2 or 1.18.0; the floor stays high")
+        self.assertIn("DjangoLux 1.18.0 or later", result["fix"])
+
+    def test_a_full_list_is_all_here_but_none_for_an_older_reader(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "inline,image,composer"}, self.FULL, dlux=(1, 17, 0))
+        self.assertEqual(result["level"], "warn")
+        self.assertIn("Update policy all", result["message"])
+        self.assertIn("read inline,image,composer as none", result["message"])
+
+    def test_an_unreadable_version_counts_as_older(self):
+        result = self._check({"DLUX_UPDATE_POLICY": "image"}, self.FULL, dlux=None, resident=None)
+        self.assertEqual(result["level"], "warn")
+        self.assertIn("DjangoLux (its version could not be read)", result["message"])
+        self.assertIn("the resident pair (its version could not be read)", result["message"])
+
+    def test_a_stack_without_the_pair_asks_only_djangolux(self):
+        model = {"services": {"web": {"environment": {"DLUX_UPDATE_POLICY": "x"}}}}
+        self.assertEqual(self._check({"DLUX_UPDATE_POLICY": "image"}, model, resident=None)["level"], "ok")
 
 
 if __name__ == "__main__":

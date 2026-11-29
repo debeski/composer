@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.12.0b1",
-  "summary": "First beta of Composer 1.12: an optional check after a healthy deploy. ./start.sh --post-check and ./start.sh update --post-check run check once the deploy is ready and change nothing: a FAIL makes the run exit 3, WARNs are printed. --post-check-fix runs check --fix -y instead, as its own opt-in. COMPOSER_POST_CHECK=report|fix|off in the secrets file asks for it on every deploy; the resident pair never runs it. Also: moving a stack off its bind-mounted maintenance page writes the page's Content-Security-Policy in the same step, and check --fix drops the old ADMIN_PASS default admin.",
+  "version": "1.12.0b2",
+  "summary": "Second beta of Composer 1.12: image-only update policies, dormant until DjangoLux 1.18.0. DLUX_UPDATE_POLICY takes a comma list of the update paths it allows (inline, image, composer), so image or image,composer gives a deployment only its developer's built images. The resident pair enforces lists. check --fix offers them only once the running DjangoLux and the resident pair read them, and check warns when an older reader would read one as none. Also everything in 1.12.0b1: the optional post-deploy check.",
   "highlights": [
-    "--post-check: check after a healthy ./start.sh or ./start.sh update; a FAIL exits 3, WARNs only print.",
-    "--post-check-fix: check --fix -y after the deploy, a separate opt-in because it can rewrite files and recreate services.",
-    "COMPOSER_POST_CHECK=report|fix|off (secrets file or native run); an unknown value is refused before deploying; --no-post-check overrides it.",
-    "Defined exit status: 0 healthy and clean, 1 deploy failed, 2 refused, 3 deployed but the check failed, 130 interrupted.",
-    "The schema-3 migration writes the maintenance page's CSP, and the new admin-pass-default finding and repair.",
-    "Off by default. No stack, wrapper or DjangoLux changes."
+    "DLUX_UPDATE_POLICY=image or image,composer: application images (and Composer) only, no inline DjangoLux updates.",
+    "Fails closed: DjangoLux 1.17.0 and Composer before 1.12.0b2 read a list as none, and check names them.",
+    "check --fix offers the new values only when DjangoLux 1.18.0+ and the resident pair 1.12.0b2+ run; until then it is unchanged.",
+    "The update-policy question also takes the value's name (all, inline, none, image,composer, image).",
+    "From 1.12.0b1: --post-check / --post-check-fix / COMPOSER_POST_CHECK, exit 3 when the check fails.",
+    "No stack, wrapper or scaffold changes."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.0b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.0b2"
 }

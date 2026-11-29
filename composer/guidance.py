@@ -114,11 +114,13 @@ def ask(
     *,
     intro: Sequence[str] = (),
     skip: bool = True,
+    aliases: Optional[Mapping[str, str]] = None,
     reader: Optional[Callable[[str], str]] = None,
     stream=None,
 ) -> Optional[str]:
     """The key of the chosen option, ``default`` on Enter, None for a skip, end of input, no answer
-    within ``question_timeout()`` or three wrong answers. ``yes``/``no`` answer ``y``/``n``."""
+    within ``question_timeout()`` or three wrong answers. ``yes``/``no`` answer ``y``/``n``, and each
+    of ``aliases`` (spaces ignored) its key."""
     out = stream or sys.stderr
     reader = _reader(reader)
     keys = [key for key, _label in options]
@@ -135,8 +137,9 @@ def ask(
             return None
         if not answer:
             return default
-        if answer not in keys and _ALIASES.get(answer) in keys + ([SKIP] if skip else []):
-            answer = _ALIASES[answer]
+        alias = {**_ALIASES, **(aliases or {})}.get(answer.replace(" ", ""))
+        if answer not in keys and alias in keys + ([SKIP] if skip else []):
+            answer = alias
         if skip and answer == SKIP:
             return None
         if answer in keys:
@@ -201,22 +204,34 @@ def ask_front_proxy(*, reader=None, stream=None) -> Optional[str]:
     return None
 
 
-def ask_update_policy(current: str, *, reader=None, stream=None) -> Optional[str]:
-    """The ``DLUX_UPDATE_POLICY`` value for the operator's answer (default: the policy in force), or None."""
+def ask_update_policy(current: str, *, path_lists: bool = False, reader=None, stream=None) -> Optional[str]:
+    """The ``DLUX_UPDATE_POLICY`` value for the operator's answer (default: the policy in force), or None.
+
+    ``path_lists`` adds the image-only policies, which only DjangoLux and a resident pair new enough
+    to read them understand (``update_policy.PATH_LIST_DJANGOLUX`` / ``PATH_LIST_COMPOSER``).
+    The value names answer too."""
     from . import update_policy
 
-    options = [
-        ("1", "all: DjangoLux inline updates, application image and Composer updates"),
-        ("2", "inline: DjangoLux inline updates only"),
-        ("3", "none: no updates from the app; you update from this shell"),
+    values = [(update_policy.ALL, "all: DjangoLux inline updates, application image and Composer updates")]
+    if path_lists:
+        values += [
+            (update_policy.IMAGE_AND_COMPOSER,
+             "image,composer: application image and Composer updates, no inline DjangoLux updates"),
+            (update_policy.IMAGE_ONLY, "image: application image updates only"),
+        ]
+    values += [
+        (update_policy.INLINE, "inline: DjangoLux inline updates only"),
+        (update_policy.NONE, "none: no updates from the app; you update from this shell"),
     ]
-    by_key = {"1": update_policy.ALL, "2": update_policy.INLINE, "3": update_policy.NONE}
+    by_key = {str(number): value for number, (value, _label) in enumerate(values, 1)}
+    options = [(key, label) for key, (_value, label) in zip(by_key, values)]
     default = next((key for key, value in by_key.items() if value == current), "1")
     choice = ask(
         "Which updates may the app request from its Updates card?",
         options,
         default,
         intro=["Checks, rollbacks and your own './start.sh update' stay allowed whatever you choose."],
+        aliases={value: key for key, value in by_key.items()},
         reader=reader,
         stream=stream,
     )
