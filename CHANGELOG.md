@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.0
+
+- **Stable 1.12.0**: Promote the published and accepted 1.12.0b1: the opt-in post-deploy check (`--post-check`, `--post-check-fix`, `--no-post-check`, `COMPOSER_POST_CHECK=report|fix|off`, exit `0`/`1`/`2`/`3`/`130`), the `admin-pass-default` check and repair, the maintenance-page CSP in the schema-3 migration, and release builds that rebuild the Debian layers (`DEBIAN_REFRESH`). Accepted on testbed-dlux from the published `:v1.12.0b1` (signed pin by `agent update` from 1.11.2b1): `admin-pass-default` repaired three times from the Operations panel with no container recreated, `--post-check` exit 0 and 3, `--post-check-fix` exit 0 on a repairable proxy and 3 on a hand-edited one, `update --post-check` exit 1 on a failed pull with no check, `COMPOSER_POST_CHECK` report/fix/invalid (exit 2, nothing deployed)/flag-wins, `restart` and `agent update` never checking, and no check inside the resident pair with `COMPOSER_POST_CHECK=fix` set. Trivy on the published image exits 0. No stack or wrapper changes; works with DjangoLux 1.17.0, and DjangoLux 1.17.1 pairs with a later 1.12.x.
+
 ## v1.12.0b1
 
 - **Post-Deploy Check (Opt-In)**: `./start.sh` and `./start.sh update` (and `-u`) take `--post-check`, which runs `check` once the deploy is healthy (after the health check, post-start tasks and `confirm_stable`) and changes nothing, and `--post-check-fix`, which runs `check --fix -y`; `--no-post-check` turns either off for one run. `composer/post_check.py` runs it as its own `python -m composer check [-f FILE] [-d] [--fix -y]` process after `DockerComposeLauncher.run` has released the operation lock (`check --fix` takes it itself); the deploy status stays `ready`. `restart`, `stop`, `pull` and `agent update` never run it.
