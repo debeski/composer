@@ -190,7 +190,7 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | Question | Asked when | Answer |
 | --- | --- | --- |
 | How do users reach this server? | [`front-proxy`](#front-proxy) is a WARN because `DLUX_FRONT_PROXY` is unset, and the stack is generated (or `--fix` makes it so) | `1` a front proxy: its addresses or CIDR ranges, space-separated, checked as Caddy would; `2` directly: empty (Caddy trusts no proxy); `3` (default) keep trusting every private network: `private_ranges` |
-| Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`; the default is the policy in force (`all` when unset) |
+| Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.17.1+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name; the default is the policy in force (`all` when unset) |
 | A password for the first admin account? | [`admin-pass`](#admin-pass) is a WARN (`ADMIN_PASS` empty or `admin`) | the password, typed twice and not shown, at least 8 characters; Enter skips. It is written to the secrets file through a new `0600` file renamed over it, and never shown in the plan, the fixes or the summary |
 | Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
@@ -602,9 +602,12 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   in the secrets file), and that the resolved stack passes it to those of `web`,
   `worker`, `composer-agent` and `composer-executor` it has; the messages name only
   those.
-- **OK** names the policy. **WARN** a reader does not receive it (the resident pair
-  cannot enforce it, or DjangoLux cannot show it); an unknown value, which counts
-  as `none`.
+- **OK** names the policy and what it allows. **WARN** a reader does not receive it
+  (the resident pair cannot enforce it, or DjangoLux cannot show it); an unknown
+  value, which counts as `none`; a list such as `image` or `image,composer` that the
+  running DjangoLux (before 1.17.1) or the resident pair (before Composer 1.12.0b2)
+  reads as `none`, or whose version cannot be read
+  ([older readers](updates.md#image-only-policies-and-older-readers)).
 - **`--fix`:** adds `DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"` to the
   `x-environment` block and to both resident services, and archives the original
   under `.xclude/composer-check/<UTC>/update-policy/`. The services that read it

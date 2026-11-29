@@ -23,21 +23,47 @@ image update, an inline DjangoLux update, and a resident Composer update.
 performs (at a terminal, `check --fix` asks for it when the file does not set it:
 [questions](check.md#questions-at-a-terminal)):
 
-| Request from DjangoLux | `all` (default) | `inline` | `none` |
-| --- | --- | --- | --- |
-| inline DjangoLux update (package trigger, `dlux_package_apply`) | performed | performed | refused |
-| application image update (image trigger) | performed | refused | refused |
-| resident Composer update (`agent-update`) | performed | refused | refused |
-| control-link recovery deploy (`recovery_deploy`, a full `composer update`) | performed | refused | refused |
-| inline rollback, `check`, `agent-check`, availability checks | performed | performed | performed |
+The value is `all`, `none`, or a comma list of the paths it allows: `inline`
+(DjangoLux inline updates), `image` (application image updates) and `composer`
+(resident Composer updates). The image-only policies give a deployment only the
+images its developer builds, with the DjangoLux baked into them:
 
-An empty value means `all`; any other value counts as `none`. A refused request is
-answered like a failed one, with exit code 2 and a message naming the policy, so
-DjangoLux leaves maintenance and shows why. The pair reads the policy from its own
-Compose `environment`, which `web` cannot change, so it refuses even a request a
-compromised `web` wrote straight onto the runtime volume. The agent reports the
-policy it enforces as `update_policy` in `agent-status.json`, and DjangoLux warns
-when that differs from its own.
+| Request from DjangoLux | `all` (default) | `image,composer` | `image` | `inline` | `none` |
+| --- | --- | --- | --- | --- | --- |
+| inline DjangoLux update (package trigger, `dlux_package_apply`) | performed | refused | refused | performed | refused |
+| application image update (image trigger) | performed | performed | performed | refused | refused |
+| resident Composer update (`agent-update`) | performed | performed | refused | refused | refused |
+| control-link recovery deploy (`recovery_deploy`, a full `composer update`) | performed | performed | performed | refused | refused |
+| inline rollback, `check`, `agent-check`, availability checks | performed | performed | performed | performed | performed |
+
+An empty value means `all`. Any other value counts as `none`: an unknown word, an
+empty item, or `all` / `none` inside a list. A list's order, case and spaces do not
+matter (`Composer, Image` is `image,composer`), and naming all three paths is `all`.
+A refused request is answered like a failed one, with exit code 2 and a message
+naming the policy, so DjangoLux leaves maintenance and shows why. The pair reads the
+policy from its own Compose `environment`, which `web` cannot change, so it refuses
+even a request a compromised `web` wrote straight onto the runtime volume. The agent
+reports the policy it enforces as `update_policy` in `agent-status.json`, in its
+canonical form, and DjangoLux warns when that differs from its own.
+
+### Image-only policies and older readers
+
+Only `all`, `inline` and `none` exist for DjangoLux 1.17.0 and Composer 1.11 and
+1.12.0b1, which read any other value, a list of all three paths included, as
+`none`. The policy fails closed: a reader that does not know a list refuses every
+update instead of allowing one. A list needs DjangoLux 1.17.1 or later, and a
+resident pair on Composer 1.12.0b2 or later (`./start.sh agent update`).
+
+- At a terminal, `check --fix` offers `image,composer` and `image` only when the
+  running DjangoLux and the resident pair are both new enough
+  ([questions](check.md#questions-at-a-terminal)); otherwise it offers `all`,
+  `inline` and `none` as before.
+- `composer check` warns when the secrets file sets a list and DjangoLux or the
+  resident pair is older, or its version cannot be read
+  ([`update-policy`](check.md#update-policy)).
+- The paired DjangoLux implements the same rule (`dlux/updater/policy.py`).
+  `tests/fixtures/update_policy_cases.json` holds the cases both test. When its own
+  value and the pair's differ, DjangoLux allows only the paths both allow.
 
 Every command in the table above still runs from this shell under every policy:
 the policy covers what the application requests, not what the operator deploys.

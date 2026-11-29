@@ -1658,19 +1658,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         return _result(OK, "fix:app-permissions", detail + ".")
 
     def _check_update_policy(self) -> Dict[str, Any]:
-        """Which update paths the deployment allows, and whether every reader receives the policy."""
+        """Which update paths the deployment allows, and whether every reader receives and reads the policy."""
         from . import update_policy, update_policy_env
 
         name = "update-policy"
         raw = self._compose_env_with_secrets().get(update_policy.ENV_KEY, "")
         policy, valid = update_policy.normalize(raw)
-        allowed = {
-            update_policy.ALL: "every update path is allowed",
-            update_policy.INLINE: "DjangoLux inline updates only; application image and Composer updates "
-            "are refused unless run from this shell",
-            update_policy.NONE: "updates are refused unless run from this shell; checks and rollbacks still run",
-        }[policy]
-        detail = f"Update policy {policy}: {allowed}."
+        detail = f"Update policy {policy}: {update_policy.describe(policy)}."
         model = self.compose_config_json() or {}
         missing = update_policy_env.missing_services(model)
         if missing:
@@ -1687,9 +1681,45 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 WARN, name,
                 f"{detail} {update_policy.ENV_KEY} has an unknown value in the secrets file, so it counts as none.",
-                fix=f"Set {update_policy.ENV_KEY} to all, inline or none in the secrets file, then run './start.sh'.",
+                fix=f"Set {update_policy.ENV_KEY} to all, none, or a comma list of inline, image and composer "
+                "in the secrets file, then run './start.sh'.",
             )
+        if update_policy.needs_path_lists(raw):
+            older = self._policy_path_list_readers()
+            if older:
+                return _result(
+                    WARN, name,
+                    f"{detail} {'; '.join(older)} read {str(raw).strip()} as none, so the app is offered or "
+                    "allowed no update.",
+                    fix=f"Update them (DjangoLux {'.'.join(map(str, update_policy.PATH_LIST_DJANGOLUX))} or "
+                    f"later, './start.sh agent update' for Composer {update_policy.PATH_LIST_COMPOSER} or later), "
+                    f"or set {update_policy.ENV_KEY} to all, inline or none.",
+                )
         return _result(OK, name, detail)
+
+    def _policy_path_list_readers(self) -> List[str]:
+        """The readers too old for a list policy (``image``, ``image,composer``), each as a phrase.
+
+        A reader whose version cannot be read counts as too old: a list it does not know
+        refuses every update there."""
+        from . import update_policy, versions
+        from .update_policy_env import RESIDENTS
+
+        older = []
+        services = set(self.services)
+        if services & {"web", "worker", "dlux-updater"}:
+            running = self._running_dlux_version()
+            if running is None:
+                older.append("DjangoLux (its version could not be read)")
+            elif tuple(running) < update_policy.PATH_LIST_DJANGOLUX:
+                older.append(f"DjangoLux {'.'.join(map(str, running))}")
+        if services & set(RESIDENTS):
+            resident = self._resident_agent_version()
+            if resident is None:
+                older.append("the resident pair (its version could not be read)")
+            elif not versions.at_least(resident, update_policy.PATH_LIST_COMPOSER):
+                older.append(f"the resident pair (Composer {resident})")
+        return older
 
     def _policy_readers(self, services=None) -> str:
         return policy_readers(self.services if services is None else services)
@@ -2651,7 +2681,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             raw = values.get(update_policy.ENV_KEY)
             policy, valid = update_policy.normalize((raw or "").strip("'\""))
             if raw is None or not valid:
-                value = guidance.ask_update_policy(policy, reader=reader, stream=stream)
+                value = guidance.ask_update_policy(
+                    policy, path_lists=not self._policy_path_list_readers(), reader=reader, stream=stream,
+                )
                 if value is None:
                     skipped.append({"name": "update-policy", "command": guidance.ASK_AGAIN})
                 else:
