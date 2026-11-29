@@ -99,7 +99,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    with one `fix:read-only-files` FAIL that names them.
 4. **Apply in a fixed order:** file owners ([`stack-file-owner`](#stack-file-owner)),
    wrappers, maintenance page, stored files, front proxy,
-   update policy, relay settings, Redis recovery, Redis snapshots, obsolete services
+   update policy, `ADMIN_PASS` default, relay settings, Redis recovery, Redis snapshots, obsolete services
    and routes, init containers, dev compose,
    Composer install, `agent enable`, `executor enable`, resident block, updater
    runtime, post-start label, restart labels, app permissions, task worker,
@@ -111,12 +111,13 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `relay-env`, `removed-services`, `proxy-routes`,
+   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
-   finding whose service the run removed (`docker-socket-proxy`, `celery`) leaves the
-   report, as from a fresh `check`, so the report and the summary say what stands now.
+   finding whose service the run removed (`docker-socket-proxy`, `celery`), or an
+   `admin-pass-default` the run repaired, leaves the report, as from a fresh `check`,
+   so the report and the summary say what stands now.
 
 The obsolete-services cleanup stops and removes only the detected obsolete
 containers with a targeted `docker compose rm -sf`, applies the service and route
@@ -626,6 +627,22 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   writes it and recreates the services that read it, so the migrator creates the
   account. Elsewhere, nothing. The first `./start.sh` asks too
   ([the first admin account](deploying.md#the-first-admin-account)).
+
+#### `admin-pass-default`
+
+- **Checks:** the Compose files for an `ADMIN_PASS` entry with the default `admin`
+  (`${ADMIN_PASS:-admin}`), in a service or in `x-environment`. No finding when none
+  has one.
+- **WARN** one does: without `ADMIN_PASS` in the secrets file, the services named
+  receive the published password. DjangoLux's scaffold passes `${ADMIN_PASS:-}`, and
+  its migrator creates no admin account from an empty value or `admin`.
+- **Fix:** change `${ADMIN_PASS:-admin}` to `${ADMIN_PASS:-}` in the files named.
+- **`--fix`:** rewrites only that default, wherever it is, and archives the original
+  under `.xclude/composer-check/<UTC>/admin-pass/`. The secrets file is not read or
+  changed. A service's resolved definition changes only when the secrets file leaves
+  `ADMIN_PASS` out or empty, and then the service is recreated
+  ([after the repairs](#after-the-repairs)). In the same run the [task worker](#task-worker)
+  copies celery's entries after this repair, so a new `worker` gets no default either.
 
 #### `postgres-password`
 
