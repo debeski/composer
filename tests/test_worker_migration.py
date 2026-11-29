@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import yaml
 
-from composer import agent_installer, maintenance_migration, media_migration
+from composer import admin_pass_env, agent_installer, maintenance_migration, media_migration
 from composer import worker_migration as wm
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
@@ -492,8 +492,10 @@ class DjangoLuxScaffoldTests(unittest.TestCase):
             self.skipTest("no DjangoLux checkout with the stack schema 5 scaffold alongside")
 
     def test_the_worker_block_matches_the_scaffold(self):
+        """One `check --fix` run adds the worker and drops the `admin` default it copies from celery."""
         expected = _render((self.scaffold / "compose.yml.tmpl").read_text(encoding="utf-8"), 5)
-        self.assertEqual(_service_text(wm.migrate_compose(SCHEMA_4_COMPOSE), "worker"), _service_text(expected, "worker"))
+        migrated = admin_pass_env.transform(wm.migrate_compose(SCHEMA_4_COMPOSE))
+        self.assertEqual(_service_text(migrated, "worker"), _service_text(expected, "worker"))
 
     def test_the_dev_override_matches_the_scaffold(self):
         expected = _render((self.scaffold / "compose.dev.yml.tmpl").read_text(encoding="utf-8"), 5)
