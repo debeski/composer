@@ -215,10 +215,10 @@ class LineEndingTests(_Project):
         self.assertEqual(path.read_bytes(), b"a: 2\n")
 
     def test_the_resident_block_writer_keeps_crlf(self):
-        from composer.agent_installer import _atomic_write
+        from composer.agent_installer import _write_compose
 
         path = self.write("compose.yml", "a: 1\n", crlf=True)
-        _atomic_write(path, "a: 2\nb: 1\n")
+        _write_compose(self.root, path, "a: 2\nb: 1\n")
         self.assertEqual(path.read_bytes(), b"a: 2\r\nb: 1\r\n")
 
     def test_a_staged_candidate_keeps_crlf(self):

@@ -22,10 +22,11 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from . import safe_files
 
 WRAPPER_NAMES = ("start.sh", "start.ps1")
 
@@ -150,29 +151,21 @@ def install_wrapper(
     `os.replace` swaps the inode, so a `start.sh` that is *currently executing*
     this very check keeps reading the file it was launched from — truncating in
     place would corrupt the running shell, which reads the script by offset.
-    The previous file is archived first; nothing is deleted.
+    That is why the wrappers are one of the two stack files replaced by rename
+    rather than rewritten in place (``safe_files.replace_stack_file``): the new
+    file keeps the old one's mode and owner (``safe_files.owner_for``). The
+    previous file is archived first; nothing is deleted.
     """
     destination = project_root / name
     original = destination.stat() if destination.is_file() else None
     if original is not None and archive_dir is not None:
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(destination, archive_dir / name)
-
-    staged = destination.with_name(f"{name}.composer-new")
-    shutil.copyfile(root / name, staged)
+        safe_files.archive_stack_file(destination, archive_dir / name, root=project_root)
     if original is not None:
         mode = stat.S_IMODE(original.st_mode)
         if name.endswith(".sh"):
             # Preserving the old mode must not preserve a *broken* one: a
             # non-executable start.sh cannot be run as `./start.sh` at all.
             mode |= 0o111
-        os.chmod(staged, mode)
-        # Written by root inside the container onto a bind mount; without this
-        # the host owner loses write access to their own wrapper.
-        try:
-            os.chown(staged, original.st_uid, original.st_gid)
-        except (OSError, AttributeError):
-            pass
-    elif name.endswith(".sh"):
-        os.chmod(staged, 0o755)
-    os.replace(staged, destination)
+    else:
+        mode = 0o755 if name.endswith(".sh") else 0o644
+    safe_files.replace_stack_file(destination, (root / name).read_bytes(), root=project_root, mode=mode)

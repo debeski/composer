@@ -1,9 +1,7 @@
 import difflib
 import json
-import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -1081,20 +1079,14 @@ def _backup_root(project_root: Path) -> Path:
     return destination
 
 
-def _atomic_write(path: Path, contents: str):
-    from .stack_schema import line_ending
-
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    original = path.stat()
-    mode = stat.S_IMODE(original.st_mode)
-    # The file's own line endings: a CRLF compose.yml stays CRLF.
-    with temporary.open("w", encoding="utf-8", newline=line_ending(path)) as stream:
-        stream.write(contents)
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.chmod(mode)
-    safe_files.keep_owner(temporary, (original.st_uid, original.st_gid))
-    os.replace(temporary, path)
+def _write_compose(project_root: Path, compose_path: Path, contents: str) -> Path:
+    """Archive ``compose_path`` under a new backup root, then rewrite it in place; return the backup root."""
+    backup_root = _backup_root(project_root)
+    safe_files.archive_stack_file(
+        compose_path, backup_root / compose_path.relative_to(project_root), root=project_root
+    )
+    safe_files.rewrite_stack_file(compose_path, contents, root=project_root)
+    return backup_root
 
 
 def _selected_compose_path(project_dir: str, compose_file: str) -> tuple[Path, str, Path]:
@@ -1182,12 +1174,7 @@ def _apply_stack_migration(
     if dropped:
         _remove_service_containers(project_root, compose_path, name_match.group(1), dropped, command_runner)
     if changed:
-        backup_root = _backup_root(project_root)
-        backup_path = backup_root / compose_path.relative_to(project_root)
-        backup_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(compose_path, backup_path)
-        _atomic_write(compose_path, updated)
-        result["backup_root"] = str(backup_root)
+        result["backup_root"] = str(_write_compose(project_root, compose_path, updated))
     result["applied"] = True
     return result
 
@@ -1284,12 +1271,7 @@ def _apply_dev_override_migration(
             f"docker compose config failed for the dev override; no project files were changed{suffix}"
         )
     if changed:
-        backup_root = _backup_root(project_root)
-        backup_path = backup_root / compose_path.relative_to(project_root)
-        backup_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(compose_path, backup_path)
-        _atomic_write(compose_path, updated)
-        result["backup_root"] = str(backup_root)
+        result["backup_root"] = str(_write_compose(project_root, compose_path, updated))
     result["applied"] = True
     return result
 

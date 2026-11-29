@@ -82,7 +82,7 @@ class RestampSecretsTests(_Project):
 
 
 class WriteUpdatesTests(_Project):
-    def test_only_the_stamp_changes_in_place_and_nothing_is_copied(self):
+    def test_only_the_stamp_changes_by_rename_and_nothing_is_copied(self):
         path = self.secrets()
         compose = self.root / "compose.yml"
         compose.write_text('x-environment: &env\n  DLUX_STACK_SCHEMA: "4"\n', encoding="utf-8")
@@ -95,7 +95,9 @@ class WriteUpdatesTests(_Project):
 
         self.assertEqual(path.read_bytes(), STAMPED.replace(b"schema 4", b"schema 5", 1))
         after = path.stat()
-        self.assertEqual((after.st_ino, after.st_mode, after.st_uid), (before.st_ino, before.st_mode, before.st_uid))
+        # The secrets file is the one stack file replaced by rename: a crash leaves the old or the new one.
+        self.assertNotEqual(after.st_ino, before.st_ino)
+        self.assertEqual((after.st_mode & 0o777, after.st_uid, after.st_gid), (0o600, before.st_uid, before.st_gid))
         self.assertTrue((backup / "compose.yml").is_file())
         self.assertFalse((backup / ".secrets").exists(), "the secrets are never copied to the backup")
         self.assertEqual(stack_schema.collect_stamps(str(self.root), "compose.yml", [".secrets/.env"]),

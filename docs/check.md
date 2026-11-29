@@ -80,16 +80,19 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
 3. **Archive, then write as found.** Every changed deployment or proxy file is
    archived under `.xclude/composer-check/` first (the secrets file excepted: only
    its stamp changes, see [stamps](stack-migrations.md#stamps)). A rewritten file
-   keeps its line endings, so a CRLF `compose.yml` stays CRLF and a CR-only file stays
-   CR, and its owner, also when the repair replaces it by rename. While a stack file mixes endings ([`line-endings`](#line-endings)), no repair
+   is rewritten in place, so it keeps its owner, mode, ACLs, hard links and line
+   endings (a CRLF `compose.yml` stays CRLF, a CR-only file stays CR); only the
+   wrappers and the secrets file are replaced by rename ([how Composer writes a
+   stack's files](stack-files.md)). While a stack file mixes endings ([`line-endings`](#line-endings)), no repair
    that writes a stack file runs. A file Composer cannot write stops the repair before
    anything is validated, archived or written, with a message naming the file and the
-   `chmod`/`chown` that fixes it; the repairs that replace a Compose or proxy file by
-   rename (the resident block, `executor enable`, `agent enable`, the Composer
+   `chmod`/`chown` that fixes it; the repairs that rewrite a Compose or proxy file
+   (the resident block, `executor enable`, `agent enable`, the Composer
    install, init containers, the dev compose, updater runtime, post-start and restart
    labels, obsolete services, pgAdmin routes, the maintenance page) are held together
    with one `fix:read-only-files` FAIL that names them.
-4. **Apply in a fixed order:** wrappers, maintenance page, stored files, front proxy,
+4. **Apply in a fixed order:** file owners ([`stack-file-owner`](#stack-file-owner)),
+   wrappers, maintenance page, stored files, front proxy,
    update policy, relay settings, Redis recovery, Redis snapshots, obsolete services
    and routes, init containers, dev compose,
    Composer install, `agent enable`, `executor enable`, resident block, updater
@@ -185,10 +188,11 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
 An answer that sets a value adds it to the plan: the confirmation lists the line, and
-after it the line is written to the secrets file in place, before any other repair,
-so the front-proxy repair validates Caddy with it. Only that line changes (it is added
-at the end when missing), the file keeps its owner, mode and line endings, and it is
-not copied to the archive (`fix:secrets`). The services that read the value are then
+after it the line is written to the secrets file, before any other repair but the
+file owners, so the front-proxy repair validates Caddy with it. Only that line changes
+(it is added at the end when missing): the file is replaced by a new `0600` copy
+renamed over it, with its owner and line endings, and it is not copied to the archive
+(`fix:secrets`). The services that read the value are then
 recreated with it ([after the repairs](#after-the-repairs)). A value with a quote,
 `#`, a backslash or a line break is refused. A skipped question changes nothing and
 is asked again next time.
@@ -303,6 +307,25 @@ FAIL, the fix, and what `--fix` does.
   instead (`--fix` would downgrade it).
 - **`--fix`:** writes the baked copy, archiving the old file, for every state except
   "ahead". Details: [wrapper versioning](deploying.md#wrapper-versioning).
+
+#### `stack-file-owner`
+
+- **Checks:** whether stack files are owned by root (uid 0) while the project folder
+  is not: the Compose files, `.composer-image`, `.composer-channel`, the wrappers,
+  the secrets file, the proxy configs and the folders that hold them, and Composer's
+  own folders under `.xclude/` and `.proxy/maintenance/`
+  ([the list](stack-files.md#files-1110-left-root-owned)). Skipped when the project
+  folder is root's.
+- **OK** every one belongs to the folder's owner. **WARN** some are root's: Composer
+  1.11.0 and 1.11.1 left files they wrote that way, and the folder's owner (a
+  deploy user) can no longer overwrite or move them. A file with more than one hard
+  link is named as one `--fix` leaves alone.
+- **Fix:** `./start.sh check --fix`. Where Composer does not run as root,
+  `sudo chown -h <uid>:<gid>` on the files named.
+- **`--fix`:** first of all repairs, gives each one to the project folder's owner and
+  group (`fix:stack-file-owner`), even when nothing else changes. Only the owner
+  changes; links are not followed, another user's file is left alone, and a file
+  with more than one hard link is reported and skipped.
 
 #### `composer-channel`
 

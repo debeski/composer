@@ -24,6 +24,7 @@ from . import (
     relay_env,
     stack_layout,
     stack_lifecycle,
+    stack_owner,
     worker_migration,
 )
 from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings
@@ -1324,6 +1325,42 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             manual="copy the missing lines from a fresh 'python -m dlux startproject' by hand, then rebuild the image",
         )
 
+    def _check_stack_owners(self) -> Optional[Dict[str, Any]]:
+        """WARN on stack files owned by root in a project folder root does not own (``stack_owner``).
+
+        Up to Composer 1.11.1 a rewrite by rename left the file root's, and a deploy
+        user that owns the folder can no longer overwrite it. Nothing to report when
+        the folder itself is root's.
+        """
+        owner = stack_owner.project_owner(".")
+        if owner is None or owner[0] == 0:
+            return None
+        found = stack_owner.root_owned(".", extra=self._maintenance_compose_files())
+        if not found:
+            return _result(OK, "stack-file-owner", f"Stack files belong to the project folder's owner ({owner[0]}:{owner[1]}).")
+        linked = stack_owner.hard_linked(found)
+        note = (
+            f" {stack_owner.describe(linked)} {'has' if len(linked) == 1 else 'have'} more than one hard link, so "
+            "'check --fix' leaves " + ("it" if len(linked) == 1 else "them") + " alone."
+        ) if linked else ""
+        if stack_owner.can_heal():
+            fix = (f"Run './start.sh check --fix': it gives them to {owner[0]}:{owner[1]} and changes nothing else.")
+            manual = ""
+        else:
+            fix = (f"This Composer may not change owners (not root, or composer-executor, which has no CHOWN "
+                   f"capability): run './start.sh check --fix' from the project folder, or "
+                   f"'sudo chown -h {owner[0]}:{owner[1]}' on them.")
+            manual = f"sudo chown -h {owner[0]}:{owner[1]} on the files stack-file-owner names"
+        return _result(
+            WARN,
+            "stack-file-owner",
+            f"{len(found)} stack file{'s are' if len(found) != 1 else ' is'} owned by root while the project folder "
+            f"is owned by {owner[0]}:{owner[1]}: {stack_owner.describe(found)}. The folder's owner (a deploy user, "
+            "say) cannot overwrite or move them. Composer up to 1.11.1 left files it wrote this way." + note,
+            fix=fix,
+            manual=manual,
+        )
+
     def _check_line_endings(self) -> Optional[Dict[str, Any]]:
         """WARN on a stack file that mixes line endings; ``check --fix`` then leaves the files alone."""
         files = list(dict.fromkeys([
@@ -1438,7 +1475,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if not answer:
             return
         try:
-            path = guidance.set_secret_atomically(Path("."), {guidance.ADMIN_KEY: answer})
+            path = guidance.set_secret_values(Path("."), {guidance.ADMIN_KEY: answer})
         except (OSError, ValueError) as exc:
             print(f"⚠ ADMIN_PASS was not written: {exc}", file=sys.stderr)
             return
@@ -2360,6 +2397,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             results.append(project_name)
         results.append(self._check_secrets())
         results.extend(self._check_wrappers())
+        owners = self._check_stack_owners()
+        if owners is not None:
+            results.append(owners)
         results.append(self._check_composer_channel())
         if self.services:
             results.append(self._check_required_vars())
@@ -2491,6 +2531,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "compose-config": self._check_compose_parses,
             "celery": self._check_celery,
             "admin-pass": self._check_admin_pass,
+            "stack-file-owner": self._check_stack_owners,
         } if confirmed else {}
         wrappers_now = {entry["name"]: entry for entry in self._check_wrappers()} if confirmed else {}
         # The service whose removal leaves a check with nothing to report.
@@ -2589,17 +2630,29 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 choices["redis"] = "keep"
                 skipped.append({"name": "redis-persistence", "command": guidance.ASK_AGAIN})
 
-    def _write_operator_choices(self, values: Dict[str, str]) -> Dict[str, Any]:
-        """Write the answers to the secrets file, in place; the recreate that follows reads them.
+    def _heal_stack_owners(self, entries) -> Dict[str, Any]:
+        """``fix:stack-file-owner``: give the root-owned stack files back to the project folder's owner."""
+        owner = stack_owner.project_owner(".")
+        healed, skipped = stack_owner.heal(".", entries)
+        to = f"{owner[0]}:{owner[1]}" if owner else "the project folder's owner"
+        message = (f"Gave {len(healed)} stack file{'s' if len(healed) != 1 else ''} back to {to}"
+                   + (f": {', '.join(healed[:6])}{' and more' if len(healed) > 6 else ''}" if healed else "") + ".")
+        if skipped:
+            return _result(
+                WARN, "fix:stack-file-owner",
+                message + f" Left alone: {', '.join(skipped)}.",
+                manual=f"sudo chown -h {to} on the files fix:stack-file-owner left alone",
+            )
+        return _result(OK, "fix:stack-file-owner", message)
 
-        ``ADMIN_PASS`` goes through a new 0600 file renamed over the old one, and
-        no message names its value.
+    def _write_operator_choices(self, values: Dict[str, str]) -> Dict[str, Any]:
+        """Write the answers to the secrets file; the recreate that follows reads them.
+
+        One write, the secrets file's own (a new file renamed over the old one),
+        and no message names ``ADMIN_PASS``'s value.
         """
         try:
-            plain = {key: value for key, value in values.items() if key != guidance.ADMIN_KEY}
-            path = guidance.set_secret_values(Path("."), plain) if plain else None
-            if guidance.ADMIN_KEY in values:
-                path = guidance.set_secret_atomically(Path("."), {guidance.ADMIN_KEY: values[guidance.ADMIN_KEY]})
+            path = guidance.set_secret_values(Path("."), values)
         except (OSError, ValueError) as exc:
             return _result(FAIL, "fix:secrets", f"Could not write {', '.join(values)} to the secrets file: {exc}")
         written = dict(getattr(self, "_written_secrets", None) or {})
@@ -2610,9 +2663,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         except ValueError:
             shown = path
         how = (
-            "through a new file renamed over it, mode 0600 (ADMIN_PASS's value is not shown)"
-            if guidance.ADMIN_KEY in values else
-            f"in place (only {'that line' if len(values) == 1 else 'those lines'} changed; the file is not copied)"
+            f"(only {'that line' if len(values) == 1 else 'those lines'} changed, through a new file renamed over "
+            "it, mode 0600, same owner; the file is not copied"
+            + ("; ADMIN_PASS's value is not shown)" if guidance.ADMIN_KEY in values else ")")
         )
         return _result(OK, "fix:secrets", f"Wrote {', '.join(values)} to {shown} {how}.")
 
@@ -2924,6 +2977,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             redis_files=redis_files,
             redis_corrupt=redis_corrupt,
             secret_writes=secret_writes,
+            owner_heal=(
+                stack_owner.root_owned(".", extra=self._maintenance_compose_files())
+                if stack_owner.can_heal() else []
+            ),
         )
         mixed = getattr(self, "_mixed_endings", None) or []
         if mixed:
@@ -2948,6 +3005,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_files
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
+            or plan.get("owner_heal")
         )
         return plan
 
@@ -3007,7 +3065,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         redis_files = plan["redis_files"]
         redis_corrupt = plan["redis_corrupt"]
         secret_writes = plan["secret_writes"]
+        owner_heal = plan.get("owner_heal") or []
         consequences = []
+        if owner_heal:
+            owner = stack_owner.project_owner(".")
+            consequences.append(
+                f"Give {stack_owner.describe(owner_heal)} back to the project folder's owner ({owner[0]}:{owner[1]}): "
+                "they are owned by root. Only the owner changes; links are not followed, and a file with more than "
+                "one hard link is left alone."
+            )
         if secret_writes:
             one = len(secret_writes) == 1
             consequences.append(
@@ -3015,7 +3081,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     f"{key}=(the password you typed, not shown)" if key == guidance.ADMIN_KEY else f"{key}={value}"
                     for key, value in secret_writes.items()
                 )
-                + f" to the secrets file in place: only {'that line changes' if one else 'those lines change'} "
+                + f" to the secrets file: only {'that line changes' if one else 'those lines change'} "
                 "(added at the end when missing), and the file is not copied. The services that read "
                 f"{'it' if one else 'them'} are recreated."
             )
@@ -3167,8 +3233,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             consequences.append(
                 f"Restamp {', '.join(stamp_repair['files'])} to stack schema {stamp_repair['schema']}, the schema "
                 "the stack's files follow: their own stamps disagree (a restamp changed only some of them), and "
-                "DjangoLux reads DLUX_STACK_SCHEMA. Only the stamps change; the secrets file is rewritten in place "
-                "and not copied."
+                "DjangoLux reads DLUX_STACK_SCHEMA. Only the stamps change; the secrets file is replaced by a new copy "
+                "renamed over it (0600, same owner) and not copied to the archive."
             )
         if needs_install:
             consequences.append(
@@ -3234,12 +3300,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if getattr(self, "_capture_lifecycle", False):
             # After the answer, before the first write: what the stack runs now.
             self._fix_baseline = self._lifecycle_baseline()
+        if owner_heal:
+            # First, so every repair below writes into files the folder's owner holds.
+            fixes.append(self._heal_stack_owners(owner_heal))
         if secret_writes:
-            # First: the front-proxy repair validates Caddy with the value chosen.
+            # The front-proxy repair validates Caddy with the value chosen.
             fixes.append(self._write_operator_choices(secret_writes))
 
-        # These repairs replace the file by rename, which a read-only file does
-        # not stop (its mode was then lost): hold them, as the other repairs refuse.
+        # Hold these together before any of them validates or archives: a read-only
+        # file would stop their in-place write part way through the run.
         compose_repairs = [name for name, wanted in (
             ("obsolete-stack", obsolete), ("dlux-init-containers", needs_init_containers),
             ("dev-compose", needs_dev_override_migration), ("install-composer", needs_install),

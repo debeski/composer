@@ -38,9 +38,10 @@ Composer's own [wrapper marker](deploying.md#wrappers).
 Each schema migration of `check --fix` restamps every file stamped with the schema
 it leaves, every stamp in it (a header comment and the value alike), including the
 secrets file `check` reads (the first of `.env`,
-`secrets/.env`, `.secrets/.env`). In the secrets file only the stamp changes: it is
-rewritten in place byte for byte, keeping its mode, owner and line endings; it is
-not copied to the `.xclude/composer-check/` backup; and the repair preview lists it
+`secrets/.env`, `.secrets/.env`). In the secrets file only the stamp changes, byte
+for byte: it is replaced by a new `0600` file renamed over it, keeping its owner and
+line endings ([how Composer writes a stack's files](stack-files.md)); it is not
+copied to the `.xclude/composer-check/` backup; and the repair preview lists it
 without showing any of its lines. An unstamped secrets file is left as it is. Every
 other rewritten file keeps its line endings.
 
@@ -53,7 +54,7 @@ repair: it reads the schema the stack's layout follows from the files themselves
 `tools/` runtime modules: 2; the published maintenance page: 3; private stored files:
 4; a `worker` service: 5) and restamps every stamp in that file to it. The Compose
 configuration is validated first and the originals archived under
-`.xclude/composer-check/<UTC>/stack-schema/` (the secrets file is restamped in place
+`.xclude/composer-check/<UTC>/stack-schema/` (the secrets file is restamped by rename
 and not copied). It leaves a file alone when the layout cannot be read (the proxy has
 its own `/media/` rules) or a stamp is newer than any schema this Composer knows (a
 newer Composer wrote it: update Composer first).

@@ -321,54 +321,23 @@ def secret_values(root) -> Optional[Dict[str, str]]:
 
 
 def set_secret_values(root, values: Mapping[str, str]) -> Path:
-    """Set ``KEY=value`` lines in the secrets file, in place; return its path.
+    """Set ``KEY=value`` lines in the secrets file; return its path.
 
     The last line that sets a key is replaced, a missing key is added at the end,
     and every other byte stays as it was (line endings included). A value with a
     quote, ``#``, a backslash or a line break is refused: ``./start.sh`` hands
     the file to Docker's ``--env-file``, which keeps them as part of the value.
+
+    Written the one way the secrets file is written (``stack_schema.write_updates``):
+    a new file, 0600 (the mode DjangoLux writes it), renamed over the old one
+    with the old file's owner. A crash leaves the old file or the new one, never half
+    of either. Nothing is copied or logged.
     """
     path = secrets_file(root)
     if path is None:
         raise OSError("There is no secrets file (.env, secrets/.env or .secrets/.env) to write to.")
     text = _with_values(path, values)
     write_updates(Path(root).resolve(), {path: text}, Path(root).resolve() / ".xclude" / "composer-check")
-    return path
-
-
-def set_secret_atomically(root, values: Mapping[str, str]) -> Path:
-    """Set ``KEY=value`` lines as ``set_secret_values`` does, through a new file renamed over the old one.
-
-    For a password: a crash leaves the old file or the new one, never half of
-    either. The new file is created 0600 (never readable by anyone else, even
-    for a moment), takes the old file's owner and group where this process may
-    give them, and stays 0600. Nothing is copied or logged.
-    """
-    import os
-    import tempfile
-
-    path = secrets_file(root)
-    if path is None:
-        raise OSError("There is no secrets file (.env, secrets/.env or .secrets/.env) to write to.")
-    text = _with_values(path, values)
-    before = path.stat()
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.composer-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            try:
-                os.fchown(stream.fileno(), before.st_uid, before.st_gid)
-            except OSError:
-                pass
-            stream.write(text.encode("utf-8", "surrogateescape"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        # The half-written copy holds the secrets: it is not kept.
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
-        raise
     return path
 
 

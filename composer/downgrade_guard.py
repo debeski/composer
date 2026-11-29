@@ -70,7 +70,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from . import versions
+from . import safe_files, versions
 from .service_selection import scoped_service_list
 
 RECORD = Path(".xclude") / "composer-deploy" / "deployed.json"
@@ -417,10 +417,8 @@ def write_record(
     payload = record_payload(values, image, identity, database)
     path = Path(root) / RECORD
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, path)
+        safe_files.make_stack_dirs(path.parent, root)
+        safe_files.rewrite_stack_file(path, json.dumps(payload, indent=2) + "\n", root=root, newline="\n")
     except OSError as exc:
         return exc.strerror or str(exc)
     return None

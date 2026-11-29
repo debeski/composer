@@ -138,8 +138,9 @@ class SecretsWriterTests(unittest.TestCase):
             "DJANGO_SECRET_KEY=abc\n# DLUX_FRONT_PROXY=10.0.0.5\nDLUX_UPDATE_POLICY=inline\nTIME_ZONE=UTC\n"
             "DLUX_FRONT_PROXY=10.0.0.5\n",
         )
-        self.assertEqual(self.path.stat().st_ino, inode, "rewritten in place")
+        self.assertNotEqual(self.path.stat().st_ino, inode, "replaced by a new file renamed over it")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list((self.root / ".secrets").iterdir()), [self.path], "no temp file is left")
         self.assertFalse((self.root / ".xclude").exists(), "the secrets file is never copied")
 
     def test_crlf_and_an_empty_value(self):

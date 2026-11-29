@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
-from . import maintenance_page
+from . import maintenance_page, safe_files
 from .stack_schema import (
     STAMPED_FILES,
     preview_diff,
@@ -276,11 +276,11 @@ def migrate(
     if page.is_file():
         state = maintenance_page.inspect(project_root)["state"]
         if state in (maintenance_page.CUSTOM, maintenance_page.CUSTOM_STUCK) and not override.exists():
-            override.mkdir(parents=True)
-            shutil.copy2(page, override / "index.html")
+            safe_files.make_stack_dirs(override, project_root)
+            safe_files.archive_stack_file(page, override / "index.html", root=project_root)
             result["override"] = str(maintenance_page.OVERRIDE / "index.html")
         destination = archive / "maintenance-migration" / LEGACY_PAGE
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        safe_files.make_stack_dirs(destination.parent, project_root)
         shutil.move(str(page), destination)
 
     try:

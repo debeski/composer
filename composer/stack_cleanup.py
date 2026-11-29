@@ -148,7 +148,9 @@ def _archive_root(project_root: Path) -> Path:
     while destination.exists():
         suffix += 1
         destination = base / f"{stamp}-{suffix}"
-    destination.mkdir(parents=True)
+    safe_files.make_stack_dirs(destination.parent, project_root)
+    destination.mkdir()
+    safe_files.keep_owner(destination, safe_files.owner_for(destination, project_root))
     return destination
 
 
@@ -171,17 +173,15 @@ def _stage_candidate(source: Path, contents: str) -> Path:
     )
     path = Path(temporary)
     try:
-        # In the source's own line endings: remove_obsolete_services moves the
-        # candidate over the source.
+        # In the source's own line endings, as the source will be written.
         from .stack_schema import line_ending
 
         with os.fdopen(descriptor, "w", encoding="utf-8", newline=line_ending(source)) as stream:
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
-        original = source.stat()
-        path.chmod(stat.S_IMODE(original.st_mode))
-        safe_files.keep_owner(path, (original.st_uid, original.st_gid))
+        path.chmod(stat.S_IMODE(source.stat().st_mode))
+        safe_files.keep_owner(path, safe_files.owner_for(source))
     except Exception:
         path.rename(path.with_name(f"{path.name}.failed"))
         raise
@@ -199,7 +199,7 @@ def _archive_staged(
             continue
         relative = source.relative_to(project_root)
         destination = archive_root / directory / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        safe_files.make_stack_dirs(destination.parent, project_root)
         candidate.replace(destination)
 
 
@@ -694,10 +694,9 @@ def remove_obsolete_services(
     archive = _archive_root(project_root)
     result["backup_root"] = str(archive)
     for source in updates:
-        relative = source.relative_to(project_root)
-        backup = archive / "original" / relative
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, backup)
+        safe_files.archive_stack_file(
+            source, archive / "original" / source.relative_to(project_root), root=project_root
+        )
 
     if removed:
         try:
@@ -728,7 +727,10 @@ def remove_obsolete_services(
 
     try:
         for source, candidate in staged.items():
-            candidate.replace(source)
+            # In place, so each file stays the same file; the validated
+            # candidate is then only a copy of what was written.
+            safe_files.rewrite_stack_file(source, updates[source], root=project_root)
+            candidate.unlink()
     except OSError as exc:
         _archive_staged(project_root, staged, archive, "unapplied")
         raise StackCleanupError(

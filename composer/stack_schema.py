@@ -22,10 +22,10 @@ import difflib
 import errno
 import os
 import re
-import shutil
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional
 
+from . import safe_files
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES
 
 STACK_SCHEMA_ENV = "DLUX_STACK_SCHEMA"
@@ -238,11 +238,7 @@ def line_ending(path: Path) -> str:
         data = path.read_bytes()
     except OSError:
         return "\n"
-    crlf = data.count(b"\r\n")
-    lf = data.count(b"\n")
-    if not lf and data.count(b"\r"):
-        return "\r"
-    return "\r\n" if crlf and crlf * 2 >= lf else "\n"
+    return safe_files.line_ending_of(data)
 
 
 def mixed_line_endings(path: Path) -> bool:
@@ -261,10 +257,8 @@ def mixed_line_endings(path: Path) -> bool:
 
 
 def write_text_keeping_endings(path: Path, text: str, *, newline: Optional[str] = None) -> None:
-    """Overwrite ``path`` with ``text`` (LF-normalised) in the file's own line endings."""
-    newline = newline or line_ending(path)
-    with path.open("w", encoding="utf-8", newline=newline) as stream:
-        stream.write(text)
+    """Overwrite ``path`` in place with ``text`` (LF-normalised) in the file's own line endings."""
+    safe_files.rewrite_stack_file(path, text, newline=newline)
 
 
 def read_only_files(paths: Iterable[Path]) -> List[Path]:
@@ -317,31 +311,35 @@ def ensure_writable(root, paths: Iterable[Path]) -> None:
 
 
 def write_updates(root, updates: Mapping[Path, str], backup: Path) -> None:
-    """Copy each original under ``backup``, then write ``updates``.
+    """Archive each original under ``backup``, then write ``updates``.
 
     A read-only file stops the whole write before anything is copied or
     written, with a message naming it (``PermissionError``, an ``OSError``).
 
-    The secrets file is not copied, so no second copy of the secrets outlives
-    their rotation. It is overwritten in place: it keeps its mode, owner and
-    inode, and is never left empty. Every other file keeps its line endings.
+    Every file is rewritten in place (``safe_files.rewrite_stack_file``): it
+    stays the same file, with its owner, group, mode and line endings. The
+    secrets file is the exception: it is replaced by a new file renamed over it
+    (``safe_files.replace_stack_file``), 0600 and with its owner, so a crash
+    leaves the old secrets or the new ones, and it is not archived, so no second copy of the secrets
+    outlives their rotation.
     """
     base = Path(root).resolve()
     secrets = secrets_file(base)
     ensure_writable(base, updates)
+    if secrets in updates and not safe_files.replace_keeps_owner(secrets, base):
+        raise PermissionError(
+            errno.EPERM,
+            f"Composer cannot rewrite {secrets.name} here and keep its owner: the secrets file is replaced by a new "
+            "file, and this process may not give files away (composer-executor may not). Nothing was changed; "
+            "run './start.sh check --fix' from the project folder.",
+            str(secrets),
+        )
     endings = {path: line_ending(path) for path in updates if path != secrets}
     for path in updates:
-        if path == secrets:
-            continue
-        destination = backup / path.relative_to(base)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, destination)
+        if path != secrets:
+            safe_files.archive_stack_file(path, backup / path.relative_to(base), root=base)
     for path, text in updates.items():
         if path == secrets:
-            with path.open("r+b") as stream:
-                stream.write(text.encode("utf-8", "surrogateescape"))
-                stream.truncate()
-                stream.flush()
-                os.fsync(stream.fileno())
-            continue
-        write_text_keeping_endings(path, text, newline=endings[path])
+            safe_files.replace_stack_file(path, text.encode("utf-8", "surrogateescape"), root=base, mode=0o600)
+        else:
+            safe_files.rewrite_stack_file(path, text, root=base, newline=endings[path])
