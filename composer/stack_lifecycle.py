@@ -105,8 +105,9 @@ def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] 
     for name, container in containers.items():
         if container:
             services[str(name)] = {"container": str(container), "since": since}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    safe_files.atomic_write_json(path, {"schema_version": 1, "services": services})
+    safe_files.make_stack_dirs(path.parent, root)
+    safe_files.rewrite_stack_file(path, json.dumps({"schema_version": 1, "services": services}, sort_keys=True) + "\n",
+                                  root=root, newline="\n")
     return path
 
 

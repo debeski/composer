@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import channel_config, registry, versions
-from .safe_files import atomic_write_text
+from .safe_files import rewrite_stack_file
 
 LOCK_FILENAME = ".composer-image"
 REPOSITORY = channel_config.IMAGE_REPOSITORY
@@ -165,7 +165,7 @@ def lock_state(project_dir=".") -> "tuple[str, Optional[Pin]]":
 
 def write_lock(pin: Pin, project_dir=".") -> Path:
     path = lock_file(project_dir)
-    atomic_write_text(path, pin.ref + "\n", mode=0o644, stack_owned=True)
+    rewrite_stack_file(path, pin.ref + "\n", root=project_dir, newline="\n")
     return path
 
 

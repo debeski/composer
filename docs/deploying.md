@@ -74,8 +74,9 @@ shell (`WEB_IMAGE=… ./start.sh`) is not passed, and the wrappers warn when the
 Compose file reads one that is set only there.
 
 `check --fix` writes to that file only when an operator at a terminal answers one
-of its questions (`DLUX_FRONT_PROXY`, `DLUX_UPDATE_POLICY`): the one line is set in
-place, the file keeps its owner, mode and line endings, and it is never copied
+of its questions (`DLUX_FRONT_PROXY`, `DLUX_UPDATE_POLICY`): only that line changes,
+through a new `0600` file renamed over the old one with its owner and line endings,
+and it is never copied
 ([questions](check.md#questions-at-a-terminal)).
 
 ### The resident pair keeps the values

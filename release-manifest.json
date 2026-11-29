@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
-  "version": "1.11.1",
-  "summary": "A fix to Composer 1.11.0. Composer runs as root in its container, and every rewrite of compose.yml (the Composer pin from ./start.sh update self or agent update, the resident block and obsolete services from check --fix), .composer-image and .composer-channel left the file owned by root, so the host's deploy user could no longer overwrite its own compose.yml and the next deploy failed. Each rewrite now keeps the file's owner, or for a new file its folder's.",
+  "version": "1.11.2b1",
+  "summary": "A fix to Composer 1.11.1: one way to write a stack's files, and the repair for files 1.11.0 left owned by root. Every stack file Composer writes in the project folder (Compose files, proxy configs, .composer-image, .composer-channel, the deploy record) is rewritten in place, so it keeps its owner, group, mode, ACLs and hard links although Composer runs as root. The wrappers and the secrets file are replaced by rename, the secrets file always 0600; new files and archives take the folder's owner. check reports stack files owned by root in a folder root does not own, and check --fix gives them back, so moving off 1.11.0 needs no chown by hand.",
   "highlights": [
-    "Rewrites of compose.yml, .composer-image and .composer-channel keep the host owner; a deploy user can overwrite them again.",
-    "A stack already hit needs one chown of its compose.yml back to the deploy user; later updates and check --fix keep it.",
-    "No stack, wrapper or DjangoLux changes: works with DjangoLux 1.17."
+    "Stack files are rewritten in place: owner, group, mode, ACLs and hard links stay as they were.",
+    "The wrappers and the secrets file are replaced by rename; the secrets file is always 0600 and never half written.",
+    "Archives under .xclude/ and new files take the project folder's owner, so a deploy user can move or restore them.",
+    "New check finding stack-file-owner; check --fix gives root-owned stack files back to the folder's owner.",
+    "From 1.11.0: run ./start.sh agent update (or update self), then ./start.sh check --fix. No stack, wrapper or DjangoLux changes."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.2b1"
 }

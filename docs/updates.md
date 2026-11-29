@@ -151,11 +151,11 @@ registry, so whoever can push to Docker Hub cannot change what a deployment runs
 4. It writes the result to `.composer-image` beside `.composer-channel`, and
    rewrites the generated block's `debeski/composer` lines to the same reference.
    The Compose edit is validated first and the original is kept under
-   `.xclude/dlux-agent-bootstrap/<UTC>/`. The rewritten `compose.yml`,
-   `.composer-image` and `.composer-channel` keep their owner (a new file takes its
-   folder's), so the host's deploy user can still overwrite them, although Composer
-   writes them as root. Before 1.11.1b1 they became root's; give such a stack's
-   `compose.yml` back to the deploy user once with `chown`.
+   `.xclude/dlux-agent-bootstrap/<UTC>/`. `compose.yml`, `.composer-image` and
+   `.composer-channel` are rewritten in place, so they keep their owner, mode and
+   ACLs although Composer writes them as root ([how Composer writes a stack's
+   files](stack-files.md)). Files 1.11.0 left root-owned are given back by the next
+   `check --fix` ([upgrading from 1.11.0](stack-files.md#upgrading-from-1110)).
 5. The wrapper then pulls that digest. A pull by digest is checked against the
    content, so the registry cannot substitute another image.
 

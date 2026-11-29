@@ -12,6 +12,7 @@ Start with the [README](../README.md) for what Composer is and a quick start.
 
 ## The stack
 
+- [How Composer writes a stack's files](stack-files.md): one in-place rewrite for every stack file, the wrappers and the secrets file by rename, owners of new files and archives, giving back files 1.11.0 left root-owned.
 - [Stack migrations](stack-migrations.md): stack schema stamps, each schema step, topology migrations, retired wiring `check --fix` normalizes.
 - [The generated proxy](proxy.md): stored files, cross-site requests (Fetch Metadata), trusted front proxies.
 - [Maintenance page](maintenance-page.md): the bundled page, a project's own page, the schema-3 migration.

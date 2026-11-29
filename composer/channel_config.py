@@ -79,7 +79,7 @@ def write_channel(channel, project_dir=".") -> Path:
     channel = normalize_channel(channel)
     path = channel_file(project_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    return safe_files.atomic_write_text(path, channel + "\n", mode=0o644, stack_owned=True)
+    return safe_files.rewrite_stack_file(path, channel + "\n", root=project_dir, newline="\n")
 
 
 def image_for_channel(channel) -> str:

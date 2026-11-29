@@ -168,12 +168,23 @@ def _unlock(fd: int) -> None:
     fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-def _open(path: Path):
-    """``(fd, writable)``: read-write when it can be, else read-only on an existing lock file."""
+def _open(path: Path, root=None):
+    """``(fd, writable)``: read-write when it can be, else read-only on an existing lock file.
+
+    A lock file it creates, and its folders, take the project folder's owner
+    (``safe_files.owner_for``), like every file Composer creates there.
+    """
+    from . import safe_files
+
     flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return os.open(path, os.O_RDWR | os.O_CREAT | flags, 0o644), True
+        safe_files.make_stack_dirs(path.parent, root)
+        new = not os.path.lexists(path)
+        owner = safe_files.owner_for(path, root) if new else None
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | flags, 0o644)
+        if new:
+            safe_files.keep_owner(fd, owner)
+        return fd, True
     except OSError as exc:
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
@@ -192,7 +203,7 @@ def hold(project_root=".", *, command: str = CHECK_FIX, clock=time.time) -> Iter
     """
     path = Path(project_root) / LOCK_PATH
     try:
-        fd, writable = _open(path)
+        fd, writable = _open(path, project_root)
     except OSError as exc:
         raise CheckFixLockError(
             f"Cannot open the Composer operation lock {path}: {exc.strerror or exc}; nothing was changed. "
