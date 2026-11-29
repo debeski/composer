@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "version": "1.11.2",
-  "summary": "A fix to Composer 1.11.1: one way to write a stack's files, and the repair for files 1.11.0 left owned by root. Every stack file Composer writes in the project folder (Compose files, proxy configs, .composer-image, .composer-channel, the deploy record) is rewritten in place, so it keeps its owner, group, mode, ACLs and hard links although Composer runs as root. The wrappers and the secrets file are replaced by rename, the secrets file always 0600; new files and archives take the folder's owner. check reports stack files owned by root in a folder root does not own, and check --fix gives them back, so moving off 1.11.0 needs no chown by hand.",
+  "version": "1.12.0b1",
+  "summary": "First beta of Composer 1.12: an optional check after a healthy deploy. ./start.sh --post-check and ./start.sh update --post-check run check once the deploy is ready and change nothing: a FAIL makes the run exit 3, WARNs are printed. --post-check-fix runs check --fix -y instead, as its own opt-in. COMPOSER_POST_CHECK=report|fix|off in the secrets file asks for it on every deploy; the resident pair never runs it.",
   "highlights": [
-    "Stack files are rewritten in place: owner, group, mode, ACLs and hard links stay as they were.",
-    "The wrappers and the secrets file are replaced by rename; the secrets file is always 0600 and never half written.",
-    "Archives under .xclude/ and new files take the project folder's owner, so a deploy user can move or restore them.",
-    "New check finding stack-file-owner; check --fix gives root-owned stack files back to the folder's owner.",
-    "From 1.11.0: run ./start.sh agent update (or update self), then ./start.sh check --fix. No stack, wrapper or DjangoLux changes."
+    "--post-check: check after a healthy ./start.sh or ./start.sh update; a FAIL exits 3, WARNs only print.",
+    "--post-check-fix: check --fix -y after the deploy, a separate opt-in because it can rewrite files and recreate services.",
+    "COMPOSER_POST_CHECK=report|fix|off (secrets file or native run); an unknown value is refused before deploying; --no-post-check overrides it.",
+    "Defined exit status: 0 healthy and clean, 1 deploy failed, 2 refused, 3 deployed but the check failed, 130 interrupted.",
+    "Off by default. No stack, wrapper or DjangoLux changes."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.0b1"
 }

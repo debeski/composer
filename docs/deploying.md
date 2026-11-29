@@ -396,6 +396,59 @@ answer, and the failure message says so (or says the proxy could not be started)
 The failed containers stay as they are for diagnosis: putting the previous image
 back after its successor migrated the database would itself be a downgrade.
 
+## Post-deploy check
+
+Composer can run [`check`](check.md) once a deploy is healthy, so a pipeline that
+deploys with `./start.sh` or `./start.sh update` gets one pass/fail for both. It is
+off unless asked for.
+
+| Ask with | What runs after "Environment ready" |
+| --- | --- |
+| `--post-check`, or `COMPOSER_POST_CHECK=report` | `check`: changes nothing. A FAIL fails the run; WARNs are printed and do not. |
+| `--post-check-fix`, or `COMPOSER_POST_CHECK=fix` | `check --fix -y`: applies the repairs without asking, which can rewrite stack files and recreate services, then fails the run if a FAIL remains. |
+| `--no-post-check`, or `COMPOSER_POST_CHECK=off` (or unset) | nothing |
+
+```bash
+./start.sh --post-check                 # deploy, then report
+./start.sh update --post-check web      # update web, then check the whole stack
+./start.sh update --post-check-fix      # update, then check --fix -y
+```
+
+- **Only after a healthy deploy.** The check runs after the health check, the
+  post-start tasks and the stability confirmation have passed. A deploy that fails
+  exits as before and runs no check. `restart`, `stop`, `pull` and `agent update`
+  never run it.
+- **As its own `check` run.** It starts once the deploy has finished and released
+  the [operation lock](#one-operation-at-a-time), with the same `-f`/`-d`, so it sees
+  exactly what `./start.sh check` run next would see, and `check --fix` takes the
+  lock itself. The [deploy status](#deploy-status) stays `ready`: the deploy is up.
+- **A flag wins over the variable.** `--no-post-check` turns off a variable set in
+  the secrets file for one run. Any other value of `COMPOSER_POST_CHECK` (`1`,
+  `yes`, a typo) is refused with exit `2` before anything is deployed, so a pipeline
+  never passes without the check it asked for.
+- **Where the variable is read.** Like every value, it reaches Composer from the
+  [secrets file](#secrets) or, for a native `python -m composer` run, from the
+  environment. The wrappers do not pass a shell variable into the deployer
+  (`COMPOSER_POST_CHECK=report ./start.sh` runs no check), so a command line uses
+  the flag. Set in the secrets file, it applies to every `./start.sh` and
+  `./start.sh update` on that host.
+- **Never in the resident pair.** `composer-agent` inherits the secrets file's
+  values, but the updates it and `composer-executor` run (an Operations apply, an
+  image update from the panel) ignore the variable.
+
+A pipeline whose deploy step runs one command on the server puts the flag in it,
+for example `./start.sh update --post-check` as the step's start command.
+
+### Exit status
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Deployed and healthy; the post-deploy check, when asked for, found no FAIL (its WARNs are printed). |
+| `1` | The deploy failed (pull, `up`, health check, post-start tasks, or another run holds the operation lock). No check ran. |
+| `2` | Refused before anything was deployed: a usage error, an unknown `COMPOSER_POST_CHECK` value, or another refusal this page describes. |
+| `3` | Deployed and healthy, but the post-deploy check reported a FAIL, or could not start. With `--post-check-fix`: a FAIL remains after its repairs. The check's results are printed above. Retrying the deploy does not clear it: fix the finding, then run `./start.sh check`. |
+| `130` | Interrupted with Ctrl+C, during the deploy or the check. |
+
 ## How a run behaves
 
 - **Version**: every service gets `COMPOSER_VERSION`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.12.0b1
+
+- **Post-Deploy Check (Opt-In)**: `./start.sh` and `./start.sh update` (and `-u`) take `--post-check`, which runs `check` once the deploy is healthy (after the health check, post-start tasks and `confirm_stable`) and changes nothing, and `--post-check-fix`, which runs `check --fix -y`; `--no-post-check` turns either off for one run. `composer/post_check.py` runs it as its own `python -m composer check [-f FILE] [-d] [--fix -y]` process after `DockerComposeLauncher.run` has released the operation lock (`check --fix` takes it itself); the deploy status stays `ready`. `restart`, `stop`, `pull` and `agent update` never run it.
+- **`COMPOSER_POST_CHECK`**: `report`, `fix` or `off` (unset = off), read from the secrets file or a native run's environment; a flag wins. Any other value exits `2` before anything is deployed. The wrappers are unchanged (wrapper 8) and do not pass a shell variable, as for `COMPOSER_ASSUME_YES`. Ignored inside the resident pair: runs carrying `COMPOSER_IN_EXECUTOR` or `COMPOSER_OPERATION_ID` skip it and `agent watch` drops it from its update children's environment, since `composer-agent` inherits the secrets file.
+- **Deploy Exit Status**: `0` deployed healthy and the check (when asked for) found no FAIL, `1` the deploy failed (no check ran), `2` refused before deploying, `3` deployed and healthy but the check reported a FAIL, could not start, or (with `--post-check-fix`) a FAIL remains after its repairs, `130` interrupted. Documented in `docs/deploying.md` (Post-deploy check), `docs/commands.md` and `docs/check.md`.
+
 ## v1.11.2
 
 - **Stable 1.11.2 (fix)**: Promote the published and accepted 1.11.2b1: one way to write a stack file (in place, so owner, group, mode, ACLs and hard links stay; the wrappers and the secrets file by rename, the secrets file always 0600, refused where the owner cannot be kept), archives and new files owned like the project folder, and the `stack-file-owner` check whose `check --fix` gives back what 1.11.0 left root-owned. Accepted with a real 1.11.0 -> 1.11.2b1 `update self` by a deploy user on a Linux filesystem: the deploy user's `cp` over `compose.yml` failed before `check --fix` and succeeded after it, with no manual `chown`. No stack, wrapper or DjangoLux changes; pairs with DjangoLux 1.17.

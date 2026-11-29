@@ -1,6 +1,38 @@
 import argparse
 
 
+def _add_post_check_options(parser):
+    """The opt-in ``check`` once the deploy is healthy (``COMPOSER_POST_CHECK``)."""
+    post_check = parser.add_mutually_exclusive_group()
+    post_check.add_argument(
+        "--post-check",
+        dest="post_check",
+        action="store_const",
+        const="report",
+        help=(
+            "Once the deploy is healthy, run 'check' and change nothing: a FAIL makes this "
+            "run exit 3, WARNs are printed (overrides COMPOSER_POST_CHECK)"
+        ),
+    )
+    post_check.add_argument(
+        "--post-check-fix",
+        dest="post_check",
+        action="store_const",
+        const="fix",
+        help=(
+            "Once the deploy is healthy, run 'check --fix -y': it can rewrite stack files and "
+            "recreate services; a FAIL left after it makes this run exit 3"
+        ),
+    )
+    post_check.add_argument(
+        "--no-post-check",
+        dest="post_check",
+        action="store_const",
+        const="off",
+        help="Do not run the post-deploy check, whatever COMPOSER_POST_CHECK says",
+    )
+
+
 def parse_args():
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
@@ -18,10 +50,12 @@ def parse_args():
             "  restart [-f FILE] [-d] [--status-file PATH] [service]\n"
             "      Restart running containers (short alias: composer -r).\n"
             "      Run 'composer restart --help' for details.\n"
-            "  update [-b] [--force] [-f FILE] [-d] [service...]\n"
+            "  update [-b] [--force] [--post-check|--post-check-fix] [-f FILE] [-d] [service...]\n"
             "      Update the Composer deployer first (wrapper 5+), then pull the\n"
             "      latest image(s), recreate, health-check, and run post-start tasks.\n"
             "      Name services to update only those; the deployer is left as is.\n"
+            "      --post-check runs 'check' once the deploy is healthy (exit 3 on a\n"
+            "      FAIL); --post-check-fix runs 'check --fix -y' (COMPOSER_POST_CHECK).\n"
             "  pull [-f FILE] [-d] [service...]\n"
             "      Pull images without recreating containers.\n"
             "  update self\n"
@@ -126,6 +160,7 @@ def parse_args():
         metavar="PATH",
         help="Write a JSON deploy-status file to PATH (overrides COMPOSER_STATUS_FILE)",
     )
+    _add_post_check_options(parser)
     parser.add_argument(
         "--down",
         action="store_true",
@@ -215,6 +250,7 @@ def parse_update_args(argv):
         metavar="PATH",
         help="Write a JSON deploy-status file to PATH (overrides COMPOSER_STATUS_FILE)",
     )
+    _add_post_check_options(parser)
     parser.add_argument(
         "service",
         nargs="*",
