@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.11.2b1",
+  "version": "1.11.2",
   "summary": "A fix to Composer 1.11.1: one way to write a stack's files, and the repair for files 1.11.0 left owned by root. Every stack file Composer writes in the project folder (Compose files, proxy configs, .composer-image, .composer-channel, the deploy record) is rewritten in place, so it keeps its owner, group, mode, ACLs and hard links although Composer runs as root. The wrappers and the secrets file are replaced by rename, the secrets file always 0600; new files and archives take the folder's owner. check reports stack files owned by root in a folder root does not own, and check --fix gives them back, so moving off 1.11.0 needs no chown by hand.",
   "highlights": [
     "Stack files are rewritten in place: owner, group, mode, ACLs and hard links stay as they were.",
@@ -9,5 +9,5 @@
     "New check finding stack-file-owner; check --fix gives root-owned stack files back to the folder's owner.",
     "From 1.11.0: run ./start.sh agent update (or update self), then ./start.sh check --fix. No stack, wrapper or DjangoLux changes."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.2b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.11.2"
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.11.2
+
+- **Stable 1.11.2 (fix)**: Promote the published and accepted 1.11.2b1: one way to write a stack file (in place, so owner, group, mode, ACLs and hard links stay; the wrappers and the secrets file by rename, the secrets file always 0600, refused where the owner cannot be kept), archives and new files owned like the project folder, and the `stack-file-owner` check whose `check --fix` gives back what 1.11.0 left root-owned. Accepted with a real 1.11.0 -> 1.11.2b1 `update self` by a deploy user on a Linux filesystem: the deploy user's `cp` over `compose.yml` failed before `check --fix` and succeeded after it, with no manual `chown`. No stack, wrapper or DjangoLux changes; pairs with DjangoLux 1.17.
+
 ## v1.11.2b1
 
 - **One Way To Write A Stack File**: 1.11.1 had three patterns for the same files (temp + rename copying the old owner in `agent_installer._atomic_write` and `stack_cleanup`, temp + rename taking the folder's owner in `safe_files.atomic_write_text(stack_owned=True)`, in place after a backup in `stack_schema.write_updates`), and wrote the secrets file in place in one path and by rename in another. New `safe_files.rewrite_stack_file` rewrites an existing host stack file in place (no link followed, regular files only, write + truncate + fsync, the old bytes put back on a failed write, line endings kept), so its inode, owner, group, mode, ACLs and hard links stay as they were; a missing file is created exclusively with `safe_files.owner_for`'s owner. Every writer uses it: the pin and resident block (`agent_installer._write_compose`), every migration (`stack_schema.write_updates`), the obsolete-services cleanup (its validated candidate is no longer renamed over the source), `image_pin.write_lock`, `channel_config.write_channel` and the deploy record (`downgrade_guard.write_record`). `safe_files.stack_owned` and `stack_file_owner` are removed.
