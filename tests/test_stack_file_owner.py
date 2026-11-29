@@ -328,8 +328,10 @@ class _FakeOwners:
 
     @contextmanager
     def active(self, root_user=True):
+        # can_heal reads the real process (euid, CapEff in /proc): the fake decides it instead.
         with mock.patch.multiple(stack_owner.os, lstat=self._fake(self.real_lstat), stat=self._fake(self.real_stat),
-                                 chown=self.chown, geteuid=lambda: 0 if root_user else 1000):
+                                 chown=self.chown), \
+                mock.patch.object(stack_owner, "can_heal", return_value=root_user):
             yield self
 
 
