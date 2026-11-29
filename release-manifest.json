@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "version": "1.12.0b1",
-  "summary": "First beta of Composer 1.12: an optional check after a healthy deploy. ./start.sh --post-check and ./start.sh update --post-check run check once the deploy is ready and change nothing: a FAIL makes the run exit 3, WARNs are printed. --post-check-fix runs check --fix -y instead, as its own opt-in. COMPOSER_POST_CHECK=report|fix|off in the secrets file asks for it on every deploy; the resident pair never runs it. Includes the 1.11.3b1 fixes.",
+  "summary": "First beta of Composer 1.12: an optional check after a healthy deploy. ./start.sh --post-check and ./start.sh update --post-check run check once the deploy is ready and change nothing: a FAIL makes the run exit 3, WARNs are printed. --post-check-fix runs check --fix -y instead, as its own opt-in. COMPOSER_POST_CHECK=report|fix|off in the secrets file asks for it on every deploy; the resident pair never runs it. Also: moving a stack off its bind-mounted maintenance page writes the page's Content-Security-Policy in the same step, and check --fix drops the old ADMIN_PASS default admin.",
   "highlights": [
     "--post-check: check after a healthy ./start.sh or ./start.sh update; a FAIL exits 3, WARNs only print.",
     "--post-check-fix: check --fix -y after the deploy, a separate opt-in because it can rewrite files and recreate services.",
     "COMPOSER_POST_CHECK=report|fix|off (secrets file or native run); an unknown value is refused before deploying; --no-post-check overrides it.",
     "Defined exit status: 0 healthy and clean, 1 deploy failed, 2 refused, 3 deployed but the check failed, 130 interrupted.",
-    "Includes 1.11.3b1: the schema-3 migration writes the maintenance page's CSP, and the new admin-pass-default finding and repair.",
+    "The schema-3 migration writes the maintenance page's CSP, and the new admin-pass-default finding and repair.",
     "Off by default. No stack, wrapper or DjangoLux changes."
   ],
   "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.0b1"
