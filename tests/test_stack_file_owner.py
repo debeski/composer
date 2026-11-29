@@ -124,6 +124,13 @@ class RewriteInPlaceTests(_Project):
                 safe_files.rewrite_stack_file(path, "services:\n  web: {}\n  worker: {}\n")
         self.assertEqual(path.read_text(), "services:\n  web: {}\n")
 
+    def test_a_failed_first_write_leaves_no_file(self):
+        target = self.root / ".composer-image"
+        with mock.patch.object(safe_files, "_write_all", side_effect=OSError(errno.ENOSPC, "No space left")):
+            with self.assertRaises(OSError):
+                safe_files.rewrite_stack_file(target, "x\n", root=self.root)
+        self.assertFalse(os.path.lexists(target))
+
     def test_a_missing_file_is_created_with_the_mode_asked(self):
         path = safe_files.rewrite_stack_file(self.root / ".composer-channel", "beta\n", root=self.root)
         self.assertEqual(path.read_text(), "beta\n")
@@ -365,6 +372,15 @@ class HealTests(_Project):
         self.assertNotIn("compose.yml", [entry.relative for entry in found])
         self.assertEqual(fake.chowned, [])
 
+    def test_a_linked_parent_folder_is_not_followed(self):
+        elsewhere = self.write("elsewhere/Caddyfile", ":80 {\n}\n")
+        (self.root / ".proxy").symlink_to(elsewhere.parent)
+        owners = {".": DEPLOY, "elsewhere/Caddyfile": (0, 0)}
+        with _FakeOwners(self.root, owners).active() as fake:
+            found = stack_owner.root_owned(self.root)
+        self.assertEqual([entry.relative for entry in found], [])
+        self.assertEqual(fake.chowned, [])
+
     def test_a_hard_linked_file_is_reported_and_left_alone(self):
         owners = {".": DEPLOY, "compose.yml": (0, 0)}
         with _FakeOwners(self.root, owners, links={"compose.yml": 2}).active() as fake:
@@ -404,6 +420,14 @@ class CheckTests(_Project):
         with _in(self.root), _FakeOwners(self.root, {".": DEPLOY, "compose.yml": DEPLOY}).active():
             entry = self.launcher._check_stack_owners()
         self.assertEqual(entry["level"], OK)
+
+    def test_the_operations_preview_lists_the_files_an_apply_gives_back(self):
+        from composer import ops
+
+        with _in(self.root), _FakeOwners(self.root, {".": DEPLOY, "compose.yml": (0, 0)}).active():
+            entries = ops._stack_owner_repair(self.launcher)
+        self.assertEqual([(entry["name"], entry["files"]) for entry in entries], [("stack-file-owner", ["compose.yml"])])
+        self.assertIn("1000:1000", entries[0]["note"])
 
     def test_check_fix_plans_the_heal_even_with_nothing_else_to_do(self):
         args = SimpleNamespace(file="", fix=True, yes=True, json=False, deep=False)
@@ -493,6 +517,21 @@ class RootMatrixTests(_Project):
         for path in (channel, self.root / ".xclude", self.root / ".xclude" / "composer-deploy",
                      self.root / downgrade_guard.RECORD):
             self.assertEqual((os.lstat(path).st_uid, os.lstat(path).st_gid), DEPLOY, str(path))
+
+    def test_composers_own_records_and_lock_take_the_folders_owner(self):
+        from composer import check_lock, stack_lifecycle
+
+        record = stack_lifecycle.record_pending(self.root, {"web": "abc"})
+        with check_lock.hold(self.root):
+            lock = self.root / check_lock.LOCK_PATH
+            self.assertEqual(os.lstat(lock).st_uid, DEPLOY[0])
+        for path in (record, record.parent, record.parent.parent):
+            self.assertEqual((os.lstat(path).st_uid, os.lstat(path).st_gid), DEPLOY, str(path))
+
+    def test_a_new_file_takes_the_folders_group_even_when_root_owns_the_folder(self):
+        os.chown(self.root, 0, DEPLOY[1])
+        channel = channel_config.write_channel("beta", self.root)
+        self.assertEqual((os.lstat(channel).st_uid, os.lstat(channel).st_gid), (0, DEPLOY[1]))
 
     def test_the_secrets_file_is_0600_and_stays_the_deploy_users(self):
         path = self.owned(".secrets/.env", "A=1\n", mode=0o600)

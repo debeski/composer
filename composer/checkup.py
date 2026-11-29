@@ -2480,6 +2480,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     results[index] = self._check_composer_channel()
             if self._fix_confirmed:
                 fixed.extend(self._finish_fix(args, self._fix_baseline))
+                # Last: whatever this run itself left root-owned in Composer's own folders
+                # (an app-permissions walk's manifest, a helper container's archive).
+                swept = stack_owner.root_owned(".", extra=self._maintenance_compose_files()) if stack_owner.can_heal() else []
+                if swept:
+                    fixed.append(self._heal_stack_owners(swept))
         if args.fix and any(entry["level"] == OK and entry["name"].startswith("fix:") for entry in fixed):
             # The fixes may have added or removed services.
             self.discover_services(silent=True)

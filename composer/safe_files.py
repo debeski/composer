@@ -185,6 +185,7 @@ def rewrite_stack_file(path: PathLike, data: Union[str, bytes], *, root: Optiona
 
 
 def _create_stack_file(target: Path, payload: bytes, *, root, mode: int, data, newline) -> Path:
+    owner = owner_for(target, root)  # before it exists: its folder's
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         descriptor = os.open(target, flags, 0o600)
@@ -193,10 +194,15 @@ def _create_stack_file(target: Path, payload: bytes, *, root, mode: int, data, n
         return rewrite_stack_file(target, data, root=root, newline=newline, mode=mode)
     try:
         os.fchmod(descriptor, mode)
-        keep_owner(descriptor, owner_for(target, root))
+        keep_owner(descriptor, owner)
         _write_all(descriptor, payload)
-    finally:
+    except BaseException:
+        # Created by this call and not complete: an empty or half file would
+        # read as a damaged one (an unreadable .composer-image), so it goes.
         os.close(descriptor)
+        os.unlink(target)
+        raise
+    os.close(descriptor)
     return target
 
 
@@ -211,11 +217,12 @@ def make_stack_dirs(path: PathLike, root: Optional[PathLike] = None) -> Path:
             break
         walk = walk.parent
     for folder in reversed(missing):
+        owner = owner_for(folder, root)  # before it exists: its parent's
         try:
             os.mkdir(folder)
         except FileExistsError:
             continue
-        keep_owner(folder, owner_for(folder, root))
+        keep_owner(folder, owner)
     if not target.is_dir():
         raise NotADirectoryError(errno.ENOTDIR, f"{target} is not a folder", str(target))
     return target
@@ -280,7 +287,7 @@ def replace_stack_file(path: PathLike, data: Union[str, bytes], *, root: Optiona
             stream.write(_encode(data, "\n"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, final_mode)
+            os.fchmod(stream.fileno(), final_mode)
         os.replace(temporary, target)
     except BaseException:
         if os.path.lexists(temporary):

@@ -148,9 +148,7 @@ def _archive_root(project_root: Path) -> Path:
     while destination.exists():
         suffix += 1
         destination = base / f"{stamp}-{suffix}"
-    safe_files.make_stack_dirs(destination.parent, project_root)
-    destination.mkdir()
-    safe_files.keep_owner(destination, safe_files.owner_for(destination, project_root))
+    safe_files.make_stack_dirs(destination, project_root)
     return destination
 
 

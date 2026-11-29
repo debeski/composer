@@ -225,6 +225,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_celery_repair(launcher))
     repairs.extend(_stamp_repair(launcher))
     repairs.extend(_composer_pin_repair(launcher))
+    repairs.extend(_stack_owner_repair(launcher))
     repairs.extend(_lifecycle_repairs(launcher, args, results))
     return repairs, compose_digest(launcher)
 
@@ -455,6 +456,24 @@ def _composer_pin_repair(launcher):
         "files": [str(f) for f in outcome["files"]],
         "diff": redact_text(str(outcome.get("diff") or ""))[:MAX_DIFF_CHARS],
         "note": f"Pin the resident pair to {lock.ref}.",
+    }]
+
+
+def _stack_owner_repair(launcher):
+    """`check --fix` gives root-owned stack files back to the project folder's owner (``stack_owner``)."""
+    from . import stack_owner
+
+    owner = stack_owner.project_owner(".")
+    found = stack_owner.root_owned(".", extra=list(getattr(launcher, "active_compose_files", None) or []))
+    if not found or owner is None:
+        return []
+    return [{
+        "name": "stack-file-owner",
+        "files": [entry.relative for entry in found][:200],
+        "diff": "",
+        "note": f"Give these files back to the project folder's owner ({owner[0]}:{owner[1]}): they are owned by "
+                "root. Only the owner changes; links are not followed, and a file with more than one hard link "
+                "is left alone.",
     }]
 
 

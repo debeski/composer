@@ -18,7 +18,8 @@ and so is anything that is not a regular file.
 This covers the Compose files (the Composer pin, the resident block and every other
 `check --fix` repair), the proxy configs (`.proxy/Caddyfile`,
 `.proxy/default.conf.template`), `.composer-image`, `.composer-channel` and the
-deploy record `.xclude/composer-deploy/deployed.json`.
+deploy record `.xclude/composer-deploy/deployed.json`, and Composer's own records in
+`.xclude/composer-check/` (`pending-recreate.json`, the `check --fix` lock).
 
 **Two files are replaced by rename instead**, because overwriting them in place is
 wrong:
@@ -39,7 +40,8 @@ temp file behind.
 
 **A file or folder Composer creates** (a new `.composer-image`, an archive under
 `.xclude/`, a kept maintenance page in `.proxy/maintenance/`) takes the owner of the
-folder it is created in.
+folder it is created in. A new file whose first write fails is removed rather than
+left empty or half written.
 
 **Root is never the owner Composer chooses inside a folder root does not own.**
 Where the rules above would make a file root's (a new file in a folder 1.11.0 left
@@ -81,6 +83,13 @@ maintenance page were still created as root's. Composer 1.11.2 repairs that apar
   `./start.sh`, or the resident executor), never follows a link (`lchown`; a link
   itself is skipped), leaves another user's file alone, and reports and skips a
   file with more than one hard link, as [app permissions](app-permissions.md) does.
+  A link anywhere between the project folder and the file (a linked `.proxy`, say)
+  is not followed either.
+- After a confirmed `check --fix`, the same repair runs once more over what the run
+  itself created as root in Composer's folders (the app-permissions walk writes its
+  manifest from a container of its own), so the next `check` finds nothing.
+- The Operations card's preview lists these files under `stack-file-owner`, so an
+  apply changes no owner the preview did not show.
 
 What it looks at: the Compose files (the active ones, `compose.dev.yml` and their
 `.yaml` and `docker-compose` spellings), `.composer-image`, `.composer-channel`, the

@@ -57,6 +57,10 @@ def project_owner(root) -> Optional[Tuple[int, int]]:
 
 
 def _entry(root: Path, path: Path) -> Optional[Entry]:
+    # No link anywhere between the project folder and the entry: ``lchown``
+    # protects only the last name, and a linked parent would lead elsewhere.
+    if Path(os.path.realpath(path.parent)) != path.parent or not path.parent.is_relative_to(root):
+        return None
     try:
         info = os.lstat(path)
     except OSError:
