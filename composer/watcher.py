@@ -544,6 +544,9 @@ class WatchRuntime:
         if args.file:
             self.child.extend(["-f", args.file])
         self.env = os.environ.copy()
+        # The secrets file's values reach this container; a post-deploy check
+        # is the operator's run, never the resident updater's.
+        self.env.pop("COMPOSER_POST_CHECK", None)
         if args.status_file:
             self.env["COMPOSER_STATUS_FILE"] = args.status_file
         excluded = parse_service_list(self.env.get("COMPOSER_EXCLUDE_SERVICES"))

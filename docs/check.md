@@ -32,6 +32,12 @@ counts `results`; repairs `--fix` applied are listed separately under `fixes`.
 `check` exits `1` when any result or applied fix is a `fail`, and `0` otherwise: a
 WARN never makes it fail.
 
+`./start.sh --post-check` and `./start.sh update --post-check` run this check once
+the deploy is healthy, and `--post-check-fix` runs `check --fix -y`; the deploy then
+exits `3` when the check exits non-zero. Off unless asked for (the flags, or
+`COMPOSER_POST_CHECK=report|fix` in the secrets file): see
+[post-deploy check](deploying.md#post-deploy-check).
+
 Without `--fix`, `--beta` or `--stable`, `check` changes nothing, in the project or in
 Docker: it creates no volume, bind folder or network. The findings that need an
 image's DjangoLux version run `python -m dlux --version` in a throwaway container that

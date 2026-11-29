@@ -39,6 +39,7 @@ from .docker_compose_manager import DockerComposeMixin
 from .failure_hints import clarify_hook_lines, hook_failures
 from .downgrade_guard import DowngradeGuardMixin
 from .health_monitor import HealthMonitorMixin
+from . import post_check
 from .post_start_hooks import PostStartHooksMixin
 from .progress import PullProgress
 from .rendering import RenderingMixin
@@ -259,6 +260,9 @@ class DockerComposeLauncher(
         self.up_service = None
         # `agent update` pins the channel's signed release before it pulls.
         self.pin_resident: Optional[Dict[str, bool]] = None
+        self.post_check_flag: Optional[str] = None
+        self.post_check_mode = post_check.OFF
+        self.post_check_due = False
         self.restart_mode = False
         self.restart_service = None
         self.restart_services: List[str] = []
@@ -758,6 +762,7 @@ class DockerComposeLauncher(
         self.skip_config = update_args.skip_config
         self.force_makemigrations = update_args.make_migrations
         self.target_app = update_args.app
+        self.post_check_flag = update_args.post_check
         self.resolve_active_compose_files()
         self.status_file = (
             update_args.status_file or os.environ.get("COMPOSER_STATUS_FILE") or None
@@ -1028,6 +1033,26 @@ class DockerComposeLauncher(
         return app_permissions.ensure_for_image(self, image, config)
 
     def run(self):
+        self._run()
+        if self.post_check_due:
+            code = post_check.run(self.post_check_mode, self.compose_file, self.dev_mode)
+            if code:
+                sys.exit(code)
+
+    def resolve_post_check(self) -> None:
+        """Settle the post-deploy check before the deploy starts; an unknown value exits 2."""
+        deploying = not (
+            self.down_mode or self.restart_mode or self.pull_only_mode or self.pin_resident is not None
+        )
+        if not deploying:
+            return
+        try:
+            self.post_check_mode = post_check.resolve(self.post_check_flag, os.environ)
+        except post_check.PostCheckError as exc:
+            print(f"✖ {exc}", file=sys.stderr)
+            sys.exit(2)
+
+    def _run(self):
         try:
             argv = _normalize_leading_global_options(sys.argv[1:])
             pipeline_configured = False
@@ -1224,6 +1249,7 @@ class DockerComposeLauncher(
                     self.down_volumes = args.volumes
                     self.purge = args.purge
                     self.assume_yes = args.yes
+                    self.post_check_flag = args.post_check
 
                     # Status reporting + version gate config (env, overridable by flags).
                     self.status_file = args.status_file or os.environ.get("COMPOSER_STATUS_FILE") or None
@@ -1238,6 +1264,7 @@ class DockerComposeLauncher(
             if conflict:
                 print(f"✖ {conflict}", file=sys.stderr)
                 sys.exit(2)
+            self.resolve_post_check()
             self.take_project_lock()
             self.extract_config()
             if self.dev_mode:
@@ -1483,6 +1510,9 @@ class DockerComposeLauncher(
             self.deploy_warnings = [*(getattr(self, "deploy_warnings", None) or []), *self.no_admin_notice()]
             for warning in getattr(self, "deploy_warnings", None) or []:
                 print(f"⚠ {warning}")
+            # Run by ``run`` once the project lock is released: ``check --fix``
+            # takes the same lock.
+            self.post_check_due = self.post_check_mode != post_check.OFF
 
         except KeyboardInterrupt:
             self.handle_interrupt()

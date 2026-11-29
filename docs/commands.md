@@ -21,6 +21,9 @@ where they make sense, to the commands below.
 | `-u [service]` | Compact form of `update`: pull the latest image(s), then recreate immediately. Pass a service name to scope it. |
 | `--force` | Deploy an older image anyway: bypasses the preflight [version gate](updates.md#version-gate) and the [downgrade guard](deploying.md#downgrade-guard). Restore a matching database backup first. |
 | `--status-file PATH` | Write a JSON [deploy-status](deploying.md#deploy-status) file to `PATH` (overrides `COMPOSER_STATUS_FILE`). |
+| `--post-check` | Once the deploy is healthy, run `check` and change nothing: a FAIL makes the run exit `3`. Overrides `COMPOSER_POST_CHECK`. [Post-deploy check](deploying.md#post-deploy-check). |
+| `--post-check-fix` | Once the deploy is healthy, run `check --fix -y` (it can rewrite stack files and recreate services); a FAIL left after it makes the run exit `3`. |
+| `--no-post-check` | Run no post-deploy check, whatever `COMPOSER_POST_CHECK` says. |
 | `--down` | Stop everything (see [`stop`](#stop)). |
 | `-v`, `--volumes` | With `--down`: remove volumes too. Confirmation required. |
 | `-p`, `--purge` | With `--down`: also remove built untagged images, volumes, networks, orphans, and dangling build cache. Confirmation required. |
@@ -31,14 +34,16 @@ where they make sense, to the commands below.
 
 ### `update`
 
-`composer update [-b] [--force] [--skip-config] [-nm|-mm] [-a APP] [--status-file PATH] [-f FILE] [-d] [service...]`
+`composer update [-b] [--force] [--skip-config] [-nm|-mm] [-a APP] [--status-file PATH] [--post-check|--post-check-fix|--no-post-check] [-f FILE] [-d] [service...]`
 
 Updates the Composer deployer first (wrapper 5+), then pulls the latest image(s),
 recreates the affected containers, waits for health checks, and runs post-start
 tasks. Name services to scope both the pull and the recreate; naming them leaves the
 deployer as it is. `-u [service]` is the compact form. A resident pair on a moving
 Composer tag is left out; it moves through `agent update`. Details:
-[image updates](updates.md#image-updates).
+[image updates](updates.md#image-updates). `--post-check` / `--post-check-fix` run
+`check` (or `check --fix -y`) once the update is healthy, over the whole stack even
+when services are named: [post-deploy check](deploying.md#post-deploy-check).
 
 ### `pull`
 
@@ -118,7 +123,8 @@ and `--since`/`--until` bound the window. `composer logs` is an alias.
 Diagnoses the outside of a stack, and with `--fix` repairs it, then stops and removes
 the services the repairs drop and recreates the running services they change
 (`--no-recreate` leaves that to `./start.sh`). Reference, with every finding:
-[`composer check`](check.md).
+[`composer check`](check.md). A deploy can run it for you once it is healthy:
+[post-deploy check](deploying.md#post-deploy-check).
 
 ### `app-permissions revert`
 
