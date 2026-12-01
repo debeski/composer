@@ -208,3 +208,83 @@ class MissingActiveVersionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _StackGate(_Gate):
+    def __init__(self, labels, **kwargs):
+        super().__init__(**kwargs)
+        self._labels = labels
+
+    def image_labels(self, image):
+        return dict(self._labels)
+
+
+def _manifest_label(baked):
+    return json.dumps({"schema_version": 1, "version": "0.14.0", "baked_dlux_version": baked})
+
+
+class StackGateTests(unittest.TestCase):
+    """A card image update across a stack-layout change (CRM sales, 2026-11-26).
+
+    A 1.15 app on a schema-4 stack took the 1.16 image; its updater runs only in
+    `worker`, which that stack lacked, so the maintenance flag stayed up.
+    """
+
+    def _run(self, labels, deployed, **kwargs):
+        from unittest import mock
+
+        gate = _StackGate(labels, label="1.16.0", **kwargs)
+        with mock.patch("composer.stack_schema.deployment_schema", return_value=deployed):
+            return gate, gate.preflight_version_gate()
+
+    def test_a_labelled_image_needing_more_is_refused(self):
+        gate, (ok, message) = self._run({"org.dlux.stack-schema": "5"}, 4)
+        self.assertFalse(ok)
+        self.assertIn(
+            "This image needs stack schema 5; this deployment's stack files are schema 4. "
+            "Run ./start.sh check --fix on the server first, then update.",
+            message,
+        )
+        self.assertIn("--force", message)
+        self.assertEqual(gate.gate_stack_schema, {"image": "registry.example/demo:latest", "required": 5, "deployed": 4})
+        self.assertEqual(gate.exec_calls, [], "refused before the version gate asks the deployment anything")
+
+    def test_an_unlabelled_image_falls_back_to_its_baked_djangolux(self):
+        _gate, (ok, message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.16.0b1")}, 4)
+        self.assertFalse(ok)
+        self.assertIn("needs stack schema 5", message)
+
+    def test_a_plain_version_label_is_not_read_as_djangolux(self):
+        # The database image carries an OCI version (16.4), not a DjangoLux one.
+        _gate, (ok, _message) = self._run({"org.opencontainers.image.version": "16.4"}, 4, enabled=False)
+        self.assertTrue(ok)
+
+    def test_a_current_stack_passes_to_the_version_gate(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, 5, enabled=False)
+        self.assertTrue(ok)
+
+    def test_an_unstamped_stack_is_not_gated(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, None, enabled=False)
+        self.assertTrue(ok)
+
+    def test_force_overrides_it(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, 4, force=True, enabled=False)
+        self.assertTrue(ok)
+
+    def test_an_old_image_on_an_old_stack_passes(self):
+        _gate, (ok, _message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.15.5")}, 4, enabled=False)
+        self.assertTrue(ok)
+
+    def test_the_floor_table_matches_djangolux(self):
+        from composer.version_gate import STACK_SCHEMA_FLOORS
+
+        self.assertEqual(STACK_SCHEMA_FLOORS, (((1, 16, 0), 5),))
+
+    def test_the_launcher_reads_labels_through_the_downgrade_guard(self):
+        # One `image_labels` on the deploy class: a second one shadowed the
+        # downgrade guard's and broke its pull-to-read path.
+        from composer.downgrade_guard import DowngradeGuardMixin
+        from composer.launcher import DockerComposeLauncher
+
+        self.assertIs(DockerComposeLauncher.image_labels, DowngradeGuardMixin.image_labels)
+        self.assertFalse(hasattr(VersionGateMixin, "image_labels"))

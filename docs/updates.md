@@ -124,6 +124,19 @@ the active release's `requires.baked_image` floor. Only a `keep` verdict permits
 exception; an abort, unavailable service, missing command or invalid response still
 blocks. `--force` bypasses the check explicitly.
 
+Before the version check, and whether or not it is configured, the stack gate
+refuses an image that needs newer stack files than the deployment has. What an
+image needs is the higher of its `org.dlux.stack-schema` label and the stack floor
+of the DjangoLux its `org.dlux.project.release-manifest` label says it bakes
+(DjangoLux 1.16 needs schema 5); an image with neither, such as the database, needs
+nothing. What the deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an
+unstamped stack is not gated. The refusal reads "Stack gate ('IMAGE'): This image
+needs stack schema N; this deployment's stack files are schema M. Run ./start.sh
+check --fix on the server first, then update." `--force` overrides it. The image
+availability check publishes the label as each entry's `stack_schema`, and
+DjangoLux 1.17.1 or later then shows the same refusal on its Updates card instead
+of offering the update.
+
 Independently of this gate, every deploy runs the
 [downgrade guard](deploying.md#downgrade-guard), which needs no configuration and
 compares the app image's own version labels with what the deployment last ran.

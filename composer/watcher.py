@@ -44,6 +44,10 @@ from .service_selection import join_service_list, parse_service_list
 
 
 DEFAULT_RELEASE_MANIFEST_LABEL = "org.dlux.project.release-manifest"
+# The stack schema the image's project files were written for (the scaffold
+# Dockerfile's LABEL). DjangoLux 1.17.1+ refuses a card update that needs more
+# than the deployment has; the version gate refuses the deploy too.
+STACK_SCHEMA_LABEL = "org.dlux.stack-schema"
 # How often the watched images' local digests are polled between scheduled
 # registry checks, so an update deployed elsewhere clears promptly.
 LOCAL_DIGEST_PROBE_SECONDS = 30.0
@@ -224,6 +228,9 @@ def check_availability(images: List[str]) -> Tuple[bool, list]:
             manifest = _release_manifest_from_label(labels.get(manifest_label))
             if manifest:
                 entry["manifest"] = manifest
+            schema = str(labels.get(STACK_SCHEMA_LABEL) or "").strip()
+            if schema.isdigit() and int(schema) > 0:
+                entry["stack_schema"] = int(schema)
         results.append(entry)
     return any_new, results
 

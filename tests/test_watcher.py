@@ -274,6 +274,20 @@ class WatcherAvailabilityTests(unittest.TestCase):
     @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
     @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
     @patch("composer.watcher.remote_image_labels")
+    def test_the_stack_schema_label_is_published(self, labels, _remote, _local):
+        labels.return_value = {"org.dlux.stack-schema": "5"}
+        with patch.dict("os.environ", {}, clear=True):
+            _available, images = check_availability(["example/app:latest"])
+        self.assertEqual(images[0]["stack_schema"], 5)
+
+        labels.return_value = {"org.dlux.stack-schema": "five"}
+        with patch.dict("os.environ", {}, clear=True):
+            _available, images = check_availability(["example/app:latest"])
+        self.assertNotIn("stack_schema", images[0])
+
+    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.remote_image_labels")
     def test_manifest_without_baked_dlux_version_omits_it(self, labels, _remote, _local):
         labels.return_value = {
             "org.dlux.project.release-manifest": json.dumps({
