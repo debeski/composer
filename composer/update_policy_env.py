@@ -1,10 +1,11 @@
 """Pass ``DLUX_UPDATE_POLICY`` to web, the worker and the resident pair.
 
 DjangoLux's scaffold carries the line in the shared ``x-environment`` block, which
-``web`` and ``worker`` merge, and in each resident service. Older stacks also merge
-that block into ``db`` and other services that never read the policy, so the
-repair never touches it: it adds the line to the ``environment:`` of each reader
-that does not receive it yet, and only that reader is recreated::
+only ``web``, ``worker`` and ``smtp-relay`` merge, and in each resident service.
+The repair writes the same shape when the block is merged the scaffold's way. Older
+stacks also merge that block into ``db`` and other services that never read the
+policy; there the block is left alone and the line goes into the ``environment:``
+of each reader that does not receive it yet, so only that reader is recreated::
 
   web:
     environment:
@@ -43,6 +44,9 @@ _SERVICE_NAMES = re.compile(r"(?m)^  ([A-Za-z0-9_.-]+):[ \t]*$")
 _ENV_HEADER = re.compile(r"(?m)^    environment:[ \t]*([^\n]*)\n")
 _ENV_END = re.compile(r"(?m)^(?!      |[ \t]*(?:#.*)?$)")
 _ALIAS = re.compile(r"\*([A-Za-z0-9_.-]+)")
+_SHARED_BLOCK = "x-environment"
+_SHARED_ANCHORS = ("DLUX_INLINE_UPDATES_ENABLED", "DLUX_UPDATE_RUNTIME_ROOT", "DLUX_UPDATE_CHECK_INTERVAL")
+SCAFFOLD_MERGERS = frozenset(("web", "worker", "celery", "smtp-relay"))
 
 
 def readers(services: Iterable[str]) -> List[str]:
@@ -118,6 +122,64 @@ def _passes(block: str, anchors: Mapping[str, bool]) -> bool:
                for alias in _ALIAS.findall(merge))
 
 
+def _merges(block: str, anchor: str) -> bool:
+    """Does the service ``block``'s ``environment:`` merge the ``x-`` block named ``anchor``?"""
+    span = _environment_span(block)
+    if not span:
+        return False
+    header, end = span
+    inline = header.group(1).split("#", 1)[0].strip()
+    merges = [inline] if inline else re.findall(r"(?m)^[ \t]+<<:([^\n]*)", block[header.end():end])
+    return any(anchor in _ALIAS.findall(merge) for merge in merges)
+
+
+def _shared_anchor(text: str) -> Optional[str]:
+    """The anchor of ``x-environment``, on its header line or the first line of its body."""
+    header = re.search(rf"(?m)^{_SHARED_BLOCK}:[ \t]*(?:&([A-Za-z0-9_.-]+))?[^\n]*\n", text)
+    if not header:
+        return None
+    if header.group(1):
+        return header.group(1)
+    body = re.search(r"(?m)^(?:[ \t]+(?:#[^\n]*)?\n)*[ \t]+&([A-Za-z0-9_.-]+)[ \t]*$", text[header.end():])
+    return body.group(1) if body and body.start() == 0 else None
+
+
+def _add_shared(text: str) -> str:
+    """``text`` with the policy line in its ``x-environment`` block (after the scaffold's neighbours)."""
+    header = re.search(rf"(?m)^{_SHARED_BLOCK}:[^\n]*\n", text)
+    end = re.compile(r"(?m)^\S").search(text, header.end())
+    stop = end.start() if end else len(text)
+    body = text[header.end():stop]
+    first = re.search(r"(?m)^([ \t]+)\S", body)
+    indent = first.group(1) if first else "  "
+    line = f'{indent}{KEY}: "{VALUE}"\n'
+    at = 0
+    for anchor in _SHARED_ANCHORS:
+        match = re.search(rf"(?m)^{indent}{anchor}:.*\n", body)
+        if match:
+            at = match.end()
+            break
+    return text[:header.end()] + body[:at] + line + body[at:] + text[stop:]
+
+
+def _shared_like_scaffold(texts: Sequence[str], defined: Sequence[set], wanted: Sequence[str]) -> Optional[int]:
+    """The index of the file whose ``x-environment`` can carry the policy as the scaffold's does, or None.
+
+    Only when no service but the scaffold's (web, worker or celery, smtp-relay) merges it,
+    a reader does, and the block does not already pass the policy."""
+    for index, text in enumerate(texts):
+        anchor = _shared_anchor(text)
+        if not anchor or _anchors(text).get(anchor):
+            continue
+        mergers = {
+            name for other, names in zip(texts, defined) for name in names
+            if (span := _block_span(other, name)) and _merges(other[span[0]:span[1]], anchor)
+        }
+        if mergers and mergers <= SCAFFOLD_MERGERS and mergers & set(wanted):
+            return index
+    return None
+
+
 def _add(block: str, service: str) -> Optional[str]:
     """``block`` with the policy line in its ``environment:``, or None when it has no plain one."""
     span = _environment_span(block)
@@ -156,6 +218,17 @@ def _apply(texts: Sequence[str]) -> Tuple[List[str], List[str], List[str]]:
             if span and _passes(text[span[0]:span[1]], anchors):
                 given.add(name)
     updated, added = list(texts), []
+    missing = [name for name in wanted if name not in given]
+    shared = _shared_like_scaffold(updated, defined, missing) if missing else None
+    if shared is not None:
+        updated[shared] = _add_shared(updated[shared])
+        anchor = _shared_anchor(updated[shared])
+        for index, names in enumerate(defined):
+            for name in sorted(names, key=lambda item: (_ORDER + ("smtp-relay",) + (item,)).index(item)):
+                span = _block_span(updated[index], name)
+                if span and _merges(updated[index][span[0]:span[1]], anchor) and name not in added:
+                    given.add(name)
+                    added.append(name)
     for name in (name for name in wanted if name not in given):
         for index, names in enumerate(defined):
             span = _block_span(updated[index], name) if name in names else None
@@ -186,8 +259,8 @@ def _note(added: Sequence[str], left: Sequence[str]) -> str:
     if added:
         one = len(added) == 1
         parts.append(
-            f"{join(added)} read{'s' if one else ''} {KEY} from the secrets file through "
-            f"{'its' if one else 'their'} own environment; no other service changes. "
+            f"{join(added)} receive{'s' if one else ''} {KEY} from the secrets file; no other service "
+            "changes. "
             f"Run './start.sh' afterwards to recreate {'it' if one else 'them'}."
         )
     if left:
