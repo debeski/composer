@@ -609,12 +609,14 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   reads as `none`, or whose version cannot be read
   ([older readers](updates.md#image-only-policies-and-older-readers)).
 - **`--fix`:** adds `DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"` to the
-  own `environment:` of each reader that does not receive it yet (after its
-  `<<: *de` merge; a `- KEY=value` item in a list), and archives the original under
-  `.xclude/composer-check/<UTC>/update-policy/`. It never touches `x-environment`:
-  older stacks merge that block into `db` and other services that do not read the
-  policy, which would then be recreated. A reader that already receives it, from
-  its own block or from `x-environment` as DjangoLux's scaffold and Composer 1.12.0
+  shared `x-environment` block when only `web`, `worker` (or `celery`) and `smtp-relay`
+  merge it, as DjangoLux's scaffold writes it; when `db` or another service that does
+  not read the policy merges that block too, it leaves the block alone and adds the line
+  to the own `environment:` of each reader that does not receive it yet (after its
+  `<<: *de` merge; a `- KEY=value` item in a list), so `db` is not recreated. The
+  original is archived under `.xclude/composer-check/<UTC>/update-policy/`. A reader
+  that already receives it, from its own block or from `x-environment` as the scaffold
+  and Composer 1.12.0
   write it, is left as it is. The plan names the services it changes, and only
   those are recreated ([after the repairs](#after-the-repairs)); a reader with no
   `environment:` key is left for a hand edit. At a terminal, it

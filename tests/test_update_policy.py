@@ -278,8 +278,8 @@ services:
 class ComposeMappingTests(unittest.TestCase):
     def test_the_transform_adds_one_line_per_block_and_is_idempotent(self):
         updated = update_policy_env.transform(LEGACY)
-        self.assertIn(f'      <<: *de\n      {LINE}\n', updated)
-        self.assertNotIn(f'  DLUX_INLINE_UPDATES_ENABLED: "True"\n  {LINE}\n', updated)
+        self.assertIn(f'  DLUX_INLINE_UPDATES_ENABLED: "True"\n  {LINE}\n', updated, "the scaffold's shape")
+        self.assertNotIn(f'      <<: *de\n      {LINE}\n', updated)
         self.assertIn(f'      COMPOSER_REGISTRY_HOST: "${{COMPOSER_REGISTRY_HOST:-}}"\n      {LINE}\n', updated)
         self.assertIn(f'      WEB_IMAGE: "demo:latest"\n      {LINE}\n', updated)
         self.assertEqual(updated.count(LINE), 3)
@@ -300,6 +300,14 @@ class ComposeMappingTests(unittest.TestCase):
             archived = Path(outcome["backup_root"]) / "update-policy" / "compose.yml"
             self.assertEqual(archived.read_text(encoding="utf-8"), LEGACY)
             self.assertEqual(update_policy_env.preview(root, ["compose.yml"])["files"], [])
+
+    def test_a_block_merged_the_scaffold_way_carries_it_for_every_merger(self):
+        text = LEGACY.replace("services:\n", "services:\n  smtp-relay:\n    environment:\n      <<: *de\n"
+                              "  worker:\n    environment:\n      <<: *de\n", 1)
+        texts, added, left = update_policy_env._apply([text])
+        self.assertEqual(texts[0].count(LINE), 3)
+        self.assertEqual(added, ["web", "worker", "smtp-relay", "composer-agent", "composer-executor"])
+        self.assertEqual(left, [])
 
     def test_missing_services_reads_the_resolved_model(self):
         model = {"services": {
