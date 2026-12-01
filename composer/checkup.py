@@ -3162,7 +3162,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     for key, value in secret_writes.items()
                 )
                 + f" to the secrets file: only {'that line changes' if one else 'those lines change'} "
-                "(added at the end when missing), and the file is not copied. The services that read "
+                "(added at the end when missing), through a new file renamed over it (mode 0600, same owner); "
+                "the file is not copied. The services that read "
                 f"{'it' if one else 'them'} are recreated."
             )
         if maintenance_legacy:
