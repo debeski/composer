@@ -21,6 +21,7 @@ from . import (
     maintenance_migration,
     maintenance_page,
     media_migration,
+    orphan_containers,
     redis_persistence,
     relay_env,
     stack_layout,
@@ -559,6 +560,44 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "Run './start.sh check --fix' to remove their Compose service definitions; "
                 "named volumes and stored data are preserved."
             ),
+        )
+
+    def _find_orphan_containers(self) -> Optional[Dict[str, Any]]:
+        """``orphan_containers.find`` for this stack, read without the runtime override; None when unreadable."""
+        self._runtime_override_paused = True
+        try:
+            return orphan_containers.find(self.run_docker_compose, self.run_command)
+        except Exception:
+            return None
+        finally:
+            self._runtime_override_paused = False
+
+    def _check_orphan_containers(self) -> Optional[Dict[str, Any]]:
+        """WARN for this project's containers whose service no Compose file defines (E16, E28).
+
+        None when the Compose files or Docker cannot be read: nothing is guessed.
+        """
+        self._orphan_containers = []
+        found = self._find_orphan_containers()
+        if found is None:
+            return None
+        orphans = found["orphans"]
+        if not orphans:
+            return _result(OK, "orphan-containers", "No container outside the Compose files.")
+        self._orphan_containers = orphans
+        many = len(orphans) > 1
+        return _result(
+            WARN,
+            "orphan-containers",
+            f"Container{'s' if many else ''} of project {found['project']} whose service no Compose file defines "
+            f"any more: {orphan_containers.describe(orphans)}. {'They keep' if many else 'It keeps'} running beside "
+            f"the stack, and './start.sh' leaves {'them' if many else 'it'} alone.",
+            fix=(
+                "Run 'composer check --fix': it stops, disables the restart policy of, and removes "
+                f"{'those containers' if many else 'that container'}. Volumes are kept."
+            ),
+            manual="docker stop <container>; docker update --restart=no <container>; docker rm <container> "
+            "(without -v, so volumes are kept)",
         )
 
     # The composer-side loops that can process a DjangoLux package request.
@@ -2470,6 +2509,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         self._operator_choices = {}
         self._skipped_questions = []
         self._written_secrets = {}
+        self._orphan_containers = []
 
         # Before the diagnosis, so the checks below report the state the
         # operator asked for rather than the one they are leaving.
@@ -2501,6 +2541,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if proxy is not None:
                 results.append(proxy)
             results.append(self._check_removed_services())
+            orphans = self._check_orphan_containers()
+            if orphans is not None:
+                results.append(orphans)
             results.append(self._check_dlux_updater_executor())
             results.append(self._check_proxy_routes())
             results.append(self._check_stack_schema())
@@ -2623,6 +2666,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "update-policy": self._check_update_policy,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
+            "orphan-containers": self._check_orphan_containers,
             "proxy-routes": self._check_proxy_routes,
             "topology": self._check_topology,
             "compose-config": self._check_compose_parses,
@@ -3076,6 +3120,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             maintenance_legacy=maintenance_legacy,
             maintenance_unpublished=maintenance_unpublished,
             obsolete=obsolete,
+            orphans=list(getattr(self, "_orphan_containers", None) or []),
             proxy_routes=proxy_routes,
             media_exposed=media_exposed,
             media_headers=media_headers,
@@ -3119,7 +3164,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or admin_pass_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
-            or plan.get("owner_heal")
+            or plan.get("owner_heal") or plan["orphans"]
         )
         return plan
 
@@ -3183,6 +3228,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         redis_corrupt = plan["redis_corrupt"]
         secret_writes = plan["secret_writes"]
         owner_heal = plan.get("owner_heal") or []
+        orphans = plan.get("orphans") or []
         consequences = []
         if owner_heal:
             owner = stack_owner.project_owner(".")
@@ -3300,6 +3346,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
             consequences.append(
                 "Stop and remove only those obsolete service containers."
+            )
+        if orphans:
+            consequences.append(
+                "Stop, set the restart policy to no, and remove the containers no Compose file defines any more: "
+                + orphan_containers.describe(orphans)
+                + ". 'docker rm' without -v: their volumes are kept."
             )
         if proxy_routes:
             consequences.append(
@@ -3432,6 +3484,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if secret_writes:
             # The front-proxy repair validates Caddy with the value chosen.
             fixes.append(self._write_operator_choices(secret_writes))
+        if orphans:
+            fixes.append(self._remove_orphan_containers(orphans))
 
         # Hold these together before any of them validates or archives: a read-only
         # file would stop their in-place write part way through the run.
@@ -4426,6 +4480,23 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "is left. Volumes are kept.",
         )
 
+    def _remove_orphan_containers(self, orphans: List[Dict[str, str]]) -> Dict[str, Any]:
+        """Stop, disable the restart of, and remove the containers ``orphan-containers`` found; volumes are kept."""
+        removed, failed = orphan_containers.remove(self.run_command, orphans)
+        if failed:
+            return _result(
+                FAIL, "fix:orphan-containers",
+                "Could not remove " + "; ".join(failed)
+                + (f" (removed {', '.join(removed)})" if removed else "")
+                + ". Volumes are kept.",
+                manual="docker stop <container>; docker update --restart=no <container>; docker rm <container>",
+            )
+        return _result(
+            OK, "fix:orphan-containers",
+            f"Stopped and removed {', '.join(removed)}: no Compose file defines {'it' if len(removed) == 1 else 'them'}. "
+            "Volumes are kept.",
+        )
+
     def _check_pending_recreate(self) -> Optional[Dict[str, Any]]:
         """Services ``check --fix`` left on their old definition, until their container is replaced."""
         recorded = stack_lifecycle.read_pending(Path("."))
@@ -4654,6 +4725,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return []
         life = self._lifecycle_expectation(plan)
         entries = []
+        if plan.get("orphans"):
+            entries.append({
+                "name": "remove-orphan-containers", "files": [], "diff": "",
+                "note": "Stops, sets the restart policy to no, and removes "
+                + orphan_containers.describe(plan["orphans"])
+                + ": no Compose file defines their service any more. Volumes are kept.",
+            })
         if life["remove"]:
             entries.append({
                 "name": "remove-services", "files": [], "diff": "",

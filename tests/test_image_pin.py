@@ -920,8 +920,11 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
     def test_a_start_with_an_explicit_composer_image_behaves_as_before(self):
         calls, _, commands = self._start(tag_version="1.10.4", env={"COMPOSER_SELF_IMAGE": "mirror/composer:1.10.4"})
         self.assertEqual(calls, [["up", "-d"]])
-        # Only the interrupted-recreate listing (R2-028); no resident version is read.
-        self.assertEqual([argv for argv in commands if argv[:3] != ["docker", "ps", "-a"]], [])
+        # Only the interrupted-recreate and orphan listings (R2-028, E28); no resident version is read.
+        orphan_read = ["--profile", "*", "config", "--format", "json"]
+        self.assertEqual(
+            [argv for argv in commands if argv[:3] != ["docker", "ps", "-a"] and argv[-5:] != orphan_read], []
+        )
 
     def test_a_start_on_the_image_the_pair_already_runs_reads_no_versions(self):
         calls, _, commands = self._start(tag_version="1.10.4", tag_id="sha256:running")
