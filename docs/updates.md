@@ -204,6 +204,10 @@ pair when the block did not name the existing pin yet. That is also why a releas
 candidate's own smoke test, which runs a Composer newer than any published release,
 needs no statement and no network beyond the channel's version label.
 
+A project folder Composer cannot write (`.composer-image`, the Compose file: a
+read-only mount, another owner) stops `agent update` before anything is pulled or
+recreated, with exit 1 and the file and error named; run it as the folder's owner.
+
 A registry can point a tag at a genuine old release; following it would be a
 downgrade. Pass `--allow-downgrade` to `update self` or `agent update` to move back on
 purpose. A channel switch (`check --stable` / `--beta`) may move back, because the

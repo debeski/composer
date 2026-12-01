@@ -746,6 +746,26 @@ class AgentUpdateSmokeTests(unittest.TestCase):
         self.assertIn("nothing to pin", out.getvalue())
 
 
+class PinWriteRefusalTests(unittest.TestCase):
+    """`agent update` in a folder it cannot write refused with an OSError traceback (image_pin.write_lock)."""
+
+    def test_an_unwritable_folder_is_a_clean_refusal(self):
+        import errno
+
+        from composer.launcher import DockerComposeLauncher
+
+        launcher = DockerComposeLauncher()
+        launcher.pin_resident = {}
+        error = OSError(errno.EROFS, "Read-only file system", ".composer-image")
+        with patch("composer.image_pin.update_pin", side_effect=error), \
+             patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": ""}):
+            ok, moved, detail = launcher.pin_resident_pair()
+        self.assertFalse(ok)
+        self.assertFalse(moved)
+        self.assertIn("could not write .composer-image (Read-only file system)", detail)
+        self.assertIn("./start.sh agent update", detail)
+
+
 class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
     """The 1.11.0b1 live proof (N-2): the pair went 1.11.0b1 -> 1.10.4 on `agent update` and `./start.sh update`.
 

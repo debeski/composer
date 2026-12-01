@@ -534,6 +534,13 @@ class DockerComposeLauncher(
             )
         except (image_pin.PinError, AgentInstallError) as exc:
             return False, False, f"The resident Composer pair was not updated: {exc}"
+        except OSError as exc:
+            where = exc.filename or "the project folder"
+            return False, False, (
+                f"The resident Composer pair was not updated: Composer could not write {where} "
+                f"({exc.strerror or exc}). Run './start.sh agent update' as the user that owns the project "
+                "folder, or give that user write access to it; nothing was pulled or recreated."
+            )
         self.report_pin(resolution, outcome)
         if self.pin_moved(resolution, outcome):
             return True, True, ""
