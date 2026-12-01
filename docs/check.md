@@ -111,7 +111,8 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`, `proxy-routes`,
+   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`,
+   `orphan-containers`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
@@ -424,6 +425,21 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **OK** none. **WARN** names them.
 - **`--fix`:** removes their definitions and containers and keeps their volumes
   ([guarded cleanup](#how---fix-is-guarded)).
+
+#### `orphan-containers`
+
+- **Checks:** containers labelled with this stack's Compose project whose service no
+  active Compose file defines (every profile counted), such as a retired
+  `docker-socket-proxy`, or a DjangoLux 1.11 `celery` left beside `worker` once newer
+  release files were copied in first. The file-based `removed-services` cleanup
+  cannot see these. One-off `run` containers (`com.docker.compose.oneoff=True`) and
+  `composer-agent` / `composer-executor` are never counted.
+- **OK** none. **WARN** names each container, its service and state. No finding
+  when the Compose files or Docker cannot be read: nothing is guessed.
+- **`--fix`:** after the plan is confirmed (or `-y`), stops each one, sets its
+  restart policy to `no` and removes it with `docker rm` (no `-v`: volumes are
+  kept). A container that does not stop is left. `./start.sh` only warns about them
+  ([Before `up`](deploying.md#before-up)).
 
 #### `dlux-updater-executor`
 

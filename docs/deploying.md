@@ -332,6 +332,13 @@ descriptor.
   deploy killed in between leaves the renamed container. Before `up`, Composer
   removes such a container when it is stopped (its volumes stay) and gives a
   running one its own name back when that name is free, and says so.
+- **Orphan containers**: a container of this Compose project whose service no
+  Compose file defines any more (a retired `docker-socket-proxy` or `celery` left
+  behind when newer release files were copied in first) is named in a warning and
+  left running. `up` removes nothing: `check --fix` removes it after showing its
+  plan ([`orphan-containers`](check.md#orphan-containers)). One-off `run`
+  containers and the resident pair are never counted, and nothing is said when the
+  Compose files or Docker cannot be read.
 - **OCR without its engine**: a service that runs `python -m dlux.ocr.serve` on an
   image without the `django-lux[ocr]` extra cannot start. Composer asks the image
   (`--network none`, `--pull never`) whether it ships the engine; when it does not,

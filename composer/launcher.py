@@ -39,7 +39,7 @@ from .docker_compose_manager import DockerComposeMixin
 from .failure_hints import clarify_hook_lines, hook_failures
 from .downgrade_guard import DowngradeGuardMixin
 from .health_monitor import HealthMonitorMixin
-from . import post_check
+from . import orphan_containers, post_check
 from .post_start_hooks import PostStartHooksMixin
 from .progress import PullProgress
 from .rendering import RenderingMixin
@@ -976,6 +976,26 @@ class DockerComposeLauncher(
             self.append_console("Interrupted recreate tidied: " + "; ".join(done))
         return done
 
+    def warn_orphan_containers(self) -> List[str]:
+        """Name the project's containers no Compose file defines any more, and leave them (E16, E28).
+
+        Copying newer files in first retires a service without removing its
+        container; `up` would leave it running unseen. Removal is
+        `check --fix`'s, after its plan is confirmed.
+        """
+        found = self._find_orphan_containers()
+        if not found or not found["orphans"]:
+            return []
+        orphans = found["orphans"]
+        text = (
+            "Containers no Compose file defines any more keep running beside the stack: "
+            + orphan_containers.describe(orphans)
+            + ". Run './start.sh check --fix' to remove them (volumes are kept)."
+        )
+        print(f"⚠ {text}", flush=True)
+        self.append_console(text)
+        return [entry["name"] for entry in orphans]
+
     def leave_out_ocr_without_engine(self) -> List[str]:
         """Leave out an OCR service whose image has no OCR engine, and stop it (R2-057).
 
@@ -1456,6 +1476,7 @@ class DockerComposeLauncher(
 
             self.clear_interrupted_recreates()
             self.leave_out_ocr_without_engine()
+            self.warn_orphan_containers()
 
             ok, out, err = self.launch_containers()
             # `up` ran the migrator whether or not it then succeeded.
