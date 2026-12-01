@@ -1416,12 +1416,31 @@ DLUX_PACKAGED_RUNTIME_MIN = (1, 6, 2)
 DLUX_SMTP_RELAY_MIN = (1, 7, 0)
 
 
+class DluxVersion(tuple):
+    """(major, minor, patch) that compares as that tuple and keeps the version as
+    written (``label``: ``1.17.0b3``), so a message names a prerelease as it runs."""
+
+    label = ""
+
+
+def version_text(version) -> str:
+    """``version`` as a message names it: its ``label`` when it has one, else dotted."""
+    return getattr(version, "label", "") or ".".join(map(str, version))
+
+
 def parse_dlux_version(text):
-    """(major, minor, patch) parsed from a `dlux --version` line, or None."""
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(text or ""))
+    """(major, minor, patch) parsed from a `dlux --version` line, or None.
+
+    A ``DluxVersion``: its ``label`` keeps a pre-, post- or dev-release suffix.
+    """
+    match = re.search(
+        r"(\d+)\.(\d+)(?:\.(\d+))?((?:a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?", str(text or "")
+    )
     if not match:
         return None
-    return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+    version = DluxVersion((int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)))
+    version.label = match.group(0)
+    return version
 
 
 def _migrate_dlux_updater_command(contents: str, project_slug: str) -> str:

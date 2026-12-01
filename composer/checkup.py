@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import check_lock, wrappers
+from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
@@ -359,7 +360,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
 
     def _compose_version_result(self, raw) -> Dict[str, Any]:
         version = self._parse_compose_version(raw)
-        minimum = ".".join(map(str, self.COMPOSE_INIT_CONTAINER_MIN))
+        minimum = version_text(self.COMPOSE_INIT_CONTAINER_MIN)
         if version is None:
             return _result(
                 WARN, "compose",
@@ -367,7 +368,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"({str(raw).strip() or 'no output'}); {minimum}+ is required for "
                 "DjangoLux init containers.",
             )
-        shown = ".".join(map(str, version))
+        shown = version_text(version)
         if version < self.COMPOSE_INIT_CONTAINER_MIN:
             return _result(
                 FAIL, "compose",
@@ -612,7 +613,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(OK, "dlux-updater-executor",
                            "No in-container DjangoLux update executor.")
         runtime = self._dlux_runtime_version()
-        minimum = ".".join(map(str, DLUX_COMPOSER_UPDATER_MIN))
+        minimum = version_text(DLUX_COMPOSER_UPDATER_MIN)
         if runtime is None:
             return _result(
                 WARN, "dlux-updater-executor",
@@ -643,7 +644,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
 
         if runtime < DLUX_COMPOSER_UPDATER_MIN:
-            got = ".".join(map(str, runtime))
+            got = version_text(runtime)
             return _result(
                 OK, "dlux-updater-executor",
                 f"DjangoLux {got} still updates itself in-container; '{loop}' is ready "
@@ -652,7 +653,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         return _result(
             OK, "dlux-updater-executor",
-            f"DjangoLux {'.'.join(map(str, runtime))} hands inline updates to '{loop}'. "
+            f"DjangoLux {version_text(runtime)} hands inline updates to '{loop}'. "
             "The 'dlux-updater' service stays — it also runs dlux_reconcile and "
             "migrator, and web gates its start on it.",
         )
@@ -1166,11 +1167,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         running = self._running_dlux_version()
         if running is None:
             return None
-        version = ".".join(map(str, running))
+        version = version_text(running)
         unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
         if not unmet:
             return _result(OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).")
-        floor = ".".join(map(str, max(item[0] for item in unmet)))
+        floor = version_text(max(item[0] for item in unmet))
         return _result(
             FAIL,
             "image-floor",
@@ -1712,7 +1713,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     WARN, name,
                     f"{detail} {'; '.join(older)} read {str(raw).strip()} as none, so the app is offered or "
                     "allowed no update.",
-                    fix=f"Update them (DjangoLux {'.'.join(map(str, update_policy.PATH_LIST_DJANGOLUX))} or "
+                    fix=f"Update them (DjangoLux {version_text(update_policy.PATH_LIST_DJANGOLUX)} or "
                     f"later, './start.sh agent update' for Composer {update_policy.PATH_LIST_COMPOSER} or later), "
                     f"or set {update_policy.ENV_KEY} to all, inline or none.",
                 )
@@ -1733,7 +1734,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if running is None:
                 older.append("DjangoLux (its version could not be read)")
             elif tuple(running) < update_policy.PATH_LIST_DJANGOLUX:
-                older.append(f"DjangoLux {'.'.join(map(str, running))}")
+                older.append(f"DjangoLux {version_text(running)}")
         if services & set(RESIDENTS):
             resident = self._resident_agent_version()
             if resident is None:
@@ -1820,7 +1821,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         relay = self._dlux_runtime_version(relay_env.SERVICE)
         if relay is None:
             return None
-        relay_version = ".".join(map(str, relay))
+        relay_version = version_text(relay)
         if tuple(relay) >= floor:
             return _result(
                 OK, "relay-version",
@@ -1831,10 +1832,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             WARN,
             "relay-version",
             f"smtp-relay runs DjangoLux {relay_version} from the project image while web runs "
-            f"{'.'.join(map(str, web))}, so the relay signs in to the mail provider without checking its "
+            f"{version_text(web)}, so the relay signs in to the mail provider without checking its "
             "certificate, although DjangoLux's Email step shows the check as on. The relay takes DjangoLux from "
             "its image; inline updates do not reach it.",
-            fix=f"Move the stack to a project image built on DjangoLux {'.'.join(map(str, floor))} or later (a "
+            fix=f"Move the stack to a project image built on DjangoLux {version_text(floor)} or later (a "
             "project release, or a rebuild from source), then run './start.sh'. The relay then refuses a "
             "provider whose certificate it cannot verify; for a private CA, set SMTP_RELAY_CA_FILE (or "
             "SMTP_RELAY_TLS_VERIFY=False) in the secrets file.",
@@ -2812,8 +2813,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     if runtime is not None and runtime >= required:
                         needs_updater_migration = True
                     else:
-                        got = ".".join(map(str, runtime)) if runtime else "unknown"
-                        minimum = ".".join(map(str, required))
+                        got = version_text(runtime) if runtime else "unknown"
+                        minimum = version_text(required)
                         updater_migration_blocked = (
                             f"Compose still references the local tools runtime, but the project image ships dlux "
                             f"{got} (needs >= {minimum} for the packaged runtime). Update the project "
@@ -2849,17 +2850,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 ["docker", "compose", "version", "--short"], timeout=10)
             compose_version = self._parse_compose_version(compose_out) if compose_ok else None
             runtime = self._dlux_runtime_version()
-            minimum = ".".join(map(str, DLUX_COMPOSER_UPDATER_MIN))
+            minimum = version_text(DLUX_COMPOSER_UPDATER_MIN)
             if compose_version is None or compose_version < self.COMPOSE_INIT_CONTAINER_MIN:
                 init_containers_blocked = (
                     "'dlux-updater' can be retired into Compose init containers, but this "
                     f"host's Docker Compose is older than "
-                    f"{'.'.join(map(str, self.COMPOSE_INIT_CONTAINER_MIN))} (it would ignore "
+                    f"{version_text(self.COMPOSE_INIT_CONTAINER_MIN)} (it would ignore "
                     "the pre_start steps and boot unmigrated). Upgrade the Compose plugin, "
                     "then re-run './start.sh check --fix'."
                 )
             elif runtime is None or runtime < DLUX_COMPOSER_UPDATER_MIN:
-                got = ".".join(map(str, runtime)) if runtime else "unknown"
+                got = version_text(runtime) if runtime else "unknown"
                 init_containers_blocked = (
                     f"'dlux-updater' still owns the update path for DjangoLux {got}; it is "
                     f"retired once the image ships {minimum} or newer."
@@ -3537,7 +3538,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     _result(
                         FAIL,
                         "fix:stored-files",
-                        f"DjangoLux {'.'.join(map(str, running)) if running else 'version unknown'} has no "
+                        f"DjangoLux {version_text(running) if running else 'version unknown'} has no "
                         "media access check, so switching the proxy now would refuse every private file. "
                         + self._stored_files_way_out(),
                     )
@@ -4693,7 +4694,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if getattr(self, "_worker_gate_cache", None) is not None:
             return self._worker_gate_cache
         floor = worker_migration.WORKER_FLOOR
-        minimum = ".".join(map(str, floor))
+        minimum = version_text(floor)
         running = self._running_dlux_version()
         self._worker_running = running
         self._worker_image, configured = self._configured_dlux_version()
@@ -4702,7 +4703,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if any(version is not None and tuple(version) >= floor for version in (running, configured, declared)):
             gate = (True, "")
         else:
-            got = ".".join(map(str, running)) if running else "an unknown DjangoLux"
+            got = version_text(running) if running else "an unknown DjangoLux"
             gate = (False, (
                 f"The stack runs {'DjangoLux ' + got if running else got}, which has no dlux_worker: "
                 f"'worker' is added once the project image is on DjangoLux {minimum} or later and present "
@@ -4755,7 +4756,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 FAIL,
                 "task-worker",
-                f"DjangoLux {'.'.join(map(str, running))} runs its tasks in a 'worker' service, which this "
+                f"DjangoLux {version_text(running)} runs its tasks in a 'worker' service, which this "
                 "stack does not have, so they are queued and never run: scheduled backups and jobs stop.",
                 fix="Run './start.sh check --fix' to add it (stack schema 5), then deploy.",
             )
@@ -4765,7 +4766,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 OK,
                 "task-worker",
                 f"No 'worker' service yet; {self._worker_image}, the image this stack is set to run, has "
-                f"DjangoLux {'.'.join(map(str, configured))}, which runs its tasks there: run "
+                f"DjangoLux {version_text(configured)}, which runs its tasks there: run "
                 "'./start.sh check --fix' (stack schema 5) before deploying it.",
             )
         if ready:
