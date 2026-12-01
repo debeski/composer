@@ -675,6 +675,23 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         and bind folders. An image that would have to be built is not built.
         Returns None when it can't be determined."""
         from .agent_installer import parse_dlux_version
+
+        out = self._python_in_image(service, ["-m", "dlux", "--version"])
+        return parse_dlux_version(out) if out is not None else None
+
+    def _baked_dlux_release(self) -> str:
+        """The DjangoLux the app image bakes, named as the supervisor names it
+        (prereleases included), or '' when it can't be read."""
+        from .dlux_package_cli import BAKED_VERSION_SCRIPT
+        from .versions import try_parse
+
+        out = self._python_in_image("web" if "web" in set(self.services) else None, ["-c", BAKED_VERSION_SCRIPT])
+        lines = [line.strip() for line in str(out or "").splitlines() if line.strip()]
+        return lines[-1] if lines and try_parse(lines[-1]) is not None else ""
+
+    def _python_in_image(self, service: Optional[str], arguments: List[str]) -> Optional[str]:
+        """``python <arguments>`` in a throwaway container of ``service``'s image
+        (see ``_dlux_runtime_version``): its output, or None."""
         from .app_permissions import service_image
 
         service = service or (
@@ -689,10 +706,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         ok, out, _err = self.run_command(
             ["docker", "run", "--rm", "--pull", pull, "--network", "none",
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-             "--entrypoint", "python", image, "-m", "dlux", "--version"],
+             "--entrypoint", "python", image, *arguments],
             timeout=60,
         )
-        return parse_dlux_version(out) if ok else None
+        return out if ok else None
 
     def _resident_agent_version(self) -> Optional[str]:
         if "composer-agent" not in set(self.services):
@@ -896,11 +913,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if running is not None and tuple(running) >= media_migration.MEDIA_ACCESS_FLOOR:
             advice = "Run 'composer check --fix' to make stored files private (stack schema 4)."
         else:
-            stone, error = (None, "") if running is None else dlux_upgrade_path.find_stone(tuple(running))
             if running is None:
-                error = "the running DjangoLux version is unknown"
+                found = dlux_upgrade_path.Stone(None, "the running DjangoLux version is unknown")
+            else:
+                found = dlux_upgrade_path.find_stone(tuple(running), baked=self._baked_dlux_release())
             advice = dlux_upgrade_path.media_way_out(
-                running=running, stamp=deployment_schema("."), stone=stone, index_error=error,
+                running=running, stamp=deployment_schema("."), **found._asdict(),
             )
         self._stored_files_way_out_cache = advice
         return advice
