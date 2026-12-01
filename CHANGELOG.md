@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py` now says `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
+- **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
 
 ## v1.12.0
 

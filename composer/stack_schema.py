@@ -295,7 +295,7 @@ def read_only_message(root, paths: Iterable[Path]) -> str:
         f"{'it is' if len(names) == 1 else 'they are'} read-only for it, so nothing was changed. "
         f"Make {'it' if len(names) == 1 else 'them'} writable for the user that runs ./start.sh "
         f"(for example 'chmod u+w {quoted}', or 'sudo chown \"$(id -u)\" {quoted}' when another "
-        "user owns it), then run 'composer check --fix' again."
+        "user owns it), then run './start.sh check --fix' again."
     )
 
 

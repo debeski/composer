@@ -242,7 +242,7 @@ def update_way_out(*, refused: str, needed: int, stamp: Optional[int], running, 
 def media_way_out(*, running, stamp: Optional[int], stone: Optional[str], index_error: str = "") -> str:
     """How to get DjangoLux to the stored-files floor (1.15.3) on this stack."""
     floor = SCHEMA_STEP_FLOORS[4]
-    finish = "then run 'composer check --fix' to make stored files private (stack schema 4)."
+    finish = "then run './start.sh check --fix' to make stored files private (stack schema 4)."
     stone_triple = _triple(stone) if stone else None
     if stone_triple is not None and stone_triple >= floor:
         return (

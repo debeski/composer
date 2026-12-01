@@ -319,7 +319,7 @@ def blocked_reason(project_root: Path, environ: Optional[Mapping[str, str]] = No
     if setting["set"] and setting["quoted"]:
         return (
             f"DLUX_FRONT_PROXY in {setting['source']} is in quotes, which reach Caddy as part of the value, and "
-            "Caddy would not start with a quoted list. Remove the quotes, then run 'composer check --fix' again."
+            "Caddy would not start with a quoted list. Remove the quotes, then run './start.sh check --fix' again."
         )
     _ranges, invalid = parse_ranges(setting["value"]) if setting["set"] else ([], [])
     if not invalid:
@@ -327,7 +327,7 @@ def blocked_reason(project_root: Path, environ: Optional[Mapping[str, str]] = No
     return (
         f"DLUX_FRONT_PROXY in {setting['source']} has entries that are not an IP address, a CIDR range or "
         f"private_ranges ({', '.join(invalid)}), and Caddy would not start with them. Correct it, then run "
-        "'composer check --fix' again."
+        "'./start.sh check --fix' again."
     )
 
 
