@@ -1613,7 +1613,7 @@ def retag_composer_image(contents: str, image: str) -> str:
     """Point every Composer service in the generated block at ``image``."""
     if COMPOSER_AGENT_START not in contents or COMPOSER_AGENT_END not in contents:
         raise AgentInstallError(
-            "No generated Composer block found; run 'composer check --fix' first."
+            "No generated Composer block found; run './start.sh check --fix' first."
         )
     start = contents.index(COMPOSER_AGENT_START)
     end = contents.index(COMPOSER_AGENT_END, start)

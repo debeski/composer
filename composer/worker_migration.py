@@ -453,7 +453,7 @@ def _stamps(project_root, compose_files, sources, base, updates, notes) -> None:
         if stamp < TARGET_SCHEMA:
             notes.append(
                 f"{base.name} stays stamped {stamp}: bring it to stack schema {LEGACY_SCHEMA} "
-                "first, then run 'composer check --fix' again."
+                "first, then run './start.sh check --fix' again."
             )
         elif not has_env_stamp(base_after):
             stamped = _with_stamp(base_after)
