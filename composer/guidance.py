@@ -209,8 +209,15 @@ def ask_update_policy(current: str, *, path_lists: bool = False, reader=None, st
 
     ``path_lists`` adds the image-only policies, which only DjangoLux and a resident pair new enough
     to read them understand (``update_policy.PATH_LIST_DJANGOLUX`` / ``PATH_LIST_COMPOSER``).
-    The value names answer too."""
+    The value names answer too, a list in any order, case or spacing (``Composer, image``)."""
     from . import update_policy
+
+    raw_reader = _reader(reader)
+
+    def named(prompt: str) -> str:
+        answer = str(raw_reader(prompt)).strip()
+        policy, valid = update_policy.normalize(answer)
+        return policy if answer and valid else answer
 
     values = [(update_policy.ALL, "all: DjangoLux inline updates, application image and Composer updates")]
     if path_lists:
@@ -232,7 +239,7 @@ def ask_update_policy(current: str, *, path_lists: bool = False, reader=None, st
         default,
         intro=["Checks, rollbacks and your own './start.sh update' stay allowed whatever you choose."],
         aliases={value: key for key, value in by_key.items()},
-        reader=reader,
+        reader=named,
         stream=stream,
     )
     return by_key.get(choice) if choice else None

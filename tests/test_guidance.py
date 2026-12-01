@@ -113,6 +113,14 @@ class UpdatePolicyQuestionTests(unittest.TestCase):
         self.assertEqual(self._ask("all", "NONE"), "none")
         self.assertIsNone(self._ask("all", "image", "image", "image"), "not offered, so not accepted")
 
+    def test_a_list_answers_in_any_order_case_or_spacing(self):
+        self.assertEqual(self._ask("all", "Composer , IMAGE", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("none", "composer,image", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("none", "inline,image,composer"), "all")
+        self.assertEqual(self._ask("all", " All "), "all")
+        self.assertIsNone(self._ask("all", "composer,image", "image,", "inline,bogus"),
+                          "not offered, an empty item and an unknown item are not answers")
+
     def test_the_image_only_choices_when_every_reader_knows_them(self):
         self.assertEqual(self._ask("all", "2", path_lists=True), "image,composer")
         self.assertEqual(self._ask("all", "3", path_lists=True), "image")
