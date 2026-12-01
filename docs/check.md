@@ -287,9 +287,11 @@ FAIL, the fix, and what `--fix` does.
 - **Checks:** the secrets file (the first of `.env`, `secrets/.env`, `.secrets/.env`)
   is present, readable, parses and holds values; then, when the stack has
   `composer-executor`, that the executor can open it too.
-- **OK** readable by the launcher and the executor. **WARN** no file while the
+- **OK** readable by the launcher and the executor, or by the launcher on a stack that
+  has never started (no container, or only created ones): the executor's access is
+  checked after the first `./start.sh`. **WARN** no file while the
   environment supplies every value the Compose files read from it, or the executor's
-  access cannot be verified (it is not running). **FAIL** no file while the Compose
+  access cannot be verified on a stack that has started (it is not running). **FAIL** no file while the Compose
   files read a value DjangoLux's generated secrets file supplies (`DJANGO_SECRET_KEY`,
   `POSTGRES_PASSWORD`, `ADMIN_PASS`, `WEB_IMAGE`, …, the keys of its
   `.secrets/.env` template) and nothing else supplies it: a deploy would run on the

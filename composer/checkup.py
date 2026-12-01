@@ -264,6 +264,16 @@ class CheckupMixin(ConfigMixin, SecretsMixin):
             manual=f"chmod 600 {path}",
         )
 
+    def _stack_never_started(self) -> bool:
+        """True when Docker answers and none of the stack's containers has ever started."""
+        ok, out, _err = self.run_docker_compose(["ps", "--all", "--quiet"], timeout=20)
+        if not ok:
+            return False
+        if not out.strip():
+            return True
+        states = self._container_states()
+        return bool(states) and all(entry["state"] == "created" for entry in states)
+
     def _check_executor_secret_access(self, path: Path) -> Dict[str, Any]:
         # Open without reading or returning values, under the executor's own identity.
         probe = """import json,os,sys
@@ -288,6 +298,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if data.get("readable") is True:
             return _result(OK, "secrets", f"Secrets source {path} is readable by the launcher and deployment executor.")
         if data.get("readable") is not False:
+            if self._stack_never_started():
+                return _result(
+                    OK, "secrets",
+                    f"Secrets source {path} is readable by the launcher. The stack has not started yet, so "
+                    "deployment-executor access is checked once './start.sh' has started composer-executor.",
+                )
             return _result(WARN, "secrets", f"The launcher can read {path}, but deployment-executor access could not be verified.",
                            fix="Ensure composer-executor is running, then run ./start.sh check again.")
         uid = data.get("host_uid")
