@@ -958,6 +958,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             message = f"{named}, so an inline script in a planted maintenance page would run as this site."
         manual = sorted(set(gaps) - set(state["hardenable"]))
         steps = []
+        by_hand = ""
         if state["hardenable"]:
             steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is recreated).")
         if manual:
@@ -971,7 +972,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "$dlux_media_disposition maps and their add_header lines in every /media/ location (nginx), and the "
                 f"maintenance page's Content-Security-Policy; then './start.sh restart {restart}'."
             )
-        return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps))
+            by_hand = (
+                f"add the stored-files headers to {', '.join(manual)} by hand (docs/check.md, stored-files), "
+                f"then ./start.sh restart {restart}"
+            )
+        return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps), manual=by_hand)
 
     def _check_fetch_metadata(self) -> Dict[str, Any]:
         """Does the proxy refuse what other sites' pages make a browser load in the background?"""

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py` now says `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
+- **"Still Needs You" Names The Hand Edit For `/media/`**: a `stored-files` finding for a proxy file outside the generated block carries its step by hand (`add the stored-files headers to <file> by hand …, then ./start.sh restart caddy`), and `guidance.next_step` names a finding's own step by hand when it ends in the command it would name, so the `--fix` summary no longer lists only the restart (testbed note N2).
 
 ## v1.12.0
 
