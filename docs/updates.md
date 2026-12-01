@@ -124,18 +124,29 @@ the active release's `requires.baked_image` floor. Only a `keep` verdict permits
 exception; an abort, unavailable service, missing command or invalid response still
 blocks. `--force` bypasses the check explicitly.
 
-Before the version check, and whether or not it is configured, the stack gate
-refuses an image that needs newer stack files than the deployment has. What an
-image needs is the higher of its `org.dlux.stack-schema` label and the stack floor
-of the DjangoLux its `org.dlux.project.release-manifest` label says it bakes
-(DjangoLux 1.16 needs schema 5); an image with neither, such as the database, needs
-nothing. What the deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an
-unstamped stack is not gated. The refusal reads "Stack gate ('IMAGE'): This image
-needs stack schema N; this deployment's stack files are schema M. Run ./start.sh
-check --fix on the server first, then update." `--force` overrides it. The image
-availability check publishes the label as each entry's `stack_schema`, and
-DjangoLux 1.17.1 or later then shows the same refusal on its Updates card instead
-of offering the update.
+Before the version check, the stack gate looks for an image that needs newer stack
+files than the deployment has. What an image needs is the higher of its
+`org.dlux.stack-schema` label and the stack floor of the DjangoLux its
+`org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16 needs
+schema 5); an image with neither, such as the database, needs nothing. What the
+deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an unstamped stack is
+not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
+N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
+server first, then update."
+
+- Where the version gate is configured (`COMPOSER_ACTIVE_VERSION_FILE`, set for the
+  resident pair), it refuses the deploy: the Updates card's image update and the
+  Operations panel's recovery deploy, whichever DjangoLux asked for them.
+- A deploy from the host shell (`./start.sh`, `./start.sh update`) shows it as a
+  deploy warning and proceeds. On an old stack the way forward is often to deploy
+  the new image first and run `./start.sh check --fix` after it, because the file
+  steps need a newer running DjangoLux.
+- `agent update` replaces only the resident pair and is never stack-gated.
+- `--force` silences it.
+
+The image availability check publishes the label as each entry's `stack_schema`,
+and DjangoLux 1.17.1 or later then shows the same finding on its Updates card
+instead of offering the update.
 
 Independently of this gate, every deploy runs the
 [downgrade guard](deploying.md#downgrade-guard), which needs no configuration and

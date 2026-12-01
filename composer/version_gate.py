@@ -218,16 +218,26 @@ class VersionGateMixin:
         return max(needs) if needs else None
 
     def preflight_stack_gate(self) -> Tuple[bool, str]:
-        """Refuse an image that needs newer stack files than the deployment has.
+        """Stop a card or agent deploy of an image that needs newer stack files.
 
         A 1.15 app on a schema-4 stack (no ``worker``) took the 1.16 image from
         its Updates card: the 1.16 updater runs only in ``worker``, so nothing
-        finished the update or lowered the maintenance flag. An unstamped stack
-        is unknown, not old, and is not gated. ``--force`` overrides.
+        finished the update or lowered the maintenance flag.
+
+        Refused only where the version gate is wired (``gate_enabled()``: the
+        resident pair's image-update trigger and ``recovery_deploy``). A deploy
+        from the host shell gets the same sentence as a deploy warning and
+        proceeds: on an old stack the operator's way out is often to deploy the
+        new image first and run ``check --fix`` after it, since the file steps
+        need a newer running DjangoLux (E3b). ``agent update`` moves only the
+        resident pair and is never gated. An unstamped stack is unknown, not
+        old, and is not gated. ``--force`` silences it.
         """
         from .stack_schema import deployment_schema
 
         self.gate_stack_schema = None
+        if getattr(self, "pin_resident", None) is not None:
+            return True, ""
         deployed = deployment_schema(".")
         if not deployed:
             return True, ""
@@ -243,6 +253,12 @@ class VersionGateMixin:
             )
             if getattr(self, "force", False):
                 return True, f"{message} --force was given — proceeding."
+            if not self.gate_enabled():
+                warnings = getattr(self, "deploy_warnings", None)
+                if warnings is None:
+                    warnings = self.deploy_warnings = []
+                warnings.append(message)
+                return True, message
             return False, f"{message}\n   Re-run with --force to update anyway."
         return True, ""
 
@@ -250,9 +266,10 @@ class VersionGateMixin:
         """Returns (ok, message). ``ok`` False means block the recreate.
 
         Records ``gate_active_version``/``gate_target_version``/``gate_images``
-        for the status file. The stack gate runs first, whether or not the
-        version gate is configured. Passes when the gate is disabled; a target
-        image without a readable version label blocks unless ``--force`` is set.
+        for the status file. The stack gate runs first: it refuses where the
+        version gate is configured and only warns elsewhere. Passes when the gate
+        is disabled; a target image without a readable version label blocks
+        unless ``--force`` is set.
         """
         stack_ok, stack_message = self.preflight_stack_gate()
         if not stack_ok:
