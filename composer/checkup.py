@@ -60,11 +60,9 @@ def _result(level: str, name: str, message: str, fix: str = "", manual: str = ""
 
 def policy_readers(services) -> str:
     """The services among ``services`` that read DLUX_UPDATE_POLICY, as a phrase."""
-    from .update_policy_env import READERS
+    from .update_policy_env import readers
 
-    present = set(services or ())
-    found = [name for name in ("web", "worker", "composer-agent", "composer-executor")
-             if name in present and name in READERS]
+    found = readers(services)
     return stack_lifecycle.join(found) if found else "the services that read it"
 
 
@@ -1746,6 +1744,21 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
     def _policy_readers(self, services=None) -> str:
         return policy_readers(self.services if services is None else services)
 
+    def _policy_reader_list(self) -> List[str]:
+        from .update_policy_env import readers
+
+        return readers(getattr(self, "services", None) or ())
+
+    def _policy_carriers(self, added) -> set:
+        """The services whose resolved environment carries DLUX_UPDATE_POLICY once ``added`` gain it."""
+        from .update_policy_env import KEY, _environment
+
+        model = self.compose_config_json()
+        services = model.get("services") if isinstance(model, dict) else None
+        if not isinstance(services, dict):
+            return self._shared_environment_services() | {"composer-agent", "composer-executor"} | set(added)
+        return {name for name, body in services.items() if KEY in _environment(body)} | set(added)
+
     def _check_relay_env(self) -> Dict[str, Any]:
         """Can DjangoLux's Email step see the SMTP relay's settings (all but the password)?"""
         name = "relay-env"
@@ -2988,9 +3001,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         from .stack_cleanup import StackCleanupError
 
         try:
-            update_policy_files = update_policy_env.preview(".", self._maintenance_compose_files())["files"]
+            update_policy_state = update_policy_env.preview(".", self._maintenance_compose_files())
         except (OSError, ValueError, StackCleanupError):
-            update_policy_files = []
+            update_policy_state = {"files": [], "services": []}
         from . import admin_pass_env
 
         try:
@@ -3068,7 +3081,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             media_headers=media_headers,
             front_proxy_files=front_proxy_files,
             relay_env_files=relay_env_files,
-            update_policy_files=update_policy_files,
+            update_policy_files=update_policy_state["files"],
+            update_policy_services=update_policy_state.get("services") or [],
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             grant_access=grant_access,
@@ -3102,7 +3116,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or needs_updater_migration or needs_post_start_migration or stale_wrappers
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
-            or front_proxy_files or relay_env_files or grant_access or update_policy_files
+            or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or admin_pass_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal")
@@ -3161,6 +3175,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         front_proxy_files = plan["front_proxy_files"]
         relay_env_files = plan["relay_env_files"]
         update_policy_files = plan["update_policy_files"]
+        update_policy_services = plan.get("update_policy_services") or self._policy_reader_list()
         admin_pass_files = plan.get("admin_pass_files") or []
         grant_access = plan["grant_access"]
         stamp_repair = plan["stamp_repair"]
@@ -3245,10 +3260,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         if update_policy_files:
             consequences.append(
-                f"Pass DLUX_UPDATE_POLICY from the secrets file to {self._policy_readers()} ("
-                + ", ".join(update_policy_files) + "), so the resident pair enforces "
-                "the deployment update policy. The original is archived under .xclude/composer-check/; "
-                "run './start.sh' afterwards to recreate the services."
+                f"Pass DLUX_UPDATE_POLICY from the secrets file to {stack_lifecycle.join(update_policy_services)} in "
+                f"their own environment ({', '.join(update_policy_files)}), so the resident pair enforces the "
+                "deployment update policy; services that share x-environment with them, such as db, are not "
+                "changed. The original is archived under .xclude/composer-check/; run './start.sh' afterwards to "
+                f"recreate {stack_lifecycle.join(update_policy_services)}."
             )
         if admin_pass_files:
             consequences.append(
@@ -3585,7 +3601,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:update-policy",
-                        f"{self._policy_readers()} read DLUX_UPDATE_POLICY: "
+                        f"{stack_lifecycle.join(outcome['services'])} read DLUX_UPDATE_POLICY: "
                         + ", ".join(outcome["files"])
                         + ". Backup: " + outcome["backup_root"],
                     ))
@@ -4523,8 +4539,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         recreate: set = set()
         if any((
             get("maintenance_legacy"), get("media_exposed"), get("relay_env_files"),
-            (get("stamp_repair") or {}).get("files"), get("update_policy_files"),
-            "DLUX_UPDATE_POLICY" in choices, get("needs_worker"),
+            (get("stamp_repair") or {}).get("files"), get("needs_worker"),
         )):
             # Services that merge x-environment, where the schema stamp and shared settings live.
             shared = self._shared_environment_services()
@@ -4538,8 +4553,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate.add("caddy")
         if get("relay_env_files") or (get("stamp_repair") or {}).get("files"):
             recreate |= shared
-        if get("update_policy_files") or "DLUX_UPDATE_POLICY" in choices:
-            recreate |= shared | resident_pair
+        if get("update_policy_files"):
+            # Each reader gains the line in its own environment, never in the shared block.
+            added = get("update_policy_services")
+            recreate |= set(self._policy_reader_list() if added is None else added)
+        if "DLUX_UPDATE_POLICY" in choices:
+            recreate |= self._policy_carriers(get("update_policy_services") if get("update_policy_files") else ())
         if get("admin_pass_files") and (
             self.resolve_compose_value("${ADMIN_PASS:-admin}") != self.resolve_compose_value("${ADMIN_PASS:-}")
         ):

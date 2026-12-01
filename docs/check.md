@@ -608,8 +608,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** which update requests the deployment allows (`DLUX_UPDATE_POLICY`
   in the secrets file), and that the resolved stack passes it to those of `web`,
-  `worker`, `composer-agent` and `composer-executor` it has; the messages name only
-  those.
+  `worker` (`celery` on a stack with no `worker`), `composer-agent` and
+  `composer-executor` it has; the messages name only those.
 - **OK** names the policy and what it allows. **WARN** a reader does not receive it
   (the resident pair cannot enforce it, or DjangoLux cannot show it); an unknown
   value, which counts as `none`; a list such as `image` or `image,composer` that the
@@ -617,9 +617,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   reads as `none`, or whose version cannot be read
   ([older readers](updates.md#image-only-policies-and-older-readers)).
 - **`--fix`:** adds `DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"` to the
-  `x-environment` block and to both resident services, and archives the original
-  under `.xclude/composer-check/<UTC>/update-policy/`. The services that read it
-  are then recreated ([after the repairs](#after-the-repairs)). At a terminal, it
+  own `environment:` of each reader that does not receive it yet (after its
+  `<<: *de` merge; a `- KEY=value` item in a list), and archives the original under
+  `.xclude/composer-check/<UTC>/update-policy/`. It never touches `x-environment`:
+  older stacks merge that block into `db` and other services that do not read the
+  policy, which would then be recreated. A reader that already receives it, from
+  its own block or from `x-environment` as DjangoLux's scaffold and Composer 1.12.0
+  write it, is left as it is. The plan names the services it changes, and only
+  those are recreated ([after the repairs](#after-the-repairs)); a reader with no
+  `environment:` key is left for a hand edit. At a terminal, it
   asks for the policy when the secrets file does not set one
   ([questions](#questions-at-a-terminal)). Details:
   [what the application may request](updates.md#what-the-application-may-request).

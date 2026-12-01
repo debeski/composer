@@ -867,17 +867,48 @@ class SharedEnvironmentExpectationTests(_InTempProject):
         self.assertEqual(launcher.active_compose_files, ["compose.yml"], "the file list is restored")
         self.assertEqual(Path("compose.yml").read_text(encoding="utf-8"), self.COMPOSE, "the project is untouched")
 
-    def test_the_confirmation_lists_db_when_the_update_policy_line_changes_it(self):
+    def test_the_update_policy_line_recreates_only_its_readers(self):
+        """Ledger E25: the line goes into each reader's own environment, so db is not recreated."""
         launcher, _, compose = self._launcher()
-        plan = {"pending": True, "refused": False, "update_policy_files": ["compose.yml"]}
+        plan = {"pending": True, "refused": False, "update_policy_files": ["compose.yml"],
+                "update_policy_services": ["web", "worker", "composer-agent", "composer-executor"]}
         with patch.object(launcher, "run_docker_compose", side_effect=compose), \
                 patch.object(launcher, "resolve_secrets", return_value=(True, "")):
             life = launcher._lifecycle_expectation(plan)
             with patch.object(launcher, "_fix_plan", return_value=plan):
                 entries = launcher.planned_lifecycle(_args(fix=False), [])
-        self.assertEqual(life["recreate"], ["db", "web", "worker"])
+        self.assertEqual(life["recreate"], ["web", "worker"])
+        self.assertEqual(sorted(life["resident"]), ["composer-agent", "composer-executor"])
         note = [e for e in entries if e["name"] == "recreate-services"][0]["note"]
-        self.assertIn("expected: db, web and worker", note)
+        self.assertIn("expected: web and worker", note)
+        self.assertNotIn("db", note)
+
+    def test_a_new_policy_value_recreates_the_services_that_carry_it(self):
+        launcher, _, _ = self._launcher()
+        launcher._operator_choices = {"DLUX_UPDATE_POLICY": "inline"}
+        model = {"services": {
+            "db": {"environment": {"DLUX_STACK_SCHEMA": "4"}},
+            "web": {"environment": {"DLUX_UPDATE_POLICY": "all"}},
+            "worker": {"environment": ["DLUX_UPDATE_POLICY=all"]},
+            "composer-agent": {"environment": {"DLUX_UPDATE_POLICY": "all"}},
+        }}
+        plan = {"pending": True, "refused": False, "update_policy_files": ["compose.yml"],
+                "update_policy_services": ["composer-executor"]}
+        with patch.object(launcher, "compose_config_json", return_value=model):
+            life = launcher._lifecycle_expectation(plan)
+        self.assertEqual(life["recreate"], ["web", "worker"])
+        self.assertEqual(life["resident"], ["composer-executor", "composer-agent"])
+
+    def test_the_plan_takes_the_services_from_the_repair(self):
+        from composer import update_policy_env
+
+        launcher, _, _ = self._launcher()
+        preview = update_policy_env.preview(".", ["compose.yml"])
+        self.assertEqual(preview["services"], ["web", "worker"])
+        plan = {"pending": True, "refused": False, "update_policy_files": preview["files"],
+                "update_policy_services": preview["services"]}
+        self.assertEqual(launcher._lifecycle_expectation(plan)["recreate"], ["web", "worker"])
+        self.assertEqual(launcher._lifecycle_expectation(plan)["resident"], [])
 
     def test_without_a_readable_model_the_fixed_list_is_used(self):
         launcher, _, _ = self._launcher()

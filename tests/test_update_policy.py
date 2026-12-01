@@ -278,7 +278,8 @@ services:
 class ComposeMappingTests(unittest.TestCase):
     def test_the_transform_adds_one_line_per_block_and_is_idempotent(self):
         updated = update_policy_env.transform(LEGACY)
-        self.assertIn(f'  DLUX_INLINE_UPDATES_ENABLED: "True"\n  {LINE}\n', updated)
+        self.assertIn(f'      <<: *de\n      {LINE}\n', updated)
+        self.assertNotIn(f'  DLUX_INLINE_UPDATES_ENABLED: "True"\n  {LINE}\n', updated)
         self.assertIn(f'      COMPOSER_REGISTRY_HOST: "${{COMPOSER_REGISTRY_HOST:-}}"\n      {LINE}\n', updated)
         self.assertIn(f'      WEB_IMAGE: "demo:latest"\n      {LINE}\n', updated)
         self.assertEqual(updated.count(LINE), 3)
@@ -290,9 +291,11 @@ class ComposeMappingTests(unittest.TestCase):
             (root / "compose.yml").write_text(LEGACY, encoding="utf-8")
             preview = update_policy_env.preview(root, ["compose.yml"])
             self.assertEqual(preview["files"], ["compose.yml"])
-            self.assertIn(f"+  {LINE}", preview["diff"])
+            self.assertEqual(preview["services"], ["web", "composer-agent", "composer-executor"])
+            self.assertIn(f"+      {LINE}", preview["diff"])
             outcome = update_policy_env.migrate(root, ["compose.yml"])
             self.assertTrue(outcome["applied"])
+            self.assertEqual(outcome["services"], ["web", "composer-agent", "composer-executor"])
             self.assertEqual((root / "compose.yml").read_text(encoding="utf-8").count(LINE), 3)
             archived = Path(outcome["backup_root"]) / "update-policy" / "compose.yml"
             self.assertEqual(archived.read_text(encoding="utf-8"), LEGACY)
@@ -306,6 +309,110 @@ class ComposeMappingTests(unittest.TestCase):
             "db": {},
         }}
         self.assertEqual(update_policy_env.missing_services(model), ["composer-agent"])
+
+    def test_celery_reads_it_only_on_a_stack_without_worker(self):
+        self.assertEqual(update_policy_env.missing_services({"services": {"web": {}, "celery": {}}}),
+                         ["web", "celery"])
+        self.assertEqual(update_policy_env.missing_services({"services": {"worker": {}, "celery": {}}}),
+                         ["worker"])
+
+
+SHARED_WITH_DB = """name: trademarks
+
+x-environment:
+  # Database settings
+  &de
+  DLUX_STACK_SCHEMA: "4"
+  POSTGRES_HOST: "db"
+  DLUX_INLINE_UPDATES_ENABLED: "True"
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      <<: *de
+  redis:
+    image: redis:7
+    environment: *de
+  web:
+    image: app
+    environment:
+      <<: *de
+      DJANGO_SETTINGS_MODULE: "app.settings"
+  celery:
+    image: app
+    environment: *de
+  composer-executor:
+    image: debeski/composer:latest
+    environment:
+      - "WEB_IMAGE=app"
+  composer-agent:
+    image: debeski/composer:latest
+
+volumes:
+  pgdata:
+"""
+
+
+def _block(text, service):
+    return text[update_policy_env._block_span(text, service)[0]:update_policy_env._block_span(text, service)[1]]
+
+
+class SharedBlockTests(unittest.TestCase):
+    """Ledger E25: the line in x-environment recreated db, which merges it on older stacks."""
+
+    def setUp(self):
+        self.updated = update_policy_env.transform(SHARED_WITH_DB)
+
+    def test_x_environment_and_the_services_that_do_not_read_it_are_unchanged(self):
+        header = SHARED_WITH_DB.index("services:")
+        self.assertEqual(self.updated[:self.updated.index("services:")], SHARED_WITH_DB[:header])
+        for service in ("db", "redis"):
+            self.assertEqual(_block(self.updated, service), _block(SHARED_WITH_DB, service))
+
+    def test_each_reader_gains_it_in_its_own_environment(self):
+        self.assertIn(f"    environment:\n      <<: *de\n      {LINE}\n      DJANGO_SETTINGS_MODULE",
+                      _block(self.updated, "web"))
+        self.assertIn(f"    environment:\n      <<: *de\n      {LINE}\n", _block(self.updated, "celery"))
+        self.assertIn('      - "DLUX_UPDATE_POLICY=${DLUX_UPDATE_POLICY:-all}"\n      - "WEB_IMAGE=app"',
+                      _block(self.updated, "composer-executor"))
+        self.assertEqual(_block(self.updated, "composer-agent"), _block(SHARED_WITH_DB, "composer-agent"))
+        self.assertEqual(update_policy_env.transform(self.updated), self.updated)
+
+    def test_the_yaml_still_parses_and_only_readers_carry_the_key(self):
+        import yaml
+
+        services = yaml.safe_load(self.updated)["services"]
+        self.assertNotIn("DLUX_UPDATE_POLICY", services["db"]["environment"])
+        self.assertNotIn("DLUX_UPDATE_POLICY", services["redis"]["environment"])
+        self.assertEqual(services["web"]["environment"]["DLUX_UPDATE_POLICY"], "${DLUX_UPDATE_POLICY:-all}")
+        self.assertEqual(services["celery"]["environment"]["DLUX_UPDATE_POLICY"], "${DLUX_UPDATE_POLICY:-all}")
+        self.assertEqual(services["web"]["environment"]["POSTGRES_HOST"], "db")
+        self.assertIn("DLUX_UPDATE_POLICY=${DLUX_UPDATE_POLICY:-all}", services["composer-executor"]["environment"])
+
+    def test_the_preview_names_the_changed_services_and_the_one_left_by_hand(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "compose.yml").write_text(SHARED_WITH_DB, encoding="utf-8")
+            preview = update_policy_env.preview(root, ["compose.yml"])
+        self.assertEqual(preview["services"], ["web", "celery", "composer-executor"])
+        self.assertIn("composer-agent has no environment key", preview["note"])
+        self.assertIn("no other service changes", preview["note"])
+
+    def test_a_stack_fixed_by_1_12_0_is_not_churned(self):
+        fixed = SHARED_WITH_DB.replace(
+            '  DLUX_INLINE_UPDATES_ENABLED: "True"\n', f'  DLUX_INLINE_UPDATES_ENABLED: "True"\n  {LINE}\n'
+        ).replace('      - "WEB_IMAGE=app"\n', f'      - "WEB_IMAGE=app"\n      - "DLUX_UPDATE_POLICY=all"\n').replace(
+            "  composer-agent:\n    image: debeski/composer:latest\n",
+            f"  composer-agent:\n    image: debeski/composer:latest\n    environment:\n      {LINE}\n",
+        )
+        self.assertEqual(update_policy_env.transform(fixed), fixed)
+
+    def test_an_override_that_passes_it_counts_and_the_base_is_left_alone(self):
+        override = "services:\n  web:\n    environment:\n      DLUX_UPDATE_POLICY: all\n"
+        texts, added, left = update_policy_env._apply([SHARED_WITH_DB, override])
+        self.assertNotIn("web", added)
+        self.assertEqual(texts[1], override)
 
 
 class CheckTests(unittest.TestCase):
