@@ -920,6 +920,34 @@ class AvailabilitySkipsQuarantineTests(unittest.TestCase):
 
         self.assertEqual(describe.call_args.kwargs["exclude"], ["1.9.0"])
 
+    def test_a_composer_floor_refusal_is_reported_with_its_code(self):
+        from composer.dlux_package_cli import build_availability_payload
+        from composer.dlux_release_source import ComposerFloorError
+
+        refusal = ComposerFloorError("1.17.1", ">=1.12.1b1", "1.12.0")
+        with unittest.mock.patch("composer.dlux_release_source.describe", side_effect=refusal):
+            payload = build_availability_payload(runtime=self.runtime)
+
+        self.assertFalse(payload["available"])
+        self.assertEqual(
+            payload["error"],
+            "DjangoLux 1.17.1 requires Composer >=1.12.1b1; this deployment is running 1.12.0.",
+        )
+        self.assertEqual(payload["error_code"], "composer_floor")
+        self.assertEqual(payload["error_params"],
+                         {"release": "1.17.1", "requires": ">=1.12.1b1", "running": "1.12.0"})
+
+    def test_other_check_failures_carry_no_code(self):
+        from composer.dlux_package_cli import build_availability_payload
+        from composer.dlux_release_source import ReleaseSourceError
+
+        with unittest.mock.patch("composer.dlux_release_source.describe",
+                                 side_effect=ReleaseSourceError("attestation is invalid")):
+            payload = build_availability_payload(runtime=self.runtime)
+
+        self.assertNotIn("error_code", payload)
+        self.assertNotIn("error_params", payload)
+
     def test_a_pinned_check_reports_it_as_not_installable(self):
         from composer.dlux_package_cli import availability_summary, build_availability_payload
 

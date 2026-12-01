@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Composer-Floor Refusals Carry A Code (E31, paired with DjangoLux 1.17.1)**: a release that needs a newer Composer now raises `dlux_release_source.ComposerFloorError` (a `ReleaseSourceError`, same English text), and `dlux_package_cli.build_availability_payload` adds `error_code: "composer_floor"` and `error_params` (`release`, `requires`, `running`) to `state/package-available.json`. DjangoLux 1.17.1 words the refusal in the reader's language from them and drops it once the resident Composer meets the floor, instead of keeping Composer 1.10's English sentence on the Updates card after `update self`. Older DjangoLux reads `error` as before.
+
 ## v1.12.0
 
 - **Stable 1.12.0**: Promote the published and accepted 1.12.0b2, which carries 1.12.0b1: the opt-in post-deploy check (`--post-check`, `--post-check-fix`, `--no-post-check`, `COMPOSER_POST_CHECK`, exit `0`/`1`/`2`/`3`/`130`), image-only update policies (`DLUX_UPDATE_POLICY` = `image` or `image,composer`) dormant until DjangoLux 1.18.0, the `admin-pass-default` repair, the maintenance-page CSP in the schema-3 migration, and release builds that rebuild the Debian layers. Accepted on testbed-dlux from the published images. 1.12.0b1: `admin-pass-default` repaired from the Operations panel with no recreate; post-check exits 0/1/2/3 and `COMPOSER_POST_CHECK` report/fix/invalid/flag-wins; no check inside the resident pair. 1.12.0b2 against DjangoLux 1.17.0b3: with `image` the pair refused an `agent-update` operation and an inline apply written straight onto the runtime volume; with `image,composer` the `agent-update` passed the policy; the Updates card failed closed; `check` warned; and the `check --fix` question still offered only `all`/`inline`/`none`. Trivy on both published images exits 0. No stack or wrapper changes; works with DjangoLux 1.17.0. The DjangoLux side of the lists ships in 1.17.2 or 1.18.0.

@@ -282,6 +282,15 @@ class AssessAndUnpackTests(unittest.TestCase):
         with self.assertRaises(ReleaseSourceError) as ctx:
             source.assess(self._candidate(), wheel)
         self.assertIn("requires Composer >=9.0.0", str(ctx.exception))
+        self.assertEqual(ctx.exception.code, "composer_floor")
+        self.assertEqual(ctx.exception.params["release"], "1.8.0")
+        self.assertEqual(ctx.exception.params["requires"], ">=9.0.0")
+        self.assertTrue(ctx.exception.params["running"])
+        self.assertRegex(
+            str(ctx.exception),
+            r"^DjangoLux 1\.8\.0 requires Composer >=9\.0\.0; this deployment is running \S+\.$",
+            "the wording DjangoLux 1.17.0 and older read",
+        )
 
     def test_refuses_a_wheel_whose_manifest_names_another_version(self):
         wheel = self._write(_wheel_bytes(manifest_version="9.9.9"))

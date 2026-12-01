@@ -296,6 +296,13 @@ them as `quarantined`, and a check pinned to one with `--version` publishes it w
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
 card does not offer a release that already failed here.
 
+A check that fails publishes `available: false` with the reason in `error`. When the
+offered release needs a newer Composer than the one running, `error` reads
+"DjangoLux X requires Composer >=Y; this deployment is running Z." and the report
+also carries `error_code: "composer_floor"` and `error_params` (`release`,
+`requires`, `running`). DjangoLux 1.17.1 or later words it in the reader's language
+from these and stops showing it once the resident Composer meets `requires`.
+
 ### A lagging PyPI index
 
 For several minutes after a release is published, PyPI's CDN can still serve the
