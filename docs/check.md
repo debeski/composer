@@ -727,7 +727,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   image's) has what the layout of its files needs: the private `/media/` route
   (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. No
   finding before schema 4, with custom `/media/` rules, or when the version cannot be
-  read.
+  read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
+  every finding that names a DjangoLux; the floors compare its release number.
 - **OK** it has. **FAIL** the files are newer than the image (an image rolled back
   under files `check --fix` moved on): `worker` crash-loops on a DjangoLux without
   `dlux_worker`, and the proxy refuses every private file. The message names each
