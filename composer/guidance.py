@@ -409,11 +409,13 @@ def next_step(entry: Mapping[str, Any], *, ran: bool, manual: str = "") -> str:
     --fix`` for a finding it left goes in a circle: the repair ran and did not
     clear it, or there is none for this form of it. The step by hand is named
     instead: the finding's own ``manual``, or its repair's, or the doc section.
-    A finding whose only advice is ``check`` gets its step by hand too.
+    A finding whose only advice is ``check`` gets its step by hand too, and so
+    does one whose own step by hand ends in the command (edit, then restart).
     """
     command = next_command(entry)
-    manual = str(entry.get("manual") or manual or "")
-    if command == "./start.sh check" and manual:
+    own = str(entry.get("manual") or "")
+    manual = own or manual or ""
+    if manual and (command == "./start.sh check" or (own and command in own)):
         return manual
     if not ran or command != _REPAIR:
         return command

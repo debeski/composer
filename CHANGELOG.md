@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **"Still Needs You" Names The Hand Edit For `/media/`**: a `stored-files` finding for a proxy file outside the generated block carries its step by hand (`add the stored-files headers to <file> by hand …, then ./start.sh restart caddy`), and `guidance.next_step` names a finding's own step by hand when it ends in the command it would name, so the `--fix` summary no longer lists only the restart (testbed note N2).
+
 ## v1.12.0
 
 - **Stable 1.12.0**: Promote the published and accepted 1.12.0b2, which carries 1.12.0b1: the opt-in post-deploy check (`--post-check`, `--post-check-fix`, `--no-post-check`, `COMPOSER_POST_CHECK`, exit `0`/`1`/`2`/`3`/`130`), image-only update policies (`DLUX_UPDATE_POLICY` = `image` or `image,composer`) dormant until DjangoLux 1.18.0, the `admin-pass-default` repair, the maintenance-page CSP in the schema-3 migration, and release builds that rebuild the Debian layers. Accepted on testbed-dlux from the published images. 1.12.0b1: `admin-pass-default` repaired from the Operations panel with no recreate; post-check exits 0/1/2/3 and `COMPOSER_POST_CHECK` report/fix/invalid/flag-wins; no check inside the resident pair. 1.12.0b2 against DjangoLux 1.17.0b3: with `image` the pair refused an `agent-update` operation and an inline apply written straight onto the runtime volume; with `image,composer` the `agent-update` passed the policy; the Updates card failed closed; `check` warned; and the `check --fix` question still offered only `all`/`inline`/`none`. Trivy on both published images exits 0. No stack or wrapper changes; works with DjangoLux 1.17.0. The DjangoLux side of the lists ships in 1.17.2 or 1.18.0.

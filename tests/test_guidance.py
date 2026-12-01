@@ -368,6 +368,19 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(report["healthy"], [])
         self.assertEqual(report["still"], [("front-proxy", "./start.sh")])
 
+    def test_a_hand_edited_media_snippet_names_the_edit_before_the_restart(self):
+        from composer.checkup import CheckupMixin
+        from composer.guidance import summary
+
+        entry = CheckupMixin._media_serving_gaps({
+            "gaps": {".proxy/Caddyfile": ["nosniff"]},
+            "hardenable": [],
+        })
+        for declined in (False, True):
+            step = dict(summary([entry], [], [], declined=declined)["still"])["stored-files"]
+            self.assertTrue(step.startswith("add the stored-files headers to .proxy/Caddyfile by hand"), step)
+            self.assertTrue(step.endswith("then ./start.sh restart caddy"), step)
+
     def test_a_confirmed_fix_rechecks_the_warnings_it_may_have_cleared(self):
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "caddy"]

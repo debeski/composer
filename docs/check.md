@@ -219,7 +219,9 @@ entries:
   there is none for this form of it (a proxy outside the generated block, a redis
   command Composer cannot read, an entry the grant could not change). The step by hand
   is named instead: the finding's own (`remove docker-socket-proxy … by hand`, the
-  host `chmod`), else its section here. A declined run still names `./start.sh check
+  host `chmod`), else its section here. A finding whose own step by hand ends in the command
+  (a hand-edited `/media/` snippet: add the headers, then `./start.sh restart caddy`)
+  names that step whether or not the run was declined. A declined run still names `./start.sh check
   --fix`.
 - **Skipped by your choice:** the questions you skipped.
 
