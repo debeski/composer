@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
   "version": "1.12.1b1",
-  "summary": "Composer 1.12.1b1, the first fix release on 1.12, paired with DjangoLux 1.17.1. check --fix removes containers this project's Compose files no longer name (a retired docker-socket-proxy, an old celery beat) after showing them, and ./start.sh warns about them; the update-policy repair passes DLUX_UPDATE_POLICY only to the services that read it, so db is no longer recreated; the stepping-stone advice no longer names a release the project image is too old to run. Also: finding advice names ./start.sh, check names an inline prerelease as it runs, agent update refuses cleanly in a folder it cannot write, and clearer check --fix plan and summary lines.",
+  "summary": "Composer 1.12.1b1, the first fix release on 1.12, paired with DjangoLux 1.17.1. check --fix removes containers this project's Compose files no longer name (a retired docker-socket-proxy, an old celery beat) after showing them, and ./start.sh warns about them; the update-policy repair passes DLUX_UPDATE_POLICY only to the services that read it, so db is no longer recreated; the stepping-stone advice no longer names a release the project image is too old to run. Paired with DjangoLux 1.17.1: a Composer-floor refusal carries error_code/error_params so the Updates card can word it and drop it once Composer is updated (E31), and the stack gate refuses a card or agent deploy of an image that needs newer stack files (a shell deploy warns and proceeds). Also: finding advice names ./start.sh, check names an inline prerelease as it runs, agent update refuses cleanly in a folder it cannot write, and clearer check --fix plan and summary lines.",
   "highlights": [
     "orphan-containers: check --fix stops and removes containers no Compose file names (volumes kept); ./start.sh warns about them.",
     "The update-policy repair adds DLUX_UPDATE_POLICY to web, worker and the resident pair only: db is not recreated.",
     "A stepping stone the project image cannot run is no longer advised; the advice names the image step instead.",
+    "Stack gate: a card or agent image update that needs newer stack files is refused (run ./start.sh check --fix first); ./start.sh at the shell warns and proceeds.",
+    "Composer-floor refusals carry error_code composer_floor + error_params for DjangoLux 1.17.1's card (E31); the English error is unchanged.",
     "check names an inline DjangoLux prerelease as it runs (1.17.0b3, not 1.17.0); advice says ./start.sh check --fix.",
     "agent update in a folder Composer cannot write exits 1 with the file named, no traceback.",
     "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and 1.17.1."
