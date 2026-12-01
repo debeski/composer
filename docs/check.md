@@ -22,6 +22,10 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | `--beta`, `--stable` | switch Composer's own channel before checking ([channels](updates.md#channels)) |
 | `-f FILE`, `-d` | select the Compose files, as for every command |
 
+Each finding's advice names the commands as the wrapper runs them (`./start.sh check --fix`,
+`./start.sh agent update`); on Windows run them with `.\start.ps1`, and natively with
+`python -m composer`.
+
 ## Output and exit code
 
 Each result has a level (`ok`, `warn`, `fail`), a name and a message, plus a fix
@@ -354,9 +358,9 @@ FAIL, the fix, and what `--fix` does.
   lock and the deployer runs the channel tag. **FAIL** the lock's tag and digest disagree: the image
   the digest names (when it is on this host) carries another Composer release than the
   tag says, read from its release-manifest label, else `/app/VERSION`.
-- **Fix:** `composer check --fix` for a block that does not follow the pin;
+- **Fix:** `./start.sh check --fix` for a block that does not follow the pin;
   `./start.sh` for a pair still running the old image (it recreates both on the pin);
-  `composer check --stable` for a beta pin on the stable channel; `./start.sh agent
+  `./start.sh check --stable` for a beta pin on the stable channel; `./start.sh agent
   update` for an unreadable `.composer-image` (or move the file into `.xclude/` to
   follow the channel tag); `--beta` or
   `--stable` to move both halves to a channel. For a pin from before 1.11.0b1:
