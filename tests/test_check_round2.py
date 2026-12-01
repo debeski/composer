@@ -594,7 +594,7 @@ class UpdatePolicyWordingTests(unittest.TestCase):
         from composer.checkup import policy_readers
 
         self.assertEqual(policy_readers(["web", "celery", "composer-agent", "composer-executor"]),
-                         "web, composer-agent and composer-executor")
+                         "web, celery, composer-agent and composer-executor")
         self.assertEqual(policy_readers(["web", "worker", "composer-agent", "composer-executor"]),
                          "web, worker, composer-agent and composer-executor")
 
