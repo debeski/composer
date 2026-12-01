@@ -578,7 +578,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             f"any more: {orphan_containers.describe(orphans)}. {'They keep' if many else 'It keeps'} running beside "
             f"the stack, and './start.sh' leaves {'them' if many else 'it'} alone.",
             fix=(
-                "Run 'composer check --fix': it stops, disables the restart policy of, and removes "
+                "Run './start.sh check --fix': it stops, disables the restart policy of, and removes "
                 f"{'those containers' if many else 'that container'}. Volumes are kept."
             ),
             manual="docker stop <container>; docker update --restart=no <container>; docker rm <container> "
