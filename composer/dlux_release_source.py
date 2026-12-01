@@ -71,6 +71,24 @@ class ReleaseSourceError(RuntimeError):
     """The release could not be fetched or could not be trusted."""
 
 
+class ComposerFloorError(ReleaseSourceError):
+    """The release needs a newer Composer than the one running.
+
+    Its text stays the English sentence older DjangoLux releases read; ``code``
+    and ``params`` let DjangoLux word it in the reader's language and drop it
+    once the resident Composer meets ``requires``.
+    """
+
+    code = "composer_floor"
+
+    def __init__(self, release: str, requires: str, running: str):
+        self.params = {"release": str(release), "requires": str(requires), "running": str(running)}
+        super().__init__(
+            f"DjangoLux {release} requires Composer {requires}; "
+            f"this deployment is running {running}."
+        )
+
+
 @dataclass(frozen=True)
 class ReleaseCandidate:
     version: str
@@ -444,10 +462,7 @@ def normalize_manifest(manifest, expected_version) -> dict:
     composer_requirement = services.get("composer")
     composer_version = read_composer_version()
     if composer_requirement and not _version_at_least(composer_version, composer_requirement):
-        raise ReleaseSourceError(
-            f"DjangoLux {expected_version} requires Composer {composer_requirement}; "
-            f"this deployment is running {composer_version}."
-        )
+        raise ComposerFloorError(expected_version, composer_requirement, composer_version)
 
     stack_floor = _stack_schema_floor(requires.get("stack_schema"))
 

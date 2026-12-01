@@ -218,7 +218,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
             target_version, channel=channel, exclude=() if target_version else quarantined,
         )
     except Exception as exc:
-        return {
+        payload = {
             "checked_at": _utc_now(),
             "available": False,
             "version": "",
@@ -232,6 +232,14 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
             "error": " ".join(part for part in (str(exc), policy_error) if part),
             "quarantined": quarantined,
         }
+        # DjangoLux 1.17.1 and later word a known refusal from these and drop
+        # it once it no longer holds; older releases read only `error`.
+        code = getattr(exc, "code", "")
+        params = getattr(exc, "params", None)
+        if code and isinstance(params, dict):
+            payload["error_code"] = code
+            payload["error_params"] = dict(params)
+        return payload
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
         reason = stack_schema_way_out(reason, runtime, channel=channel) or reason
