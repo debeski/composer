@@ -14,6 +14,14 @@ DEFAULT_ACTIVE_VERSION_KEY = "version"
 
 _GO_NO_VALUE = "<no value>"
 
+# What a DjangoLux application image needs from the stack files: the schema its
+# project files were written for, or the floor of the DjangoLux it bakes when
+# the image predates the label. Same table as DjangoLux's
+# dlux.contracts.stack.STACK_SCHEMA_FLOORS: (first release, schema it needs).
+STACK_SCHEMA_LABEL = "org.dlux.stack-schema"
+PROJECT_MANIFEST_LABEL = "org.dlux.project.release-manifest"
+STACK_SCHEMA_FLOORS = (((1, 16, 0), 5),)
+
 # A DjangoLux deployment can answer what an older target image actually does to
 # the release it is running. Opt-in: without the command the gate is unchanged.
 DEFAULT_RUNTIME_GATE_SERVICE = "web"
@@ -184,13 +192,88 @@ class VersionGateMixin:
             return None
         return verdict if isinstance(verdict, dict) else None
 
+    def image_stack_schema(self, image: str) -> Optional[int]:
+        """The stack schema an application image needs, or None when nothing says.
+
+        The higher of its ``org.dlux.stack-schema`` label and the floor of the
+        DjangoLux its project release manifest says it bakes. Images that carry
+        neither (the database, the cache) need nothing.
+        """
+        # DowngradeGuardMixin.image_labels, which every deploy already has.
+        reader = getattr(self, "image_labels", None)
+        labels = (reader(image) if reader else None) or {}
+        needs = []
+        raw = str(labels.get(STACK_SCHEMA_LABEL) or "").strip()
+        if raw.isdigit() and int(raw) > 0:
+            needs.append(int(raw))
+        from .watcher import _release_manifest_from_label
+
+        manifest = _release_manifest_from_label(labels.get(PROJECT_MANIFEST_LABEL)) or {}
+        baked = self.parse_version(manifest.get("baked_dlux_version"))
+        if baked is not None:
+            needs.extend(
+                schema for first, schema in STACK_SCHEMA_FLOORS
+                if not self._version_lt(baked, first)
+            )
+        return max(needs) if needs else None
+
+    def preflight_stack_gate(self) -> Tuple[bool, str]:
+        """Stop a card or agent deploy of an image that needs newer stack files.
+
+        A 1.15 app on a schema-4 stack (no ``worker``) took the 1.16 image from
+        its Updates card: the 1.16 updater runs only in ``worker``, so nothing
+        finished the update or lowered the maintenance flag.
+
+        Refused only where the version gate is wired (``gate_enabled()``: the
+        resident pair's image-update trigger and ``recovery_deploy``). A deploy
+        from the host shell gets the same sentence as a deploy warning and
+        proceeds: on an old stack the operator's way out is often to deploy the
+        new image first and run ``check --fix`` after it, since the file steps
+        need a newer running DjangoLux (E3b). ``agent update`` moves only the
+        resident pair and is never gated. An unstamped stack is unknown, not
+        old, and is not gated. ``--force`` silences it.
+        """
+        from .stack_schema import deployment_schema
+
+        self.gate_stack_schema = None
+        if getattr(self, "pin_resident", None) is not None:
+            return True, ""
+        deployed = deployment_schema(".")
+        if not deployed:
+            return True, ""
+        for image in self.compose_config_images():
+            needed = self.image_stack_schema(image)
+            if not needed or needed <= deployed:
+                continue
+            self.gate_stack_schema = {"image": image, "required": needed, "deployed": deployed}
+            message = (
+                f"Stack gate ('{image}'): This image needs stack schema {needed}; this "
+                f"deployment's stack files are schema {deployed}. Run ./start.sh check --fix "
+                f"on the server first, then update."
+            )
+            if getattr(self, "force", False):
+                return True, f"{message} --force was given — proceeding."
+            if not self.gate_enabled():
+                warnings = getattr(self, "deploy_warnings", None)
+                if warnings is None:
+                    warnings = self.deploy_warnings = []
+                warnings.append(message)
+                return True, message
+            return False, f"{message}\n   Re-run with --force to update anyway."
+        return True, ""
+
     def preflight_version_gate(self) -> Tuple[bool, str]:
         """Returns (ok, message). ``ok`` False means block the recreate.
 
         Records ``gate_active_version``/``gate_target_version``/``gate_images``
-        for the status file. Passes when the gate is disabled; a target image
-        without a readable version label blocks unless ``--force`` is set.
+        for the status file. The stack gate runs first: it refuses where the
+        version gate is configured and only warns elsewhere. Passes when the gate
+        is disabled; a target image without a readable version label blocks
+        unless ``--force`` is set.
         """
+        stack_ok, stack_message = self.preflight_stack_gate()
+        if not stack_ok:
+            return False, stack_message
         if not self.gate_enabled():
             return True, ""
 

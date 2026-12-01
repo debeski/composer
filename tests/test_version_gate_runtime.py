@@ -208,3 +208,189 @@ class MissingActiveVersionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _StackGate(_Gate):
+    def __init__(self, labels, **kwargs):
+        super().__init__(**kwargs)
+        self._labels = labels
+
+    def image_labels(self, image):
+        return dict(self._labels)
+
+
+def _manifest_label(baked):
+    return json.dumps({"schema_version": 1, "version": "0.14.0", "baked_dlux_version": baked})
+
+
+class StackGateTests(unittest.TestCase):
+    """A card image update across a stack-layout change (CRM sales, 2026-11-26).
+
+    A 1.15 app on a schema-4 stack took the 1.16 image; its updater runs only in
+    `worker`, which that stack lacked, so the maintenance flag stayed up.
+    """
+
+    def _run(self, labels, deployed, **kwargs):
+        from unittest import mock
+
+        gate = _StackGate(labels, label="1.16.0", **kwargs)
+        with mock.patch("composer.stack_schema.deployment_schema", return_value=deployed):
+            return gate, gate.preflight_version_gate()
+
+    def test_a_labelled_image_needing_more_is_refused(self):
+        gate, (ok, message) = self._run({"org.dlux.stack-schema": "5"}, 4)
+        self.assertFalse(ok)
+        self.assertIn(
+            "This image needs stack schema 5; this deployment's stack files are schema 4. "
+            "Run ./start.sh check --fix on the server first, then update.",
+            message,
+        )
+        self.assertIn("--force", message)
+        self.assertEqual(gate.gate_stack_schema, {"image": "registry.example/demo:latest", "required": 5, "deployed": 4})
+        self.assertEqual(gate.exec_calls, [], "refused before the version gate asks the deployment anything")
+
+    def test_an_unlabelled_image_falls_back_to_its_baked_djangolux(self):
+        _gate, (ok, message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.16.0b1")}, 4)
+        self.assertFalse(ok)
+        self.assertIn("needs stack schema 5", message)
+
+    def test_a_plain_version_label_is_not_read_as_djangolux(self):
+        # The database image carries an OCI version (16.4), not a DjangoLux one.
+        _gate, (ok, _message) = self._run({"org.opencontainers.image.version": "16.4"}, 4, enabled=False)
+        self.assertTrue(ok)
+
+    def test_a_current_stack_passes_to_the_version_gate(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, 5, enabled=False)
+        self.assertTrue(ok)
+
+    def test_an_unstamped_stack_is_not_gated(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, None, enabled=False)
+        self.assertTrue(ok)
+
+    def test_force_overrides_it(self):
+        _gate, (ok, _message) = self._run({"org.dlux.stack-schema": "5"}, 4, force=True, enabled=False)
+        self.assertTrue(ok)
+
+    def test_an_old_image_on_an_old_stack_passes(self):
+        _gate, (ok, _message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.15.5")}, 4, enabled=False)
+        self.assertTrue(ok)
+
+    def test_the_floor_table_matches_djangolux(self):
+        from composer.version_gate import STACK_SCHEMA_FLOORS
+
+        self.assertEqual(STACK_SCHEMA_FLOORS, (((1, 16, 0), 5),))
+
+    def test_the_launcher_reads_labels_through_the_downgrade_guard(self):
+        # One `image_labels` on the deploy class: a second one shadowed the
+        # downgrade guard's and broke its pull-to-read path.
+        from composer.downgrade_guard import DowngradeGuardMixin
+        from composer.launcher import DockerComposeLauncher
+
+        self.assertIs(DockerComposeLauncher.image_labels, DowngradeGuardMixin.image_labels)
+        self.assertFalse(hasattr(VersionGateMixin, "image_labels"))
+
+
+_E3B_COMPOSE = """\
+x-environment: &env
+  DLUX_STACK_SCHEMA: "3"
+services:
+  web:
+    image: registry.example/app:latest
+    environment: *env
+  composer-agent:
+    image: debeski/composer:latest
+  composer-executor:
+    image: debeski/composer:latest
+"""
+_SCHEMA_5_IMAGE = {
+    "org.dlux.stack-schema": "5",
+    "org.opencontainers.image.version": "1.17.1",
+}
+_RESIDENT_ENV = {
+    "COMPOSER_ACTIVE_VERSION_FILE": "/opt/dlux-runtime/state/active.json",
+    "COMPOSER_ACTIVE_VERSION_KEY": "version",
+}
+
+
+class StackGateDeployPathTests(unittest.TestCase):
+    """Owner, 2026-12-01 (option A): refuse card and agent deploys, warn the shell.
+
+    The E3b shape: schema-3 files, a running DjangoLux 1.11.0 that `check --fix`
+    cannot step forward, and an image labelled schema 5. The operator's way out
+    is to deploy the image from the shell first, so that path must not loop.
+    """
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, cwd)
+        with open("compose.yml", "w", encoding="utf-8") as handle:
+            handle.write(_E3B_COMPOSE)
+
+    def _launcher(self, env, configure):
+        import os
+        from unittest import mock
+
+        from composer.launcher import DockerComposeLauncher
+
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("COMPOSER_")}
+        with mock.patch.dict(os.environ, {**clean, **env}, clear=True):
+            launcher = DockerComposeLauncher()
+            configure(launcher)
+        launcher.compose_config_images = lambda: ["registry.example/app:latest"]
+        launcher.image_labels = lambda image: dict(_SCHEMA_5_IMAGE)
+        launcher.read_active_version = lambda: "1.11.0"
+        launcher.run_docker_compose = lambda args, timeout=None: (False, "", "no exec here")
+        return launcher
+
+    def test_the_card_image_update_is_refused(self):
+        # watcher.WatchRuntime runs `composer update` in composer-executor.
+        launcher = self._launcher(_RESIDENT_ENV, lambda l: l.configure_update([]))
+        ok, message = launcher.preflight_version_gate()
+        self.assertFalse(ok)
+        self.assertIn("This image needs stack schema 5; this deployment's stack files are schema 3.", message)
+        self.assertEqual(launcher.gate_stack_schema["required"], 5)
+
+    def test_the_cards_recovery_deploy_is_refused(self):
+        import os
+        from unittest import mock
+
+        from composer import executor_ops
+
+        captured = {}
+
+        def run(argv, env):
+            captured.update(argv=argv, env=env)
+            return 0, ""
+
+        with mock.patch.dict(os.environ, _RESIDENT_ENV), mock.patch.object(executor_ops, "_run", run):
+            executor_ops._run_recovery("op-1", False)
+        self.assertEqual(captured["argv"][-1], "update")
+        self.assertEqual(captured["env"]["COMPOSER_OPERATION_ID"], "op-1")
+        env = {key: value for key, value in captured["env"].items() if key.startswith("COMPOSER_")}
+        launcher = self._launcher(env, lambda l: l.configure_update(captured["argv"][3:]))
+        self.assertFalse(launcher.preflight_version_gate()[0])
+
+    def test_a_shell_deploy_warns_and_proceeds(self):
+        launcher = self._launcher({}, lambda l: l.configure_update([]))
+        ok, _message = launcher.preflight_version_gate()
+        self.assertTrue(ok, "the E3b way out (deploy the image, then check --fix) must not loop")
+        self.assertEqual(len(launcher.deploy_warnings), 1)
+        self.assertIn("Run ./start.sh check --fix on the server first", launcher.deploy_warnings[0])
+
+    def test_force_silences_the_card_refusal(self):
+        launcher = self._launcher(_RESIDENT_ENV, lambda l: l.configure_update(["--force"]))
+        launcher.read_active_version = lambda: None
+        self.assertTrue(launcher.preflight_stack_gate()[0])
+
+    def test_agent_update_is_never_stack_gated(self):
+        # A newer Composer is often the first step out of an old stack.
+        launcher = self._launcher(_RESIDENT_ENV, lambda l: l.configure_agent_update([]))
+        self.assertEqual(launcher.preflight_stack_gate(), (True, ""))
+        self.assertIsNone(launcher.gate_stack_schema)
+        self.assertFalse(getattr(launcher, "deploy_warnings", None))
