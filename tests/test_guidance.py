@@ -291,7 +291,12 @@ class ChoiceApplyTests(_Project):
 
         self.assertIn("DLUX_FRONT_PROXY=10.0.0.5", text)
         self.assertIn("not copied", text)
+        self.assertNotIn("in place", text)
         self.assertEqual(order[0], "confirm")
+        written = [f for f in fixes if f["name"] == "fix:secrets"][0]
+        for phrase in ("a new file renamed over it", "0600", "same owner", "not copied"):
+            self.assertIn(phrase, text, "the plan says how the result writes it")
+            self.assertIn(phrase.replace("0600", "mode 0600"), written["message"])
         self.assertIn("DLUX_FRONT_PROXY=10.0.0.5\n", order[1][1], "written before the front-proxy repair")
         self.assertEqual(launcher._written_secrets, {"DLUX_FRONT_PROXY": "10.0.0.5"})
         written = [f for f in fixes if f["name"] == "fix:secrets"][0]

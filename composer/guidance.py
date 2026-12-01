@@ -8,10 +8,10 @@ asks each as a short question whose default is the recommended answer. Anything
 else (a script, the resident pair, an Operations panel apply, ``--json``) is never
 asked and keeps the WARN with its advice. A skipped question changes nothing.
 
-An answer that sets a value is written to the secrets file in place, like the
-stamp repair: only that line changes (added at the end when it is missing), the
-file keeps its owner, mode and line endings, and it is never copied, so no second
-copy of the secrets outlives their rotation.
+An answer that sets a value is written to the secrets file like the stamp
+repair: only that line changes (added at the end when it is missing), through a
+new 0600 file renamed over it with its owner and line endings, and it is never
+copied, so no second copy of the secrets outlives their rotation.
 """
 
 from __future__ import annotations

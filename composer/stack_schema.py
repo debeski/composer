@@ -14,8 +14,9 @@ schema step can never leave half a file behind; ``read_stamp`` keeps DjangoLux's
 first-stamp rule for single-stamp files.
 
 The schema migrations restamp the plaintext secrets file as well
-(``restamp_secrets``). Only its stamp changes: it is rewritten byte for byte and
-in place, and its lines never reach a diff, a log or a backup copy. Every other
+(``restamp_secrets``). Only its stamp changes: every other byte is kept, the new
+file is renamed over the old one, and its lines never reach a diff, a log or a
+backup copy. Every other
 rewrite keeps the file's line endings (``write_updates``).
 """
 import difflib
@@ -221,8 +222,8 @@ def secrets_note(root, updates: Mapping[Path, str], target: int) -> str:
     if secrets is None or secrets not in updates:
         return ""
     return (
-        f"{secrets.relative_to(base)} is restamped {target} in place; nothing else in it changes, "
-        "and it is not shown or copied to the backup."
+        f"{secrets.relative_to(base)} is restamped {target} through a new file renamed over it (0600, same "
+        "owner); nothing else in it changes, and it is not shown or copied to the backup."
     )
 
 
