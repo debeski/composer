@@ -554,7 +554,7 @@ class NextStepOrderTests(unittest.TestCase):
 
         entry = {
             "level": WARN, "name": "update-policy", "message": "The stack does not pass DLUX_UPDATE_POLICY.",
-            "fix": "Run 'composer check --fix': it passes DLUX_UPDATE_POLICY to web, worker, composer-agent "
+            "fix": "Run './start.sh check --fix': it passes DLUX_UPDATE_POLICY to web, worker, composer-agent "
                    "and composer-executor. Then run './start.sh' to recreate them.",
         }
         self.assertEqual(next_command(entry), "./start.sh check --fix")
