@@ -175,7 +175,18 @@ When `check --fix` can reach the schema on the running DjangoLux, the advice is
 set to run, so the image comes before `check --fix`; the stored-files step changes
 what the running stack serves, so when no inline release reaches schema 4 the advice
 is to deploy the image first and run `check --fix` after it. When the release index
-cannot be read, the message says so and names both routes. The `stored-files` finding
+cannot be read, the message says so and names both routes.
+
+A stepping stone must also run on the project image: a release whose
+`requires.baked_image` the image's baked DjangoLux misses is refused by `dlux update`
+("needs a project image with DjangoLux … or later"), so it is never named. Composer
+reads the baked DjangoLux as the supervisor does (`DLUX_BAKED_VERSION`, else the
+image's package). When every candidate is held back that way, as on an image baking
+DjangoLux 1.11.0 where the 1.15 releases need 1.15.0b1, the advice is the image step
+instead: put the project image on the higher of the schema step's DjangoLux and the
+lowest such floor, deploy, then `check --fix`. When the baked DjangoLux cannot be
+read, the stone is still named, with its image floor and a note that Composer could
+not check it. The `stored-files` finding
 and its refusal give the same advice.
 
 ## Topology migrations

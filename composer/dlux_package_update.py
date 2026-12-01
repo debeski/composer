@@ -93,6 +93,11 @@ def release_floor(unpacked) -> str:
         manifest = json.loads((Path(unpacked) / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, RecursionError):
         return ""
+    return manifest_floor(manifest)
+
+
+def manifest_floor(manifest) -> str:
+    """``requires.baked_image`` of a release manifest, or ''."""
     if not isinstance(manifest, dict):
         return ""
     requires = manifest.get("requires")
