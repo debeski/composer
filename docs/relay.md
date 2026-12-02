@@ -14,8 +14,10 @@ web,worker,celery  <--results/<uuid>.json--   composer-agent
 Files live under `<runtime>/state/relay/`. `worker` and `celery` mount the volume
 read-write and `web` read-only, so only `worker` and `celery` can write a request.
 A stack before DjangoLux stack schema 5 has no `worker`; there `celery` writes
-them. The agent answers from
-the same loop that answers the Operations card (default poll: 2 s).
+them. The agent answers from its own `composer-relay` thread (default poll: 2 s),
+started before anything else, so the PyPI attestation and registry checks, an
+update or an Operations request never hold a relay request (`--once` answers it
+inline).
 
 ## Operations
 
