@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **"Still Needs You" Names The Hand Edit For `/media/`**: a `stored-files` finding for a proxy file outside the generated block carries its step by hand (`add the stored-files headers to <file> by hand …, then ./start.sh restart caddy`), and `guidance.next_step` names a finding's own step by hand when it ends in the command it would name, so the `--fix` summary no longer lists only the restart (testbed note N2).
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
