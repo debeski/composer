@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1b2
+
+- **Panel Stepping Stone Reads The Image (E3b follow-up)**: the resident agent's DjangoLux availability check (`WatchRuntime.maybe_check_package_availability`, the Updates card and Operations panel) now passes `baked=resident_baked_probe()` through `build_availability_payload(..., baked=)` to `stack_schema_way_out`, so its reason holds back releases whose `requires.baked_image` the project image misses, as the CLI does. `resident_baked_probe` reads `WEB_IMAGE` (else the Compose file's watched images) with the new `read_baked_dlux` (`BAKED_VERSION_SCRIPT` in a `--network none`, `--pull never` container, falling back to the `*.dlux_baked_version` label), or in an executor deployment through the new `image_baked_dlux` executor read (same image allowlist as `image_digests`). Any failure, an older executor included, is unknown: the stone is named with the "Composer could not check" note. `run_availability_check` probes the baked version once for both the advice and the installed fallback.
+
 ## v1.12.1b1
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
