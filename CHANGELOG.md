@@ -4,6 +4,7 @@
 
 - **`orphan-containers` Check And Repair**: new `composer.orphan_containers`; `check` WARNs about containers labelled with the stack's Compose project whose service no active Compose file defines (`--profile '*' config`), such as a retired `docker-socket-proxy` or a DjangoLux 1.11 `celery` beside `worker` once newer release files were copied in first, which the file-based `removed-services` cleanup never saw (ledgers E16, E28). One-off `run` containers and the resident pair are never counted; unreadable Compose files or Docker give no finding. `check --fix` lists them in its plan (and the Operations preview), then stops each, sets `--restart=no` and removes it without `-v`, so volumes are kept.
 - **`up` Warns About Orphan Containers**: `DockerComposeLauncher.warn_orphan_containers` names them before `up` and removes nothing; Compose's silent `--remove-orphans` is not used.
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
