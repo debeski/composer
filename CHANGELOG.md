@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Update-Policy Repair Leaves `db` Alone**: on a stack whose shared `x-environment` block is also merged into `db` (or another service that never reads the policy), as pre-1.17 stacks do, `check --fix` (`update_policy_env`) no longer adds `DLUX_UPDATE_POLICY` to that block, which recreated the database (DjangoLux ledger E25): it adds the line to the own `environment:` of each reader that lacks it (`web`, `worker` or `celery` on a stack with no `worker`, `composer-agent`, `composer-executor`). A block merged only by `web`, `worker`/`celery` and `smtp-relay` still gets the line there, the shape DjangoLux's scaffold writes. The plan names exactly the services whose environment changes, and only those are recreated.
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
