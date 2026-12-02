@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1b2
+
+- **No Redraw Codes Off A Terminal (1.17.0b2 acceptance F2)**: new `session.plain_output()` is true when the run detached from its terminal or stdout is not a TTY (a file or a pipe); `OutputUtilsMixin.print_progress_line` / `finish_progress_line` / `emit_pull_progress`, `RenderingMixin.render` and `handle_interrupt` then append plain lines (coarse pull summaries, no ANSI colour), so a captured log carries no `ESC[2K`, cursor move or carriage return.
+
 ## v1.12.1b1
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).

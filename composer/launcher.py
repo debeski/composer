@@ -45,7 +45,7 @@ from .progress import PullProgress
 from .rendering import RenderingMixin
 from .secrets_manager import SecretsMixin
 from .service_selection import parse_service_list
-from .session import install_hangup_guard
+from .session import install_hangup_guard, plain_output
 from .status_writer import StatusWriterMixin
 from .version import read_composer_version
 from .version_gate import VersionGateMixin
@@ -365,7 +365,7 @@ class DockerComposeLauncher(
             )
 
     def handle_interrupt(self):
-        if self.last_render_line_count or self.last_progress_text:
+        if (self.last_render_line_count or self.last_progress_text) and not plain_output():
             print("\r\033[2K", end="")
         print("\nInterrupted by user. Exiting cleanly.", flush=True)
 

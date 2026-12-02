@@ -258,7 +258,12 @@ class UpdateSelfCommandTests(unittest.TestCase):
 
     def test_update_self_shows_the_pull_bar_and_stops_on_failure(self):
         launcher = DockerComposeLauncher()
-        drawn = io.StringIO()
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        drawn = Terminal()
 
         def stream(cmd, **kwargs):
             for line in (

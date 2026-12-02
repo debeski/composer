@@ -212,6 +212,13 @@ class PullScopeTests(unittest.TestCase):
         self.assertEqual(progress.fraction, 1.0)
 
 
+class TerminalBuffer(io.StringIO):
+    """A captured stdout that says it is a terminal, so frames repaint in place."""
+
+    def isatty(self):
+        return True
+
+
 class EmitPullProgressTests(unittest.TestCase):
     def setUp(self):
         self.launcher = DockerComposeLauncher()
@@ -219,8 +226,8 @@ class EmitPullProgressTests(unittest.TestCase):
     def tearDown(self):
         session._reset_for_tests()
 
-    def _emit(self, lines):
-        buffer = io.StringIO()
+    def _emit(self, lines, buffer=None):
+        buffer = TerminalBuffer() if buffer is None else buffer
         with redirect_stdout(buffer):
             for line in lines:
                 self.launcher.emit_pull_progress("Pull", line)
@@ -233,6 +240,13 @@ class EmitPullProgressTests(unittest.TestCase):
         self.assertIn("100%", output)
         self.assertIn("\r\033[2K", output)  # one repainted line, not a scroll
         self.assertNotIn("\n", output)
+
+    def test_a_pull_into_a_file_is_logged_as_plain_summaries(self):
+        output = self._emit(DOCKER_PULL, io.StringIO())
+        self.assertNotIn("\033[", output)
+        self.assertNotIn("\r", output)
+        self.assertNotIn("█", output)
+        self.assertIn("100%", output)
 
     def test_non_pull_lines_keep_the_plain_status_line(self):
         output = self._emit([" Container demo-web-1  Healthy"])
@@ -261,7 +275,7 @@ class EmitPullProgressTests(unittest.TestCase):
 
     def test_progress_line_is_closed_before_later_output(self):
         self.launcher.last_progress_text = "50% · 1/2 layers"
-        buffer = io.StringIO()
+        buffer = TerminalBuffer()
         with redirect_stdout(buffer):
             self.launcher.finish_progress_line()
         self.assertEqual(buffer.getvalue(), "\n")
