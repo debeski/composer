@@ -25,6 +25,38 @@ def watch_args(root):
     )
 
 
+class _Slept(Exception):
+    pass
+
+
+class _Spun(Exception):
+    pass
+
+
+class WatchLoopTests(unittest.TestCase):
+    def test_an_idle_iteration_sleeps_the_interval(self):
+        # Without the sleep, `agent watch` spins at full CPU and re-runs every check.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            args = watch_args(Path(temp_dir))
+            args.once = False
+            # A second iteration without a sleep between them is the spin.
+            iterations = []
+
+            def one_iteration():
+                iterations.append(1)
+                if len(iterations) > 1:
+                    raise _Spun()
+
+            with patch("composer.watcher.WatchRuntime.maybe_check_package_availability"), \
+                    patch("composer.watcher.WatchRuntime.maybe_check_availability"), \
+                    patch("composer.watcher.WatchRuntime.apply_check_policy",
+                          side_effect=one_iteration), \
+                    patch("composer.watcher.time.sleep", side_effect=_Slept) as sleep:
+                with self.assertRaises(_Slept):
+                    run_watch(args)
+            sleep.assert_called_once_with(2)
+
+
 class WatcherTerminalStatusTests(unittest.TestCase):
     def test_operation_id_is_forwarded_to_status_and_ack(self):
         with tempfile.TemporaryDirectory() as temp_dir:
