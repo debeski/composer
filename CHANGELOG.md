@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **`check` Names A Prerelease As It Runs**: `agent_installer.parse_dlux_version` returns a `DluxVersion`, a `(major, minor, patch)` tuple that compares as before and keeps the version as written (`label`); every `check` message that names a DjangoLux version (`image-floor`, `update-policy`, `task-worker`, `relay-version`, the inline-update findings) goes through `version_text`, so an inline 1.17.0b3 is named 1.17.0b3, not 1.17.0. Floors and comparisons are unchanged (testbed note N3).
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
