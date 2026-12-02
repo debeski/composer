@@ -571,6 +571,46 @@ class DockerComposeLauncher(
             warnings = self.deploy_warnings = []
         warnings.append(warning)
 
+    def restore_resident_pin(self) -> str:
+        """Point the generated block back at ``.composer-image`` when a shipped file moved it (E26).
+
+        A deploy that writes the project's ``compose.yml`` from a repository
+        (Eldorado's ``deploy-prod``) brings back the block's channel tag, and
+        ``up`` would recreate the resident pair on it. The pin is the image the
+        last verified update chose, so it is restored offline, without asking,
+        before anything is pulled or recreated: the same rewrite as
+        `check --fix`, the original kept under ``.xclude/``. A pin that cannot be
+        trusted (it predates signing, or its tag and digest disagree) is left to
+        `check`. Returns the note added to the deploy warnings, or "".
+        """
+        from . import image_pin
+        from .agent_installer import AgentInstallError, composer_images_in_block, pin_composer_image
+
+        if os.environ.get("COMPOSER_SELF_IMAGE", "").strip():
+            return ""
+        lock = image_pin.read_lock(".")
+        if lock is None or image_pin.predates_signing(lock.version):
+            return ""
+        declared = composer_images_in_block(self._compose_contents() or "")
+        if not declared or all(image == lock.ref for image in declared):
+            return ""
+        mismatch = self._lock_mismatch(lock)
+        if mismatch:
+            note = (f"The resident pair's block names {', '.join(sorted(set(declared)))}, and it was not pinned "
+                    f"back: {mismatch} Run './start.sh check' for the way out.")
+            self._leave_out([], note)
+            return note
+        try:
+            pin_composer_image(".", pin=lock, compose_file=self.compose_file or "", apply=True)
+        except AgentInstallError as exc:
+            note = f"The resident pair was not pinned back to {lock.ref}: {exc}"
+            self._leave_out([], note)
+            return note
+        note = (f"The resident pair's block named {', '.join(sorted(set(declared)))}; pinned back to Composer "
+                f"{lock.short} from .composer-image (the original is under .xclude/).")
+        self._leave_out([], note)
+        return note
+
     def hold_unpinned_resident_pair(self) -> Optional[List[str]]:
         """Leave a resident pair on a moving tag out of a plain `update` or `pull`.
 
@@ -1388,6 +1428,9 @@ class DockerComposeLauncher(
                 self.render(err)
                 sys.exit(1)
             self.sections["secrets"] = OK
+
+            if self.pin_resident is None:
+                self.restore_resident_pin()
 
             if self.update_images:
                 self.sections["pull"] = RUNNING

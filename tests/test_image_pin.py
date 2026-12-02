@@ -592,6 +592,78 @@ class AgentUpdatePinTests(unittest.TestCase):
                            "the rw mount must come after, and so replace, the inherited read-only one")
 
 
+
+class RestoreResidentPinTests(unittest.TestCase):
+    """E26: a deploy that ships compose.yml with the channel tag gets the pin back before `up`."""
+
+    def setUp(self):
+        from composer.launcher import DockerComposeLauncher
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.project = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        (self.project / "compose.yml").write_text(BLOCK, encoding="utf-8")
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        cwd = os.getcwd()
+        os.chdir(self.project)
+        self.addCleanup(os.chdir, cwd)
+        for target, value in (
+            ("composer.agent_installer.shutil.which", "/usr/bin/docker"),
+            ("composer.agent_installer.pin_composer_image",
+             functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)),
+        ):
+            patcher = patch(target, value) if callable(value) else patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        env = patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self.launcher = DockerComposeLauncher()
+        self.launcher.deploy_warnings = []
+
+    def _images(self):
+        return agent_installer.composer_images_in_block((self.project / "compose.yml").read_text(encoding="utf-8"))
+
+    def test_a_shipped_channel_tag_is_pinned_back(self):
+        with patch.object(self.launcher, "_lock_mismatch", return_value=""):
+            note = self.launcher.restore_resident_pin()
+        self.assertEqual(self._images(), [REF_10, REF_10])
+        self.assertIn("pinned back to Composer", note)
+        self.assertIn("debeski/composer:latest", note)
+        self.assertEqual(self.launcher.deploy_warnings, [note])
+        self.assertTrue(any((self.project / ".xclude").rglob("compose.yml")), "the original is kept")
+
+    def test_a_block_already_on_the_pin_is_left_alone(self):
+        (self.project / "compose.yml").write_text(BLOCK.replace("debeski/composer:latest", REF_10), encoding="utf-8")
+        with patch.object(self.launcher, "_lock_mismatch", side_effect=AssertionError("not needed")):
+            self.assertEqual(self.launcher.restore_resident_pin(), "")
+        self.assertEqual(self.launcher.deploy_warnings, [])
+
+    def test_no_lock_changes_nothing(self):
+        (self.project / image_pin.LOCK_FILENAME).rename(self.project / "moved-lock")
+        self.assertEqual(self.launcher.restore_resident_pin(), "")
+        self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
+
+    def test_a_pin_whose_tag_and_digest_disagree_is_not_restored(self):
+        with patch.object(self.launcher, "_lock_mismatch", return_value="the tag and the digest disagree."):
+            note = self.launcher.restore_resident_pin()
+        self.assertIn("was not pinned back", note)
+        self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
+
+    def test_a_self_image_override_skips_it(self):
+        with patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": "debeski/composer:dev"}):
+            self.assertEqual(self.launcher.restore_resident_pin(), "")
+        self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
+
+    def test_a_refused_rewrite_is_a_warning_not_a_crash(self):
+        with patch.object(self.launcher, "_lock_mismatch", return_value=""), \
+                patch("composer.agent_installer.pin_composer_image",
+                      side_effect=agent_installer.AgentInstallError("compose.yml is read-only.")):
+            note = self.launcher.restore_resident_pin()
+        self.assertIn("was not pinned back", note)
+        self.assertIn("read-only", note)
+
+
 if __name__ == "__main__":
     unittest.main()
 

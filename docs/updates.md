@@ -209,6 +209,19 @@ registry, so whoever can push to Docker Hub cannot change what a deployment runs
 5. The wrapper then pulls that digest. A pull by digest is checked against the
    content, so the registry cannot substitute another image.
 
+**A shipped `compose.yml` does not undo the pin.** A deploy that writes the
+project's files from a repository (Eldorado's `deploy-prod` ships the recipe's
+`compose.yml`, whose block names `debeski/composer:latest`) brings the channel tag
+back. Every `./start.sh` start (`up`, `update`, `pull`) therefore compares the block
+with `.composer-image` before it pulls or recreates anything and, when they differ,
+rewrites the block's `debeski/composer` lines back to the pin, offline and without
+asking, as `check --fix` would (the original under `.xclude/`), and says so in the
+deploy's warnings. It leaves the block as it is when the pin cannot be trusted (it
+predates signing, or its tag and digest name different releases; `check` gives the
+way out), when `COMPOSER_SELF_IMAGE` is set, and on `agent update`, which sets the
+pin itself. The repository's copy is not changed, so the next deploy is pinned back
+again.
+
 **Only when there is something to update.** The channel's version is compared with
 the pin, or, before the first pin, with the Composer doing the update:
 

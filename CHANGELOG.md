@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1b2
+
+- **A Shipped `compose.yml` Is Pinned Back Before `up` (E26)**: Eldorado's `deploy-prod` writes the recipe's `compose.yml`, whose generated block names `debeski/composer:latest`, then runs `./start.sh`, which recreated the resident pair on the moving tag. New `DockerComposeLauncher.restore_resident_pin()` runs on every start that is not `agent update` (`up`, `update`, `pull`), after secrets and before any pull: when `.composer-image` holds a signed pin and `composer_images_in_block` names another image, it calls `agent_installer.pin_composer_image(apply=True)` (offline, original under `.xclude/`, no prompt) and adds a deploy warning naming the image it replaced. A pin that predates signing and `COMPOSER_SELF_IMAGE` leave the block alone; a pin whose tag and digest disagree (`_lock_mismatch`) and a refused rewrite leave it alone with a warning.
+
 ## v1.12.1b1
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
