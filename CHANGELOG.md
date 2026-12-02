@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The Secrets-File Plan Line Matches The Write**: the `check --fix` confirmation for an answered question (`ADMIN_PASS`, `DLUX_FRONT_PROXY`, `DLUX_UPDATE_POLICY`) now says the line is written through a new file renamed over the secrets file (mode 0600, same owner) and not copied, as the `fix:secrets` result does; `stack_schema.secrets_note` (the restamp preview) no longer says "in place" either (DjangoLux 1.17.1 scope, N1).
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
