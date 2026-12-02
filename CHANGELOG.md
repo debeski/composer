@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Composer-Floor Refusals Carry A Code (E31, paired with DjangoLux 1.17.1)**: a release that needs a newer Composer now raises `dlux_release_source.ComposerFloorError` (a `ReleaseSourceError`, same English text), and `dlux_package_cli.build_availability_payload` adds `error_code: "composer_floor"` and `error_params` (`release`, `requires`, `running`) to `state/package-available.json`. DjangoLux 1.17.1 words the refusal in the reader's language from them and drops it once the resident Composer meets the floor, instead of keeping Composer 1.10's English sentence on the Updates card after `update self`. Older DjangoLux reads `error` as before.
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
