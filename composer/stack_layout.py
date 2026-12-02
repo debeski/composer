@@ -129,7 +129,7 @@ def plan_repair(project_root: Path, compose_files: Sequence[str]) -> Tuple[Dict[
     if newer:
         return {}, [
             f"{', '.join(newer)} carries a stack schema newer than {NEWEST_KNOWN}, the newest this "
-            "Composer knows; update Composer ('./start.sh update self') and run 'composer check --fix' again."
+            "Composer knows; update Composer ('./start.sh update self') and run './start.sh check --fix' again."
         ], None
     secrets = secrets_file(project_root)
     updates = {path: restamp(_read(path, secrets), schema) for path in broken}

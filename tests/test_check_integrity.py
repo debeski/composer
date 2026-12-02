@@ -560,8 +560,10 @@ class MissingSecretsTests(_Project):
 # --- #1 circular advice -------------------------------------------------------------
 
 
-def _manifest(version, floor=None):
+def _manifest(version, floor=None, image=None):
     requires = {"stack_schema": f">={floor}"} if floor else {}
+    if image:
+        requires["baked_image"] = image
     return {
         "schema_version": 2, "version": version, "requires": requires,
         "migrations": {"effect": "additive", "rollback_compatible": True},
@@ -589,18 +591,28 @@ class SteppingStoneTests(_Project):
         Path(destination).write_text(candidate.version)
         return Path(destination)
 
-    def _find(self, running, **kwargs):
+    @contextmanager
+    def _index(self, image=None):
+        """The PyPI index of RELEASES; ``image`` gives every release that ``baked_image`` floor."""
         index = [
             release_source.ReleaseCandidate(version, f"django_lux-{version}-py3-none-any.whl", "https://x", "0" * 64)
             for version in RELEASES
         ]
+
+        def manifest(wheel):
+            version = Path(wheel).read_text()
+            return _manifest(version, RELEASES[version], image)
+
         with (
             _in(self.root),
             patch.object(release_source, "fetch_index", return_value=index),
             patch.object(release_source, "download_wheel", side_effect=self._download),
-            patch.object(release_source, "read_wheel_manifest",
-                         side_effect=lambda wheel: _manifest(Path(wheel).read_text(), RELEASES[Path(wheel).read_text()])),
+            patch.object(release_source, "read_wheel_manifest", side_effect=manifest),
         ):
+            yield
+
+    def _find(self, running, image=None, **kwargs):
+        with self._index(image):
             return dlux_upgrade_path.stepping_stone(running, **kwargs)
 
     def test_the_newest_release_this_stack_takes_inline(self):
@@ -662,6 +674,7 @@ class SteppingStoneTests(_Project):
             _in(self.root),
             patch("composer.checkup.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 1)),
+            patch.object(launcher, "_baked_dlux_release", return_value="1.15.1"),
             patch("composer.dlux_upgrade_path.stepping_stone", return_value="1.15.5"),
         ):
             result = launcher._check_media_privacy()
@@ -671,6 +684,64 @@ class SteppingStoneTests(_Project):
     def test_no_stone_means_the_image(self):
         advice = dlux_upgrade_path.media_way_out(running=(1, 14, 0), stamp=3, stone=None)
         self.assertIn("put the project image on 1.15.3 or later", advice)
+
+    def test_a_release_the_image_is_too_old_for_is_no_stone(self):
+        """E3b: an image baking 1.11.0 cannot take 1.15.5 inline, so the advice is the image."""
+        with self._index(image=">=1.15.0b1"):
+            found = dlux_upgrade_path.find_stone((1, 11, 0), baked="1.11.0")
+        self.assertIsNone(found.stone)
+        self.assertEqual((found.held, found.baked), ("1.15.0b1", "1.11.0"))
+        self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+        advice = dlux_upgrade_path.media_way_out(running=(1, 11, 0), stamp=None, **found._asdict())
+        self.assertNotIn("dlux update --version", advice)
+        self.assertIn("bakes DjangoLux 1.11.0", advice)
+        self.assertIn("need an image on 1.15.0b1 or later", advice)
+        self.assertIn("put the project image on 1.15.3 or later", advice)
+        update = dlux_upgrade_path.update_way_out(
+            refused="1.16.5", needed=5, stamp=None, running="1.11.0", **found._asdict()
+        )
+        self.assertNotIn("dlux update --version", update)
+        self.assertIn("project image on DjangoLux 1.16.0 or later", update)
+
+    def test_an_image_floor_above_the_schema_step_names_the_image_floor(self):
+        update = dlux_upgrade_path.update_way_out(
+            refused="1.16.5", needed=5, stamp=3, running="1.15.1", stone=None, held="1.16.2", baked="1.15.1"
+        )
+        self.assertIn("project image on DjangoLux 1.16.2 or later", update)
+
+    def test_an_image_that_meets_the_floor_keeps_the_stone(self):
+        with self._index(image=">=1.15.0b1"):
+            found = dlux_upgrade_path.find_stone((1, 11, 0), baked="1.15.0")
+        self.assertEqual(found, dlux_upgrade_path.Stone("1.15.5", baked="1.15.0"))
+        advice = dlux_upgrade_path.media_way_out(running=(1, 15, 0), stamp=3, **found._asdict())
+        self.assertTrue(advice.startswith(
+            "Run './start.sh dlux update --version 1.15.5' (the newest release this stack takes inline; "
+            "stored files need DjangoLux 1.15.3 or later), then"
+        ))
+
+    def test_an_unknown_image_keeps_the_stone_but_names_its_floor(self):
+        with self._index(image=">=1.15.0b1"):
+            found = dlux_upgrade_path.find_stone((1, 11, 0), baked="")
+        self.assertEqual((found.stone, found.unverified), ("1.15.5", "1.15.0b1"))
+        advice = dlux_upgrade_path.media_way_out(running=(1, 11, 0), stamp=3, **found._asdict())
+        self.assertIn("--version 1.15.5'", advice)
+        self.assertIn("it needs a project image on DjangoLux 1.15.0b1 or later, which Composer could not check", advice)
+
+    def test_the_stored_files_check_and_fix_advise_the_image_on_an_old_image(self):
+        from composer import guidance
+
+        launcher = DockerComposeLauncher()
+        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True}
+        with (
+            self._index(image=">=1.15.0b1"),
+            patch("composer.checkup.media_migration.inspect", return_value=exposed),
+            patch.object(launcher, "_running_dlux_version", return_value=(1, 11, 0)),
+            patch.object(launcher, "_baked_dlux_release", return_value="1.11.0"),
+        ):
+            result = launcher._check_media_privacy()
+        self.assertNotIn("dlux update --version", result["fix"])
+        self.assertIn("put the project image on 1.15.3 or later ('./start.sh pull'", result["fix"])
+        self.assertEqual(guidance.next_command(result), "./start.sh pull")
 
 
 # --- the Operations preview shows every repair a panel apply makes -----------------

@@ -124,6 +124,30 @@ the active release's `requires.baked_image` floor. Only a `keep` verdict permits
 exception; an abort, unavailable service, missing command or invalid response still
 blocks. `--force` bypasses the check explicitly.
 
+Before the version check, the stack gate looks for an image that needs newer stack
+files than the deployment has. What an image needs is the higher of its
+`org.dlux.stack-schema` label and the stack floor of the DjangoLux its
+`org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16 needs
+schema 5); an image with neither, such as the database, needs nothing. What the
+deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an unstamped stack is
+not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
+N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
+server first, then update."
+
+- Where the version gate is configured (`COMPOSER_ACTIVE_VERSION_FILE`, set for the
+  resident pair), it refuses the deploy: the Updates card's image update and the
+  Operations panel's recovery deploy, whichever DjangoLux asked for them.
+- A deploy from the host shell (`./start.sh`, `./start.sh update`) shows it as a
+  deploy warning and proceeds. On an old stack the way forward is often to deploy
+  the new image first and run `./start.sh check --fix` after it, because the file
+  steps need a newer running DjangoLux.
+- `agent update` replaces only the resident pair and is never stack-gated.
+- `--force` silences it.
+
+The image availability check publishes the label as each entry's `stack_schema`,
+and DjangoLux 1.17.1 or later then shows the same finding on its Updates card
+instead of offering the update.
+
 Independently of this gate, every deploy runs the
 [downgrade guard](deploying.md#downgrade-guard), which needs no configuration and
 compares the app image's own version labels with what the deployment last ran.
@@ -203,6 +227,10 @@ The wrapper keeps the deployer it has. `agent update` still pulls and recreates 
 pair when the block did not name the existing pin yet. That is also why a release
 candidate's own smoke test, which runs a Composer newer than any published release,
 needs no statement and no network beyond the channel's version label.
+
+A project folder Composer cannot write (`.composer-image`, the Compose file: a
+read-only mount, another owner) stops `agent update` before anything is pulled or
+recreated, with exit 1 and the file and error named; run it as the folder's owner.
 
 A registry can point a tag at a genuine old release; following it would be a
 downgrade. Pass `--allow-downgrade` to `update self` or `agent update` to move back on
@@ -295,6 +323,13 @@ offers the next newest eligible one, or reports none available; the report lists
 them as `quarantined`, and a check pinned to one with `--version` publishes it with
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
 card does not offer a release that already failed here.
+
+A check that fails publishes `available: false` with the reason in `error`. When the
+offered release needs a newer Composer than the one running, `error` reads
+"DjangoLux X requires Composer >=Y; this deployment is running Z." and the report
+also carries `error_code: "composer_floor"` and `error_params` (`release`,
+`requires`, `running`). DjangoLux 1.17.1 or later words it in the reader's language
+from these and stops showing it once the resident Composer meets `requires`.
 
 ### A lagging PyPI index
 

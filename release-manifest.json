@@ -1,14 +1,16 @@
 {
   "schema_version": 1,
-  "version": "1.12.0",
-  "summary": "Composer 1.12: an optional check after a healthy deploy, and image-only update policies that stay dormant until DjangoLux 1.18.0. ./start.sh --post-check (or update --post-check) runs check once the deploy is ready and changes nothing: a FAIL exits 3; --post-check-fix runs check --fix -y as its own opt-in; COMPOSER_POST_CHECK=report|fix|off asks for it on every deploy. DLUX_UPDATE_POLICY also takes a comma list of the paths it allows (inline, image, composer); the resident pair enforces lists, check --fix offers them only once the running DjangoLux and the resident pair read them, and check warns when an older reader would read one as none. Also: the admin-pass-default repair, the maintenance page's CSP in the schema-3 migration, and release images that rebuild their Debian layers.",
+  "version": "1.12.1b1",
+  "summary": "Composer 1.12.1b1, the first fix release on 1.12, paired with DjangoLux 1.17.1. check --fix removes containers this project's Compose files no longer name (a retired docker-socket-proxy, an old celery beat) after showing them, and ./start.sh warns about them; the update-policy repair passes DLUX_UPDATE_POLICY only to the services that read it, so db is no longer recreated; the stepping-stone advice no longer names a release the project image is too old to run. Paired with DjangoLux 1.17.1: a Composer-floor refusal carries error_code/error_params so the Updates card can word it and drop it once Composer is updated (E31), and the stack gate refuses a card or agent deploy of an image that needs newer stack files (a shell deploy warns and proceeds). Also: finding advice names ./start.sh, check names an inline prerelease as it runs, agent update refuses cleanly in a folder it cannot write, and clearer check --fix plan and summary lines.",
   "highlights": [
-    "--post-check: check after a healthy ./start.sh or ./start.sh update; a FAIL exits 3, WARNs only print. --post-check-fix and COMPOSER_POST_CHECK=report|fix|off.",
-    "DLUX_UPDATE_POLICY=image or image,composer: application images (and Composer) only, no inline DjangoLux updates; dormant until DjangoLux 1.18.0, which reads lists.",
-    "Fails closed: DjangoLux 1.17.0 and Composer before 1.12.0b2 read a list as none, and check names them.",
-    "check --fix drops the old ADMIN_PASS default admin (admin-pass-default); the schema-3 migration writes the maintenance page's CSP.",
-    "Release images rebuild their Debian layers: 1.11.2's libzstd1 HIGH (CVE-2026-124851) is gone.",
-    "No stack, wrapper or scaffold changes; works with DjangoLux 1.17.0."
+    "orphan-containers: check --fix stops and removes containers no Compose file names (volumes kept); ./start.sh warns about them.",
+    "The update-policy repair adds DLUX_UPDATE_POLICY to web, worker and the resident pair only: db is not recreated.",
+    "A stepping stone the project image cannot run is no longer advised; the advice names the image step instead.",
+    "Stack gate: a card or agent image update that needs newer stack files is refused (run ./start.sh check --fix first); ./start.sh at the shell warns and proceeds.",
+    "Composer-floor refusals carry error_code composer_floor + error_params for DjangoLux 1.17.1's card (E31); the English error is unchanged.",
+    "check names an inline DjangoLux prerelease as it runs (1.17.0b3, not 1.17.0); advice says ./start.sh check --fix.",
+    "agent update in a folder Composer cannot write exits 1 with the file named, no traceback.",
+    "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and 1.17.1."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.0"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.1b1"
 }

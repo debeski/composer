@@ -22,6 +22,10 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | `--beta`, `--stable` | switch Composer's own channel before checking ([channels](updates.md#channels)) |
 | `-f FILE`, `-d` | select the Compose files, as for every command |
 
+Each finding's advice names the commands as the wrapper runs them (`./start.sh check --fix`,
+`./start.sh agent update`); on Windows run them with `.\start.ps1`, and natively with
+`python -m composer`.
+
 ## Output and exit code
 
 Each result has a level (`ok`, `warn`, `fail`), a name and a message, plus a fix
@@ -111,7 +115,8 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`, `proxy-routes`,
+   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`,
+   `orphan-containers`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
@@ -190,7 +195,7 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | Question | Asked when | Answer |
 | --- | --- | --- |
 | How do users reach this server? | [`front-proxy`](#front-proxy) is a WARN because `DLUX_FRONT_PROXY` is unset, and the stack is generated (or `--fix` makes it so) | `1` a front proxy: its addresses or CIDR ranges, space-separated, checked as Caddy would; `2` directly: empty (Caddy trusts no proxy); `3` (default) keep trusting every private network: `private_ranges` |
-| Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.18.0+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name; the default is the policy in force (`all` when unset) |
+| Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.18.0+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name (a list in any order, case or spacing); the default is the policy in force (`all` when unset) |
 | A password for the first admin account? | [`admin-pass`](#admin-pass) is a WARN (`ADMIN_PASS` empty or `admin`) | the password, typed twice and not shown, at least 8 characters; Enter skips. It is written to the secrets file through a new `0600` file renamed over it, and never shown in the plan, the fixes or the summary |
 | Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
@@ -219,7 +224,9 @@ entries:
   there is none for this form of it (a proxy outside the generated block, a redis
   command Composer cannot read, an entry the grant could not change). The step by hand
   is named instead: the finding's own (`remove docker-socket-proxy … by hand`, the
-  host `chmod`), else its section here. A declined run still names `./start.sh check
+  host `chmod`), else its section here. A finding whose own step by hand ends in the command
+  (a hand-edited `/media/` snippet: add the headers, then `./start.sh restart caddy`)
+  names that step whether or not the run was declined. A declined run still names `./start.sh check
   --fix`.
 - **Skipped by your choice:** the questions you skipped.
 
@@ -281,9 +288,11 @@ FAIL, the fix, and what `--fix` does.
 - **Checks:** the secrets file (the first of `.env`, `secrets/.env`, `.secrets/.env`)
   is present, readable, parses and holds values; then, when the stack has
   `composer-executor`, that the executor can open it too.
-- **OK** readable by the launcher and the executor. **WARN** no file while the
+- **OK** readable by the launcher and the executor, or by the launcher on a stack that
+  has never started (no container, or only created ones): the executor's access is
+  checked after the first `./start.sh`. **WARN** no file while the
   environment supplies every value the Compose files read from it, or the executor's
-  access cannot be verified (it is not running). **FAIL** no file while the Compose
+  access cannot be verified on a stack that has started (it is not running). **FAIL** no file while the Compose
   files read a value DjangoLux's generated secrets file supplies (`DJANGO_SECRET_KEY`,
   `POSTGRES_PASSWORD`, `ADMIN_PASS`, `WEB_IMAGE`, …, the keys of its
   `.secrets/.env` template) and nothing else supplies it: a deploy would run on the
@@ -354,9 +363,9 @@ FAIL, the fix, and what `--fix` does.
   lock and the deployer runs the channel tag. **FAIL** the lock's tag and digest disagree: the image
   the digest names (when it is on this host) carries another Composer release than the
   tag says, read from its release-manifest label, else `/app/VERSION`.
-- **Fix:** `composer check --fix` for a block that does not follow the pin;
+- **Fix:** `./start.sh check --fix` for a block that does not follow the pin;
   `./start.sh` for a pair still running the old image (it recreates both on the pin);
-  `composer check --stable` for a beta pin on the stable channel; `./start.sh agent
+  `./start.sh check --stable` for a beta pin on the stable channel; `./start.sh agent
   update` for an unreadable `.composer-image` (or move the file into `.xclude/` to
   follow the channel tag); `--beta` or
   `--stable` to move both halves to a channel. For a pin from before 1.11.0b1:
@@ -424,6 +433,21 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **OK** none. **WARN** names them.
 - **`--fix`:** removes their definitions and containers and keeps their volumes
   ([guarded cleanup](#how---fix-is-guarded)).
+
+#### `orphan-containers`
+
+- **Checks:** containers labelled with this stack's Compose project whose service no
+  active Compose file defines (every profile counted), such as a retired
+  `docker-socket-proxy`, or a DjangoLux 1.11 `celery` left beside `worker` once newer
+  release files were copied in first. The file-based `removed-services` cleanup
+  cannot see these. One-off `run` containers (`com.docker.compose.oneoff=True`) and
+  `composer-agent` / `composer-executor` are never counted.
+- **OK** none. **WARN** names each container, its service and state. No finding
+  when the Compose files or Docker cannot be read: nothing is guessed.
+- **`--fix`:** after the plan is confirmed (or `-y`), stops each one, sets its
+  restart policy to `no` and removes it with `docker rm` (no `-v`: volumes are
+  kept). A container that does not stop is left. `./start.sh` only warns about them
+  ([Before `up`](deploying.md#before-up)).
 
 #### `dlux-updater-executor`
 
@@ -600,8 +624,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** which update requests the deployment allows (`DLUX_UPDATE_POLICY`
   in the secrets file), and that the resolved stack passes it to those of `web`,
-  `worker`, `composer-agent` and `composer-executor` it has; the messages name only
-  those.
+  `worker` (`celery` on a stack with no `worker`), `composer-agent` and
+  `composer-executor` it has; the messages name only those.
 - **OK** names the policy and what it allows. **WARN** a reader does not receive it
   (the resident pair cannot enforce it, or DjangoLux cannot show it); an unknown
   value, which counts as `none`; a list such as `image` or `image,composer` that the
@@ -609,9 +633,17 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   reads as `none`, or whose version cannot be read
   ([older readers](updates.md#image-only-policies-and-older-readers)).
 - **`--fix`:** adds `DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"` to the
-  `x-environment` block and to both resident services, and archives the original
-  under `.xclude/composer-check/<UTC>/update-policy/`. The services that read it
-  are then recreated ([after the repairs](#after-the-repairs)). At a terminal, it
+  shared `x-environment` block when only `web`, `worker` (or `celery`) and `smtp-relay`
+  merge it, as DjangoLux's scaffold writes it; when `db` or another service that does
+  not read the policy merges that block too, it leaves the block alone and adds the line
+  to the own `environment:` of each reader that does not receive it yet (after its
+  `<<: *de` merge; a `- KEY=value` item in a list), so `db` is not recreated. The
+  original is archived under `.xclude/composer-check/<UTC>/update-policy/`. A reader
+  that already receives it, from its own block or from `x-environment` as the scaffold
+  and Composer 1.12.0
+  write it, is left as it is. The plan names the services it changes, and only
+  those are recreated ([after the repairs](#after-the-repairs)); a reader with no
+  `environment:` key is left for a hand edit. At a terminal, it
   asks for the policy when the secrets file does not set one
   ([questions](#questions-at-a-terminal)). Details:
   [what the application may request](updates.md#what-the-application-may-request).
@@ -727,7 +759,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   image's) has what the layout of its files needs: the private `/media/` route
   (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. No
   finding before schema 4, with custom `/media/` rules, or when the version cannot be
-  read.
+  read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
+  every finding that names a DjangoLux; the floors compare its release number.
 - **OK** it has. **FAIL** the files are newer than the image (an image rolled back
   under files `check --fix` moved on): `worker` crash-loops on a DjangoLux without
   `dlux_worker`, and the proxy refuses every private file. The message names each

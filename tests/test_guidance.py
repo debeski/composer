@@ -113,6 +113,14 @@ class UpdatePolicyQuestionTests(unittest.TestCase):
         self.assertEqual(self._ask("all", "NONE"), "none")
         self.assertIsNone(self._ask("all", "image", "image", "image"), "not offered, so not accepted")
 
+    def test_a_list_answers_in_any_order_case_or_spacing(self):
+        self.assertEqual(self._ask("all", "Composer , IMAGE", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("none", "composer,image", path_lists=True), "image,composer")
+        self.assertEqual(self._ask("none", "inline,image,composer"), "all")
+        self.assertEqual(self._ask("all", " All "), "all")
+        self.assertIsNone(self._ask("all", "composer,image", "image,", "inline,bogus"),
+                          "not offered, an empty item and an unknown item are not answers")
+
     def test_the_image_only_choices_when_every_reader_knows_them(self):
         self.assertEqual(self._ask("all", "2", path_lists=True), "image,composer")
         self.assertEqual(self._ask("all", "3", path_lists=True), "image")
@@ -291,7 +299,12 @@ class ChoiceApplyTests(_Project):
 
         self.assertIn("DLUX_FRONT_PROXY=10.0.0.5", text)
         self.assertIn("not copied", text)
+        self.assertNotIn("in place", text)
         self.assertEqual(order[0], "confirm")
+        written = [f for f in fixes if f["name"] == "fix:secrets"][0]
+        for phrase in ("a new file renamed over it", "0600", "same owner", "not copied"):
+            self.assertIn(phrase, text, "the plan says how the result writes it")
+            self.assertIn(phrase.replace("0600", "mode 0600"), written["message"])
         self.assertIn("DLUX_FRONT_PROXY=10.0.0.5\n", order[1][1], "written before the front-proxy repair")
         self.assertEqual(launcher._written_secrets, {"DLUX_FRONT_PROXY": "10.0.0.5"})
         written = [f for f in fixes if f["name"] == "fix:secrets"][0]
@@ -367,6 +380,19 @@ class SummaryTests(unittest.TestCase):
 
         self.assertEqual(report["healthy"], [])
         self.assertEqual(report["still"], [("front-proxy", "./start.sh")])
+
+    def test_a_hand_edited_media_snippet_names_the_edit_before_the_restart(self):
+        from composer.checkup import CheckupMixin
+        from composer.guidance import summary
+
+        entry = CheckupMixin._media_serving_gaps({
+            "gaps": {".proxy/Caddyfile": ["nosniff"]},
+            "hardenable": [],
+        })
+        for declined in (False, True):
+            step = dict(summary([entry], [], [], declined=declined)["still"])["stored-files"]
+            self.assertTrue(step.startswith("add the stored-files headers to .proxy/Caddyfile by hand"), step)
+            self.assertTrue(step.endswith("then ./start.sh restart caddy"), step)
 
     def test_a_confirmed_fix_rechecks_the_warnings_it_may_have_cleared(self):
         launcher = DockerComposeLauncher()
@@ -554,7 +580,7 @@ class NextStepOrderTests(unittest.TestCase):
 
         entry = {
             "level": WARN, "name": "update-policy", "message": "The stack does not pass DLUX_UPDATE_POLICY.",
-            "fix": "Run 'composer check --fix': it passes DLUX_UPDATE_POLICY to web, worker, composer-agent "
+            "fix": "Run './start.sh check --fix': it passes DLUX_UPDATE_POLICY to web, worker, composer-agent "
                    "and composer-executor. Then run './start.sh' to recreate them.",
         }
         self.assertEqual(next_command(entry), "./start.sh check --fix")

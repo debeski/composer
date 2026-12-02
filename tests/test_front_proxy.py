@@ -400,7 +400,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(result["level"], WARN)
         self.assertIn("every private network", result["message"])
         self.assertIn(".proxy/Caddyfile does not read DLUX_FRONT_PROXY and compose.yml does not pass it", result["message"])
-        self.assertIn("composer check --fix", result["fix"])
+        self.assertIn("./start.sh check --fix", result["fix"])
 
     def test_a_value_the_stack_cannot_read_yet_warns(self):
         result = self._check("DLUX_FRONT_PROXY=10.0.0.5\n")

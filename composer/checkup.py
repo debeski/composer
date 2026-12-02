@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import check_lock, wrappers
+from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
@@ -20,6 +21,7 @@ from . import (
     maintenance_migration,
     maintenance_page,
     media_migration,
+    orphan_containers,
     redis_persistence,
     relay_env,
     stack_layout,
@@ -59,11 +61,9 @@ def _result(level: str, name: str, message: str, fix: str = "", manual: str = ""
 
 def policy_readers(services) -> str:
     """The services among ``services`` that read DLUX_UPDATE_POLICY, as a phrase."""
-    from .update_policy_env import READERS
+    from .update_policy_env import readers
 
-    present = set(services or ())
-    found = [name for name in ("web", "worker", "composer-agent", "composer-executor")
-             if name in present and name in READERS]
+    found = readers(services)
     return stack_lifecycle.join(found) if found else "the services that read it"
 
 
@@ -264,6 +264,16 @@ class CheckupMixin(ConfigMixin, SecretsMixin):
             manual=f"chmod 600 {path}",
         )
 
+    def _stack_never_started(self) -> bool:
+        """True when Docker answers and none of the stack's containers has ever started."""
+        ok, out, _err = self.run_docker_compose(["ps", "--all", "--quiet"], timeout=20)
+        if not ok:
+            return False
+        if not out.strip():
+            return True
+        states = self._container_states()
+        return bool(states) and all(entry["state"] == "created" for entry in states)
+
     def _check_executor_secret_access(self, path: Path) -> Dict[str, Any]:
         # Open without reading or returning values, under the executor's own identity.
         probe = """import json,os,sys
@@ -288,6 +298,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if data.get("readable") is True:
             return _result(OK, "secrets", f"Secrets source {path} is readable by the launcher and deployment executor.")
         if data.get("readable") is not False:
+            if self._stack_never_started():
+                return _result(
+                    OK, "secrets",
+                    f"Secrets source {path} is readable by the launcher. The stack has not started yet, so "
+                    "deployment-executor access is checked once './start.sh' has started composer-executor.",
+                )
             return _result(WARN, "secrets", f"The launcher can read {path}, but deployment-executor access could not be verified.",
                            fix="Ensure composer-executor is running, then run ./start.sh check again.")
         uid = data.get("host_uid")
@@ -343,7 +359,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
 
     def _compose_version_result(self, raw) -> Dict[str, Any]:
         version = self._parse_compose_version(raw)
-        minimum = ".".join(map(str, self.COMPOSE_INIT_CONTAINER_MIN))
+        minimum = version_text(self.COMPOSE_INIT_CONTAINER_MIN)
         if version is None:
             return _result(
                 WARN, "compose",
@@ -351,7 +367,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"({str(raw).strip() or 'no output'}); {minimum}+ is required for "
                 "DjangoLux init containers.",
             )
-        shown = ".".join(map(str, version))
+        shown = version_text(version)
         if version < self.COMPOSE_INIT_CONTAINER_MIN:
             return _result(
                 FAIL, "compose",
@@ -404,15 +420,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     WARN,
                     "topology",
                     "Managed by composer-agent. docker-socket-proxy is missing, so the agent cannot drive Docker.",
-                    fix="Re-run 'composer check --fix' or 'composer agent enable --apply'.",
+                    fix="Re-run './start.sh check --fix' or './start.sh agent enable --apply'.",
                 )
             return _result(
                 WARN,
                 "topology",
                 "Managed by composer-agent (the agent drives Docker directly through docker-socket-proxy).",
                 fix=(
-                    "Harden with 'composer check --fix' (runs executor enable) or "
-                    "'composer executor enable --apply': moves Docker authority off the network-facing "
+                    "Harden with './start.sh check --fix' (runs executor enable) or "
+                    "'./start.sh executor enable --apply': moves Docker authority off the network-facing "
                     "agent into composer-executor and removes docker-socket-proxy. "
                     "See docs/executor-hardening.md."
                 ),
@@ -422,7 +438,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN,
                 "topology",
                 "Legacy composer-updater topology detected.",
-                fix="Migrate with 'composer check --fix' (runs agent enable) or 'composer agent enable --apply'.",
+                fix="Migrate with './start.sh check --fix' (runs agent enable) or './start.sh agent enable --apply'.",
             )
         return _result(
             FAIL,
@@ -431,7 +447,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "updates to Composer, so a Composer service is part of the deployment — not "
             "only the deploying machine. This stack has no update path.",
             fix=(
-                "Run 'composer check --fix' to install composer-executor and composer-agent."
+                "Run './start.sh check --fix' to install composer-executor and composer-agent."
             ),
         )
 
@@ -468,7 +484,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "resident-commands",
             ", ".join(stale) + " still use the flat '<role> --flag' command, which this Composer "
             "rejects, so the service restart-loops and the stack has no update path.",
-            fix="Run 'composer check --fix' to insert the 'run' subcommand.",
+            fix="Run './start.sh check --fix' to insert the 'run' subcommand.",
         )
 
     # The switches that make docker-socket-proxy a Docker write path. Any one of
@@ -509,7 +525,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "(database password, SECRET_KEY) and files. composer-agent no longer uses it: "
                 "composer-executor answers its Docker reads.",
                 fix=(
-                    "Run 'composer check --fix': it removes the proxy's container and its service "
+                    "Run './start.sh check --fix': it removes the proxy's container and its service "
                     "from the generated Composer block. A proxy outside that block must be removed "
                     "by hand."
                 ),
@@ -525,7 +541,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             + "): anything that reaches it can start a privileged container, which is root "
             "on this host.",
             fix=(
-                "Run 'composer check --fix': it hardens the stack so composer-executor holds "
+                "Run './start.sh check --fix': it hardens the stack so composer-executor holds "
                 "Docker authority and removes the proxy. A proxy outside the generated "
                 "Composer block must be edited by hand."
             ),
@@ -541,9 +557,47 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "removed-services",
             "Obsolete DLUX service(s) detected: " + ", ".join(present) + ".",
             fix=(
-                "Run 'composer check --fix' to remove their Compose service definitions; "
+                "Run './start.sh check --fix' to remove their Compose service definitions; "
                 "named volumes and stored data are preserved."
             ),
+        )
+
+    def _find_orphan_containers(self) -> Optional[Dict[str, Any]]:
+        """``orphan_containers.find`` for this stack, read without the runtime override; None when unreadable."""
+        self._runtime_override_paused = True
+        try:
+            return orphan_containers.find(self.run_docker_compose, self.run_command)
+        except Exception:
+            return None
+        finally:
+            self._runtime_override_paused = False
+
+    def _check_orphan_containers(self) -> Optional[Dict[str, Any]]:
+        """WARN for this project's containers whose service no Compose file defines (E16, E28).
+
+        None when the Compose files or Docker cannot be read: nothing is guessed.
+        """
+        self._orphan_containers = []
+        found = self._find_orphan_containers()
+        if found is None:
+            return None
+        orphans = found["orphans"]
+        if not orphans:
+            return _result(OK, "orphan-containers", "No container outside the Compose files.")
+        self._orphan_containers = orphans
+        many = len(orphans) > 1
+        return _result(
+            WARN,
+            "orphan-containers",
+            f"Container{'s' if many else ''} of project {found['project']} whose service no Compose file defines "
+            f"any more: {orphan_containers.describe(orphans)}. {'They keep' if many else 'It keeps'} running beside "
+            f"the stack, and './start.sh' leaves {'them' if many else 'it'} alone.",
+            fix=(
+                "Run './start.sh check --fix': it stops, disables the restart policy of, and removes "
+                f"{'those containers' if many else 'that container'}. Volumes are kept."
+            ),
+            manual="docker stop <container>; docker update --restart=no <container>; docker rm <container> "
+            "(without -v, so volumes are kept)",
         )
 
     # The composer-side loops that can process a DjangoLux package request.
@@ -596,13 +650,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(OK, "dlux-updater-executor",
                            "No in-container DjangoLux update executor.")
         runtime = self._dlux_runtime_version()
-        minimum = ".".join(map(str, DLUX_COMPOSER_UPDATER_MIN))
+        minimum = version_text(DLUX_COMPOSER_UPDATER_MIN)
         if runtime is None:
             return _result(
                 WARN, "dlux-updater-executor",
                 "A 'dlux-updater' service is present but its DjangoLux version could "
                 "not be read, so its update path cannot be classified.",
-                fix="Check the service starts, then re-run 'composer check'.",
+                fix="Check the service starts, then re-run './start.sh check'.",
             )
 
         loop = self._package_loop_service()
@@ -612,7 +666,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"No composer service is running an update loop, so a DjangoLux "
                 f"{minimum} package request would never be executed. Composer is a "
                 "required service for DjangoLux updates, not an optional companion.",
-                fix="Run 'composer check --fix' to install the Composer services.",
+                fix="Run './start.sh check --fix' to install the Composer services.",
             )
         mounted = self._mounts_dlux_runtime(loop)
         if mounted is False:
@@ -627,7 +681,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
 
         if runtime < DLUX_COMPOSER_UPDATER_MIN:
-            got = ".".join(map(str, runtime))
+            got = version_text(runtime)
             return _result(
                 OK, "dlux-updater-executor",
                 f"DjangoLux {got} still updates itself in-container; '{loop}' is ready "
@@ -636,7 +690,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         return _result(
             OK, "dlux-updater-executor",
-            f"DjangoLux {'.'.join(map(str, runtime))} hands inline updates to '{loop}'. "
+            f"DjangoLux {version_text(runtime)} hands inline updates to '{loop}'. "
             "The 'dlux-updater' service stays — it also runs dlux_reconcile and "
             "migrator, and web gates its start on it.",
         )
@@ -660,7 +714,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 + ", ".join(inspection["recognized"])
                 + ".",
                 fix=(
-                    "Run 'composer check --fix' to archive, validate, remove, "
+                    "Run './start.sh check --fix' to archive, validate, remove, "
                     "and reload the active proxy."
                 ),
             )
@@ -675,6 +729,23 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         and bind folders. An image that would have to be built is not built.
         Returns None when it can't be determined."""
         from .agent_installer import parse_dlux_version
+
+        out = self._python_in_image(service, ["-m", "dlux", "--version"])
+        return parse_dlux_version(out) if out is not None else None
+
+    def _baked_dlux_release(self) -> str:
+        """The DjangoLux the app image bakes, named as the supervisor names it
+        (prereleases included), or '' when it can't be read."""
+        from .dlux_package_cli import BAKED_VERSION_SCRIPT
+        from .versions import try_parse
+
+        out = self._python_in_image("web" if "web" in set(self.services) else None, ["-c", BAKED_VERSION_SCRIPT])
+        lines = [line.strip() for line in str(out or "").splitlines() if line.strip()]
+        return lines[-1] if lines and try_parse(lines[-1]) is not None else ""
+
+    def _python_in_image(self, service: Optional[str], arguments: List[str]) -> Optional[str]:
+        """``python <arguments>`` in a throwaway container of ``service``'s image
+        (see ``_dlux_runtime_version``): its output, or None."""
         from .app_permissions import service_image
 
         service = service or (
@@ -689,10 +760,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         ok, out, _err = self.run_command(
             ["docker", "run", "--rm", "--pull", pull, "--network", "none",
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-             "--entrypoint", "python", image, "-m", "dlux", "--version"],
+             "--entrypoint", "python", image, *arguments],
             timeout=60,
         )
-        return parse_dlux_version(out) if ok else None
+        return out if ok else None
 
     def _resident_agent_version(self) -> Optional[str]:
         if "composer-agent" not in set(self.services):
@@ -777,7 +848,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if schema is None:
                 fix = f"Restamp them by hand to the schema the stack follows ({why})."
             else:
-                fix = f"Run 'composer check --fix' to restamp them {schema}, the schema the stack's files follow."
+                fix = f"Run './start.sh check --fix' to restamp them {schema}, the schema the stack's files follow."
             if compose in split:
                 return _result(
                     FAIL,
@@ -894,13 +965,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
 
         running = self._running_dlux_version()
         if running is not None and tuple(running) >= media_migration.MEDIA_ACCESS_FLOOR:
-            advice = "Run 'composer check --fix' to make stored files private (stack schema 4)."
+            advice = "Run './start.sh check --fix' to make stored files private (stack schema 4)."
         else:
-            stone, error = (None, "") if running is None else dlux_upgrade_path.find_stone(tuple(running))
             if running is None:
-                error = "the running DjangoLux version is unknown"
+                found = dlux_upgrade_path.Stone(None, "the running DjangoLux version is unknown")
+            else:
+                found = dlux_upgrade_path.find_stone(tuple(running), baked=self._baked_dlux_release())
             advice = dlux_upgrade_path.media_way_out(
-                running=running, stamp=deployment_schema("."), stone=stone, index_error=error,
+                running=running, stamp=deployment_schema("."), **found._asdict(),
             )
         self._stored_files_way_out_cache = advice
         return advice
@@ -958,6 +1030,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             message = f"{named}, so an inline script in a planted maintenance page would run as this site."
         manual = sorted(set(gaps) - set(state["hardenable"]))
         steps = []
+        by_hand = ""
         if state["hardenable"]:
             steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is recreated).")
         if manual:
@@ -971,7 +1044,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "$dlux_media_disposition maps and their add_header lines in every /media/ location (nginx), and the "
                 f"maintenance page's Content-Security-Policy; then './start.sh restart {restart}'."
             )
-        return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps))
+            by_hand = (
+                f"add the stored-files headers to {', '.join(manual)} by hand (docs/check.md, stored-files), "
+                f"then ./start.sh restart {restart}"
+            )
+        return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps), manual=by_hand)
 
     def _check_fetch_metadata(self) -> Dict[str, Any]:
         """Does the proxy refuse what other sites' pages make a browser load in the background?"""
@@ -1082,7 +1159,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             steps = []
             if state["files"]:
                 steps.append(
-                    f"Run 'composer check --fix' so Caddy reads DLUX_FRONT_PROXY from {secrets} "
+                    f"Run './start.sh check --fix' so Caddy reads DLUX_FRONT_PROXY from {secrets} "
                     "(left unset, it keeps trusting every private network)."
                 )
             if state["unsupported"]:
@@ -1145,11 +1222,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         running = self._running_dlux_version()
         if running is None:
             return None
-        version = ".".join(map(str, running))
+        version = version_text(running)
         unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
         if not unmet:
             return _result(OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).")
-        floor = ".".join(map(str, max(item[0] for item in unmet)))
+        floor = version_text(max(item[0] for item in unmet))
         return _result(
             FAIL,
             "image-floor",
@@ -1449,7 +1526,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             f"{', '.join(files)} pass{'es' if len(files) == 1 else ''} ADMIN_PASS to "
             f"{stack_lifecycle.join(receivers)} with the default 'admin', so without ADMIN_PASS in the "
             "secrets file they receive the published password. DjangoLux's scaffold passes it with no default.",
-            fix="Run 'composer check --fix': it drops the default and leaves the secrets file alone.",
+            fix="Run './start.sh check --fix': it drops the default and leaves the secrets file alone.",
             manual=f"change ${{ADMIN_PASS:-admin}} to {admin_pass_env.VALUE} in {', '.join(files)}",
         )
 
@@ -1642,7 +1719,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             f"entr{'y' if counts['changed'] == 1 else 'ies'}"
         )
         if summary.get("manifest"):
-            detail += f". Manifest (for 'composer app-permissions revert'): {summary['manifest']}"
+            detail += f". Manifest (for './start.sh app-permissions revert'): {summary['manifest']}"
         if counts["kept"]:
             detail += (
                 f". Added {app_permissions.KEEP_NAME} to {counts['kept']} empty volume(s), so Docker does not "
@@ -1673,7 +1750,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"{detail} The stack does not pass {update_policy.ENV_KEY} to {', '.join(missing)}, so "
                 + ("the resident pair cannot enforce it." if set(missing) & set(update_policy_env.RESIDENTS)
                    else "DjangoLux cannot show or apply it."),
-                fix=f"Run 'composer check --fix': it passes {update_policy.ENV_KEY} to "
+                fix=f"Run './start.sh check --fix': it passes {update_policy.ENV_KEY} to "
                 f"{policy_readers((model.get('services') or {}).keys())}. "
                 "Then run './start.sh' to recreate them.",
             )
@@ -1691,7 +1768,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     WARN, name,
                     f"{detail} {'; '.join(older)} read {str(raw).strip()} as none, so the app is offered or "
                     "allowed no update.",
-                    fix=f"Update them (DjangoLux {'.'.join(map(str, update_policy.PATH_LIST_DJANGOLUX))} or "
+                    fix=f"Update them (DjangoLux {version_text(update_policy.PATH_LIST_DJANGOLUX)} or "
                     f"later, './start.sh agent update' for Composer {update_policy.PATH_LIST_COMPOSER} or later), "
                     f"or set {update_policy.ENV_KEY} to all, inline or none.",
                 )
@@ -1712,7 +1789,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if running is None:
                 older.append("DjangoLux (its version could not be read)")
             elif tuple(running) < update_policy.PATH_LIST_DJANGOLUX:
-                older.append(f"DjangoLux {'.'.join(map(str, running))}")
+                older.append(f"DjangoLux {version_text(running)}")
         if services & set(RESIDENTS):
             resident = self._resident_agent_version()
             if resident is None:
@@ -1723,6 +1800,21 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
 
     def _policy_readers(self, services=None) -> str:
         return policy_readers(self.services if services is None else services)
+
+    def _policy_reader_list(self) -> List[str]:
+        from .update_policy_env import readers
+
+        return readers(getattr(self, "services", None) or ())
+
+    def _policy_carriers(self, added) -> set:
+        """The services whose resolved environment carries DLUX_UPDATE_POLICY once ``added`` gain it."""
+        from .update_policy_env import KEY, _environment
+
+        model = self.compose_config_json()
+        services = model.get("services") if isinstance(model, dict) else None
+        if not isinstance(services, dict):
+            return self._shared_environment_services() | {"composer-agent", "composer-executor"} | set(added)
+        return {name for name, body in services.items() if KEY in _environment(body)} | set(added)
 
     def _check_relay_env(self) -> Dict[str, Any]:
         """Can DjangoLux's Email step see the SMTP relay's settings (all but the password)?"""
@@ -1756,7 +1848,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN,
                 name,
                 message,
-                fix="Run 'composer check --fix' to share the relay's mail and certificate settings through the "
+                fix="Run './start.sh check --fix' to share the relay's mail and certificate settings through the "
                 "x-environment block. The password stays on smtp-relay; web only learns whether one is set.",
             )
         details = "; ".join(state["details"])
@@ -1767,7 +1859,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"{compose} shares the SMTP relay password with every service that merges x-environment, "
                 f"web and worker included ({details}).",
                 fix="Move SMTP_RELAY_PASSWORD from the x-environment block to smtp-relay's environment, then "
-                "run 'composer check' again.",
+                "run './start.sh check' again.",
             )
         return _result(
             OK,
@@ -1776,7 +1868,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "Email step shows only what web receives.",
             fix="To have Composer share them, keep the values in the secrets file (SMTP_RELAY_HOST=...) and "
             "pass them to smtp-relay in the generated form (SMTP_RELAY_HOST: \"${SMTP_RELAY_HOST:-...}\"), "
-            "then run 'composer check --fix'.",
+            "then run './start.sh check --fix'.",
         )
 
     def _check_relay_version(self) -> Optional[Dict[str, Any]]:
@@ -1799,7 +1891,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         relay = self._dlux_runtime_version(relay_env.SERVICE)
         if relay is None:
             return None
-        relay_version = ".".join(map(str, relay))
+        relay_version = version_text(relay)
         if tuple(relay) >= floor:
             return _result(
                 OK, "relay-version",
@@ -1810,10 +1902,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             WARN,
             "relay-version",
             f"smtp-relay runs DjangoLux {relay_version} from the project image while web runs "
-            f"{'.'.join(map(str, web))}, so the relay signs in to the mail provider without checking its "
+            f"{version_text(web)}, so the relay signs in to the mail provider without checking its "
             "certificate, although DjangoLux's Email step shows the check as on. The relay takes DjangoLux from "
             "its image; inline updates do not reach it.",
-            fix=f"Move the stack to a project image built on DjangoLux {'.'.join(map(str, floor))} or later (a "
+            fix=f"Move the stack to a project image built on DjangoLux {version_text(floor)} or later (a "
             "project release, or a rebuild from source), then run './start.sh'. The relay then refuses a "
             "provider whose certificate it cannot verify; for a private CA, set SMTP_RELAY_CA_FILE (or "
             "SMTP_RELAY_TLS_VERIFY=False) in the secrets file.",
@@ -1874,7 +1966,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN, name,
                 f"The secrets file holds a registry login, but the stack does not pass it to {', '.join(lacking)}, "
                 f"so updates of {image} are neither noticed nor pulled.",
-                fix="Run 'composer check --fix': it passes COMPOSER_REGISTRY_USERNAME, COMPOSER_REGISTRY_PASSWORD and "
+                fix="Run './start.sh check --fix': it passes COMPOSER_REGISTRY_USERNAME, COMPOSER_REGISTRY_PASSWORD and "
                 "COMPOSER_REGISTRY_HOST to composer-agent and composer-executor. Then run './start.sh' to recreate them.",
             )
         login = registry_login.credentials_for(image, agent_env)
@@ -1977,9 +2069,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "The proxy serves the project's .proxy/maintenance.html ("
                 + ", ".join(sorted(migration["files"]))
                 + "); since Composer 1.7 composer-agent publishes the page on the runtime volume.",
-                fix="Run 'composer check --fix' to move it; a customised page is kept as the "
+                fix="Run './start.sh check --fix' to move it; a customised page is kept as the "
                 ".proxy/maintenance/ override. The resident agent must be Composer 1.7+ "
-                "('composer agent update' first).",
+                "('./start.sh agent update' first).",
             )
         if "composer-agent" not in set(self.services):
             return _result(OK, "maintenance-page", "No composer-agent in this stack; nothing publishes a page.")
@@ -1993,7 +2085,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN,
                 "maintenance-page",
                 "The maintenance page is not published on the runtime volume, so the proxy has none to show.",
-                fix="Run 'composer check --fix' (or restart composer-agent, which publishes it on start).",
+                fix="Run './start.sh check --fix' (or restart composer-agent, which publishes it on start).",
             )
         if (Path(".") / maintenance_page.OVERRIDE).is_dir():
             if not self._published_page_has(maintenance_page.CUSTOM_MARKER):
@@ -2001,7 +2093,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     WARN,
                     "maintenance-page",
                     f"{maintenance_page.OVERRIDE}/ exists but the published page is still Composer's own.",
-                    fix="Run 'composer check --fix' to publish the project page.",
+                    fix="Run './start.sh check --fix' to publish the project page.",
                 )
             return _result(OK, "maintenance-page", f"Serving the project page from {maintenance_page.OVERRIDE}/.")
         return _result(OK, "maintenance-page", "Served from the runtime volume, published by composer-agent.")
@@ -2027,7 +2119,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                         WARN,
                         f"wrapper:{name}",
                         f"{name} is absent; this project cannot be launched the way the others are.",
-                        fix="Run 'composer check --fix' to write the copy baked into this image.",
+                        fix="Run './start.sh check --fix' to write the copy baked into this image.",
                     )
                 )
             elif status == wrappers.UNVERSIONED:
@@ -2036,7 +2128,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                         WARN,
                         f"wrapper:{name}",
                         f"{name} predates wrapper versioning and differs from version {baked}.",
-                        fix="Run 'composer check --fix'; the current file is archived under .xclude/ first.",
+                        fix="Run './start.sh check --fix'; the current file is archived under .xclude/ first.",
                     )
                 )
             elif status == wrappers.STALE:
@@ -2045,7 +2137,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                         WARN,
                         f"wrapper:{name}",
                         f"{name} is wrapper version {found}, this composer ships {baked}.",
-                        fix="Run 'composer check --fix' to update it.",
+                        fix="Run './start.sh check --fix' to update it.",
                     )
                 )
             elif status == wrappers.MODIFIED:
@@ -2057,7 +2149,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                         "what that version shipped — it has local edits.",
                         fix=(
                             "Diff it against /app/wrappers/ inside the composer image. "
-                            "'composer check --fix' replaces it, archiving your copy under .xclude/."
+                            "'./start.sh check --fix' replaces it, archiving your copy under .xclude/."
                         ),
                     )
                 )
@@ -2149,7 +2241,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN,
                 "composer-channel",
                 f"{note}, but the pinned Composer {lock.version} is a beta.",
-                fix="Run 'composer check --stable' to pin the stable channel's release.",
+                fix="Run './start.sh check --stable' to pin the stable channel's release.",
             )
         if not declared:
             return _result(OK, "composer-channel", note)
@@ -2161,7 +2253,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     WARN,
                     "composer-channel",
                     f"{note}, but the generated block names {', '.join(drifted)}.{self._running_pair_note()}",
-                    fix=f"Run 'composer check --{state['channel']}' to move both together.",
+                    fix=f"Run './start.sh check --{state['channel']}' to move both together.",
                 )
             return _result(
                 OK,
@@ -2174,7 +2266,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN,
                 "composer-channel",
                 f"{note}, but the generated block names {', '.join(drifted)}.{self._running_pair_note()}",
-                fix="Run 'composer check --fix' to pin the resident pair to .composer-image.",
+                fix="Run './start.sh check --fix' to pin the resident pair to .composer-image.",
             )
         # The block names the pin; the containers keep the image they were created from.
         stale = sorted(
@@ -2435,6 +2527,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         self._operator_choices = {}
         self._skipped_questions = []
         self._written_secrets = {}
+        self._orphan_containers = []
 
         # Before the diagnosis, so the checks below report the state the
         # operator asked for rather than the one they are leaving.
@@ -2466,6 +2559,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if proxy is not None:
                 results.append(proxy)
             results.append(self._check_removed_services())
+            orphans = self._check_orphan_containers()
+            if orphans is not None:
+                results.append(orphans)
             results.append(self._check_dlux_updater_executor())
             results.append(self._check_proxy_routes())
             results.append(self._check_stack_schema())
@@ -2588,6 +2684,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "update-policy": self._check_update_policy,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
+            "orphan-containers": self._check_orphan_containers,
             "proxy-routes": self._check_proxy_routes,
             "topology": self._check_topology,
             "compose-config": self._check_compose_parses,
@@ -2791,12 +2888,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     if runtime is not None and runtime >= required:
                         needs_updater_migration = True
                     else:
-                        got = ".".join(map(str, runtime)) if runtime else "unknown"
-                        minimum = ".".join(map(str, required))
+                        got = version_text(runtime) if runtime else "unknown"
+                        minimum = version_text(required)
                         updater_migration_blocked = (
                             f"Compose still references the local tools runtime, but the project image ships dlux "
                             f"{got} (needs >= {minimum} for the packaged runtime). Update the project "
-                            "image, then re-run 'composer check --fix'."
+                            "image, then re-run './start.sh check --fix'."
                         )
         # DjangoLux 1.8.0 hands inline updates to Composer, so a Composer service
         # is part of a DjangoLux deployment, not just the deploying machine. A
@@ -2828,17 +2925,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 ["docker", "compose", "version", "--short"], timeout=10)
             compose_version = self._parse_compose_version(compose_out) if compose_ok else None
             runtime = self._dlux_runtime_version()
-            minimum = ".".join(map(str, DLUX_COMPOSER_UPDATER_MIN))
+            minimum = version_text(DLUX_COMPOSER_UPDATER_MIN)
             if compose_version is None or compose_version < self.COMPOSE_INIT_CONTAINER_MIN:
                 init_containers_blocked = (
                     "'dlux-updater' can be retired into Compose init containers, but this "
                     f"host's Docker Compose is older than "
-                    f"{'.'.join(map(str, self.COMPOSE_INIT_CONTAINER_MIN))} (it would ignore "
+                    f"{version_text(self.COMPOSE_INIT_CONTAINER_MIN)} (it would ignore "
                     "the pre_start steps and boot unmigrated). Upgrade the Compose plugin, "
-                    "then re-run 'composer check --fix'."
+                    "then re-run './start.sh check --fix'."
                 )
             elif runtime is None or runtime < DLUX_COMPOSER_UPDATER_MIN:
-                got = ".".join(map(str, runtime)) if runtime else "unknown"
+                got = version_text(runtime) if runtime else "unknown"
                 init_containers_blocked = (
                     f"'dlux-updater' still owns the update path for DjangoLux {got}; it is "
                     f"retired once the image ships {minimum} or newer."
@@ -2966,9 +3063,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         from .stack_cleanup import StackCleanupError
 
         try:
-            update_policy_files = update_policy_env.preview(".", self._maintenance_compose_files())["files"]
+            update_policy_state = update_policy_env.preview(".", self._maintenance_compose_files())
         except (OSError, ValueError, StackCleanupError):
-            update_policy_files = []
+            update_policy_state = {"files": [], "services": []}
         from . import admin_pass_env
 
         try:
@@ -3041,12 +3138,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             maintenance_legacy=maintenance_legacy,
             maintenance_unpublished=maintenance_unpublished,
             obsolete=obsolete,
+            orphans=list(getattr(self, "_orphan_containers", None) or []),
             proxy_routes=proxy_routes,
             media_exposed=media_exposed,
             media_headers=media_headers,
             front_proxy_files=front_proxy_files,
             relay_env_files=relay_env_files,
-            update_policy_files=update_policy_files,
+            update_policy_files=update_policy_state["files"],
+            update_policy_services=update_policy_state.get("services") or [],
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             grant_access=grant_access,
@@ -3080,10 +3179,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or needs_updater_migration or needs_post_start_migration or stale_wrappers
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
-            or front_proxy_files or relay_env_files or grant_access or update_policy_files
+            or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or admin_pass_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
-            or plan.get("owner_heal")
+            or plan.get("owner_heal") or plan["orphans"]
         )
         return plan
 
@@ -3139,6 +3238,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         front_proxy_files = plan["front_proxy_files"]
         relay_env_files = plan["relay_env_files"]
         update_policy_files = plan["update_policy_files"]
+        update_policy_services = plan.get("update_policy_services") or self._policy_reader_list()
         admin_pass_files = plan.get("admin_pass_files") or []
         grant_access = plan["grant_access"]
         stamp_repair = plan["stamp_repair"]
@@ -3146,6 +3246,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         redis_corrupt = plan["redis_corrupt"]
         secret_writes = plan["secret_writes"]
         owner_heal = plan.get("owner_heal") or []
+        orphans = plan.get("orphans") or []
         consequences = []
         if owner_heal:
             owner = stack_owner.project_owner(".")
@@ -3162,7 +3263,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     for key, value in secret_writes.items()
                 )
                 + f" to the secrets file: only {'that line changes' if one else 'those lines change'} "
-                "(added at the end when missing), and the file is not copied. The services that read "
+                "(added at the end when missing), through a new file renamed over it (mode 0600, same owner); "
+                "the file is not copied. The services that read "
                 f"{'it' if one else 'them'} are recreated."
             )
         if maintenance_legacy:
@@ -3222,10 +3324,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         if update_policy_files:
             consequences.append(
-                f"Pass DLUX_UPDATE_POLICY from the secrets file to {self._policy_readers()} ("
-                + ", ".join(update_policy_files) + "), so the resident pair enforces "
-                "the deployment update policy. The original is archived under .xclude/composer-check/; "
-                "run './start.sh' afterwards to recreate the services."
+                f"Pass DLUX_UPDATE_POLICY from the secrets file to {stack_lifecycle.join(update_policy_services)} in "
+                f"their own environment ({', '.join(update_policy_files)}), so the resident pair enforces the "
+                "deployment update policy; services that share x-environment with them, such as db, are not "
+                "changed. The original is archived under .xclude/composer-check/; run './start.sh' afterwards to "
+                f"recreate {stack_lifecycle.join(update_policy_services)}."
             )
         if admin_pass_files:
             consequences.append(
@@ -3240,7 +3343,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "its services mount: add the group read, write and search bits it needs to directories and files "
                 "(the group itself changes only on entries owned by neither group 0 nor the app). Nothing is "
                 "moved, renamed or rewritten, and the previous root image keeps working. Every change is listed "
-                "in .xclude/composer-check/<UTC>/app-permissions/ for 'composer app-permissions revert'."
+                "in .xclude/composer-check/<UTC>/app-permissions/ for './start.sh app-permissions revert'."
             )
         if stale_wrappers:
             consequences.append(
@@ -3261,6 +3364,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
             consequences.append(
                 "Stop and remove only those obsolete service containers."
+            )
+        if orphans:
+            consequences.append(
+                "Stop, set the restart policy to no, and remove the containers no Compose file defines any more: "
+                + orphan_containers.describe(orphans)
+                + ". 'docker rm' without -v: their volumes are kept."
             )
         if proxy_routes:
             consequences.append(
@@ -3393,6 +3502,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if secret_writes:
             # The front-proxy repair validates Caddy with the value chosen.
             fixes.append(self._write_operator_choices(secret_writes))
+        if orphans:
+            fixes.append(self._remove_orphan_containers(orphans))
 
         # Hold these together before any of them validates or archives: a read-only
         # file would stop their in-place write part way through the run.
@@ -3466,8 +3577,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                         FAIL,
                         "fix:maintenance-page",
                         f"composer-agent is {agent_version or 'not running'}; publishing the maintenance page "
-                        f"needs {self.MAINTENANCE_AGENT_FLOOR}+. Run 'composer agent update', then "
-                        "'composer check --fix' again.",
+                        f"needs {self.MAINTENANCE_AGENT_FLOOR}+. Run './start.sh agent update', then "
+                        "'./start.sh check --fix' again.",
                     )
                 )
             else:
@@ -3515,7 +3626,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     _result(
                         FAIL,
                         "fix:stored-files",
-                        f"DjangoLux {'.'.join(map(str, running)) if running else 'version unknown'} has no "
+                        f"DjangoLux {version_text(running) if running else 'version unknown'} has no "
                         "media access check, so switching the proxy now would refuse every private file. "
                         + self._stored_files_way_out(),
                     )
@@ -3562,7 +3673,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:update-policy",
-                        f"{self._policy_readers()} read DLUX_UPDATE_POLICY: "
+                        f"{stack_lifecycle.join(outcome['services'])} read DLUX_UPDATE_POLICY: "
                         + ", ".join(outcome["files"])
                         + ". Backup: " + outcome["backup_root"],
                     ))
@@ -3937,7 +4048,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "Redis keeps its data in an append-only file (--appendonly yes). A hard power-off or a killed Docker "
                 "can leave that file half-written, and Redis then refuses to start: it restarts in a loop and the "
                 "app loses its cache and sessions until someone repairs the file.",
-                fix="Run 'composer check --fix': it switches Redis to RDB snapshots (--appendonly no --save 60 1, "
+                fix="Run './start.sh check --fix': it switches Redis to RDB snapshots (--appendonly no --save 60 1, "
                 "its other flags kept), archives the Compose file and recreates redis. A snapshot is renamed into "
                 "place only when complete; after a crash up to about a minute of cache and sessions is lost, so a "
                 "few users sign in again. At a terminal it asks first: answer no to keep the append-only file.",
@@ -3976,7 +4087,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "Redis cannot start: its append-only file is damaged, most likely by a hard stop while it was "
             f"writing, so it restarts in a loop and the app cannot reach its cache or sessions. Redis says: "
             f"{line.split('|', 1)[-1].strip()[:240]}",
-            fix="Run 'composer check --fix': it stops redis, moves the append-only files aside into aof-archive/ "
+            fix="Run './start.sh check --fix': it stops redis, moves the append-only files aside into aof-archive/ "
             "on the same volume (kept, not deleted) with a one-off container that has no network, switches Redis "
             "to RDB snapshots and recreates it. Redis starts from its last snapshot, or empty, so users sign in "
             "once more.",
@@ -4387,6 +4498,23 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "is left. Volumes are kept.",
         )
 
+    def _remove_orphan_containers(self, orphans: List[Dict[str, str]]) -> Dict[str, Any]:
+        """Stop, disable the restart of, and remove the containers ``orphan-containers`` found; volumes are kept."""
+        removed, failed = orphan_containers.remove(self.run_command, orphans)
+        if failed:
+            return _result(
+                FAIL, "fix:orphan-containers",
+                "Could not remove " + "; ".join(failed)
+                + (f" (removed {', '.join(removed)})" if removed else "")
+                + ". Volumes are kept.",
+                manual="docker stop <container>; docker update --restart=no <container>; docker rm <container>",
+            )
+        return _result(
+            OK, "fix:orphan-containers",
+            f"Stopped and removed {', '.join(removed)}: no Compose file defines {'it' if len(removed) == 1 else 'them'}. "
+            "Volumes are kept.",
+        )
+
     def _check_pending_recreate(self) -> Optional[Dict[str, Any]]:
         """Services ``check --fix`` left on their old definition, until their container is replaced."""
         recorded = stack_lifecycle.read_pending(Path("."))
@@ -4500,8 +4628,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         recreate: set = set()
         if any((
             get("maintenance_legacy"), get("media_exposed"), get("relay_env_files"),
-            (get("stamp_repair") or {}).get("files"), get("update_policy_files"),
-            "DLUX_UPDATE_POLICY" in choices, get("needs_worker"),
+            (get("stamp_repair") or {}).get("files"), get("needs_worker"),
         )):
             # Services that merge x-environment, where the schema stamp and shared settings live.
             shared = self._shared_environment_services()
@@ -4515,8 +4642,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate.add("caddy")
         if get("relay_env_files") or (get("stamp_repair") or {}).get("files"):
             recreate |= shared
-        if get("update_policy_files") or "DLUX_UPDATE_POLICY" in choices:
-            recreate |= shared | resident_pair
+        if get("update_policy_files"):
+            # Each reader gains the line in its own environment, never in the shared block.
+            added = get("update_policy_services")
+            recreate |= set(self._policy_reader_list() if added is None else added)
+        if "DLUX_UPDATE_POLICY" in choices:
+            recreate |= self._policy_carriers(get("update_policy_services") if get("update_policy_files") else ())
         if get("admin_pass_files") and (
             self.resolve_compose_value("${ADMIN_PASS:-admin}") != self.resolve_compose_value("${ADMIN_PASS:-}")
         ):
@@ -4612,6 +4743,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return []
         life = self._lifecycle_expectation(plan)
         entries = []
+        if plan.get("orphans"):
+            entries.append({
+                "name": "remove-orphan-containers", "files": [], "diff": "",
+                "note": "Stops, sets the restart policy to no, and removes "
+                + orphan_containers.describe(plan["orphans"])
+                + ": no Compose file defines their service any more. Volumes are kept.",
+            })
         if life["remove"]:
             entries.append({
                 "name": "remove-services", "files": [], "diff": "",
@@ -4671,7 +4809,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if getattr(self, "_worker_gate_cache", None) is not None:
             return self._worker_gate_cache
         floor = worker_migration.WORKER_FLOOR
-        minimum = ".".join(map(str, floor))
+        minimum = version_text(floor)
         running = self._running_dlux_version()
         self._worker_running = running
         self._worker_image, configured = self._configured_dlux_version()
@@ -4680,7 +4818,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if any(version is not None and tuple(version) >= floor for version in (running, configured, declared)):
             gate = (True, "")
         else:
-            got = ".".join(map(str, running)) if running else "an unknown DjangoLux"
+            got = version_text(running) if running else "an unknown DjangoLux"
             gate = (False, (
                 f"The stack runs {'DjangoLux ' + got if running else got}, which has no dlux_worker: "
                 f"'worker' is added once the project image is on DjangoLux {minimum} or later and present "
@@ -4733,9 +4871,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 FAIL,
                 "task-worker",
-                f"DjangoLux {'.'.join(map(str, running))} runs its tasks in a 'worker' service, which this "
+                f"DjangoLux {version_text(running)} runs its tasks in a 'worker' service, which this "
                 "stack does not have, so they are queued and never run: scheduled backups and jobs stop.",
-                fix="Run 'composer check --fix' to add it (stack schema 5), then deploy.",
+                fix="Run './start.sh check --fix' to add it (stack schema 5), then deploy.",
             )
         configured = getattr(self, "_worker_configured", None)
         if ready and configured is not None and tuple(configured) >= worker_migration.WORKER_FLOOR:
@@ -4743,15 +4881,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 OK,
                 "task-worker",
                 f"No 'worker' service yet; {self._worker_image}, the image this stack is set to run, has "
-                f"DjangoLux {'.'.join(map(str, configured))}, which runs its tasks there: run "
-                "'composer check --fix' (stack schema 5) before deploying it.",
+                f"DjangoLux {version_text(configured)}, which runs its tasks there: run "
+                "'./start.sh check --fix' (stack schema 5) before deploying it.",
             )
         if ready:
             return _result(
                 OK,
                 "task-worker",
                 "No 'worker' service yet; the project requires a DjangoLux that runs its tasks there, so "
-                "'composer check --fix' adds it (stack schema 5). Rebuild with './start.sh -d -b' afterwards.",
+                "'./start.sh check --fix' adds it (stack schema 5). Rebuild with './start.sh -d -b' afterwards.",
             )
         return _result(OK, "task-worker", f"celery runs DjangoLux's tasks (stack schema 4 layout). {why}")
 
@@ -4877,7 +5015,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         parts += stopped + residents
         celery = self._celery_unusable() if "celery" in looping else ""
         if celery:
-            fix = f"{celery} Run 'composer check --fix' to remove celery (worker runs DjangoLux's tasks)."
+            fix = f"{celery} Run './start.sh check --fix' to remove celery (worker runs DjangoLux's tasks)."
         elif looping or unhealthy or stopped:
             fix = "Read the service's log ('./start.sh logs <service>'), fix the cause, then redeploy."
         else:
@@ -5000,7 +5138,7 @@ print(json.dumps(out))
             "celery",
             f"{reason} DjangoLux runs its tasks in worker; celery only ran the project's own, and this "
             "image has none, so the container restarts for good.",
-            fix="Run 'composer check --fix' to remove celery from the Compose files (archived first).",
+            fix="Run './start.sh check --fix' to remove celery from the Compose files (archived first).",
         )
 
     @staticmethod

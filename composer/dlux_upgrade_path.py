@@ -8,9 +8,11 @@ newest DjangoLux asks for `check --fix` first (break-it finding #1, 2026-11-25).
 
 The way out is a stepping stone: the newest release this stack still takes
 inline, then `check --fix`, and for what no inline release can reach, a project
-image on a newer DjangoLux. ``stepping_stone`` finds that release from the
-release data itself: the PyPI index, and the release manifest inside each wheel
-it probes. Nothing is hard-coded but the DjangoLux each schema step needs, which
+image on a newer DjangoLux. "Takes inline" includes the release's image floor
+(``requires.baked_image``): a release the project image is too old to run is no
+stepping stone, however well it suits the stack schema. ``stepping_stone`` finds
+that release from the release data itself: the PyPI index, and the release
+manifest inside each wheel it probes. Nothing is hard-coded but the DjangoLux each schema step needs, which
 the steps themselves define.
 
 Probes read only the manifest: each wheel is checked against the index's SHA-256
@@ -26,11 +28,12 @@ import shutil
 import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import dlux_channel
 from . import dlux_release_source as release_source
 from . import media_migration, worker_migration
+from .dlux_package_update import image_floor_problem, manifest_floor
 from .versions import try_parse
 
 #: ``{stack schema: the DjangoLux its check --fix step needs}``. Schema 3 (the
@@ -134,12 +137,24 @@ def _allows_stack(manifest: Optional[dict]) -> bool:
     return manifest is not None and not manifest.get("stack_schema_reason")
 
 
+def _floor_text(floor: str) -> str:
+    """A ``baked_image`` floor as a version to name: ``>=1.15.0b1`` reads ``1.15.0b1``."""
+    return floor[2:].strip() if floor.startswith(">=") and "," not in floor else floor
+
+
+def _lowest(floors: Sequence[str]) -> str:
+    readable = [floor for floor in floors if try_parse(floor) is not None]
+    return min(readable, key=try_parse) if readable else (floors[0] if floors else "")
+
+
 def stepping_stone(
     running,
     *,
     below: str = "",
     channel: str = dlux_channel.STABLE,
     exclude: Sequence[str] = (),
+    baked: str = "",
+    report: Optional[dict] = None,
     opener=urllib.request.urlopen,
     limit: int = MAX_PROBES,
 ) -> Optional[str]:
@@ -147,11 +162,26 @@ def stepping_stone(
 
     "Takes inline" is the release manifest's own verdict for this stack (its
     stack schema floor against compose.yml's stamps, its migration policy, its
-    Composer floor), as `dlux update` would judge it. ``below`` bounds the
-    search (the release that was refused); ``exclude`` drops quarantined
-    releases. Raises ``release_source.ReleaseSourceError`` when the index cannot
-    be read, and returns None when the probe budget runs out first.
+    Composer floor), as `dlux update` would judge it, and its image floor
+    against ``baked``, the DjangoLux the project image bakes (unknown when
+    empty: no release is held back for it). ``below`` bounds the search (the
+    release that was refused); ``exclude`` drops quarantined releases.
+    ``report``, when given, receives ``held`` (the image floors that held
+    releases back) and ``floor`` (the stone's own image floor). Raises
+    ``release_source.ReleaseSourceError`` when the index cannot be read, and
+    returns None when the probe budget runs out first.
     """
+    report = {} if report is None else report
+    report.setdefault("held", [])
+    report.setdefault("floor", "")
+
+    def image_allows(candidate, manifest) -> bool:
+        floor = manifest_floor(manifest)
+        if not image_floor_problem(candidate.version, floor, baked):
+            return True
+        report["held"].append(_floor_text(floor))
+        return False
+
     current = try_parse(".".join(map(str, running)) if isinstance(running, tuple) else str(running or ""))
     ceiling = try_parse(below) if below else None
     skipped = {parsed for parsed in map(try_parse, exclude) if parsed is not None}
@@ -181,18 +211,16 @@ def stepping_stone(
         while low <= high:
             middle = (low + high) // 2
             manifest = probe(candidates[middle])
-            if manifest is None or _allows_stack(manifest):
-                if manifest is not None:
-                    newest_allowed = max(newest_allowed, middle)
-                    low = middle + 1
-                else:
-                    # Unreadable: no evidence either way; look below it.
-                    high = middle - 1
+            # An unreadable manifest is no evidence either way: look below it.
+            if _allows_stack(manifest) and image_allows(candidates[middle], manifest):
+                newest_allowed = max(newest_allowed, middle)
+                low = middle + 1
             else:
                 high = middle - 1
         for index in range(newest_allowed, -1, -1):
             manifest = probe(candidates[index])
-            if _allows_stack(manifest) and manifest.get("inline_safe"):
+            if _allows_stack(manifest) and manifest.get("inline_safe") and image_allows(candidates[index], manifest):
+                report["floor"] = _floor_text(manifest_floor(manifest))
                 return candidates[index].version
         return None
     except LookupError:
@@ -201,9 +229,30 @@ def stepping_stone(
         probe.close()
 
 
-def _image_step(reach: int, needed: int, refused: str) -> str:
-    floor = image_floor(reach, needed)
-    where = f"DjangoLux {_text(floor)} or later" if floor else "a newer DjangoLux"
+def _at_least(floor: Optional[Tuple[int, int, int]], held: str) -> str:
+    """The higher of a schema step's DjangoLux ``floor`` and the image floor ``held``, as text."""
+    if held and try_parse(held) is not None and (floor is None or try_parse(held) > try_parse(_text(floor))):
+        return held
+    return _text(floor) if floor else ""
+
+
+def _held_note(held: str, baked: str) -> str:
+    return (
+        f"this project image bakes DjangoLux {baked or 'an older release'}, and the releases that would "
+        f"follow need an image on {held} or later, so an inline update cannot get there"
+    )
+
+
+def _unverified_note(floor: str) -> str:
+    return (
+        f"; it needs a project image on DjangoLux {floor} or later, which Composer could not check: it "
+        "could not read which DjangoLux this image bakes" if floor else ""
+    )
+
+
+def _image_step(reach: int, needed: int, refused: str, held: str = "") -> str:
+    floor = _at_least(image_floor(reach, needed), held)
+    where = f"DjangoLux {floor} or later" if floor else "a newer DjangoLux"
     image = (
         f"put the project image on {where} ('./start.sh pull' for a published image, or bump the "
         "django-lux pin and rebuild)"
@@ -216,8 +265,13 @@ def _image_step(reach: int, needed: int, refused: str) -> str:
 
 
 def update_way_out(*, refused: str, needed: int, stamp: Optional[int], running, stone: Optional[str],
-                   index_error: str = "") -> str:
-    """What to run when DjangoLux ``refused`` needs stack schema ``needed`` and the stack is on ``stamp``."""
+                   index_error: str = "", held: str = "", baked: str = "", unverified: str = "") -> str:
+    """What to run when DjangoLux ``refused`` needs stack schema ``needed`` and the stack is on ``stamp``.
+
+    ``held``: the lowest image floor that kept every release from being a stone
+    (the image bakes ``baked``); ``unverified``: the stone's image floor when
+    the baked DjangoLux could not be read.
+    """
     now = reachable_schema(stamp, running)
     if now >= needed:
         return (
@@ -227,8 +281,8 @@ def update_way_out(*, refused: str, needed: int, stamp: Optional[int], running, 
     if stone:
         after = reachable_schema(stamp, stone)
         first = (
-            f"Run './start.sh dlux update --version {stone}' (the newest release this stack takes inline), "
-            f"then './start.sh check --fix'" + (f" (stack schema {after})" if after > (stamp or 0) else "")
+            f"Run './start.sh dlux update --version {stone}' (the newest release this stack takes inline"
+            f"{_unverified_note(unverified)}), then './start.sh check --fix'" + (f" (stack schema {after})" if after > (stamp or 0) else "")
         )
         if after >= needed:
             return first + ", then './start.sh dlux update' again."
@@ -236,18 +290,22 @@ def update_way_out(*, refused: str, needed: int, stamp: Optional[int], running, 
     lead = "No release newer than the running one installs inline on this stack" if not index_error else (
         f"Composer could not read the release index ({index_error}) to name a release this stack takes inline"
     )
-    return f"{lead}: " + _image_step(now, needed, refused)
+    if held and not index_error:
+        lead += f" ({_held_note(held, baked)})"
+    return f"{lead}: " + _image_step(now, needed, refused, held)
 
 
-def media_way_out(*, running, stamp: Optional[int], stone: Optional[str], index_error: str = "") -> str:
-    """How to get DjangoLux to the stored-files floor (1.15.3) on this stack."""
+def media_way_out(*, running, stamp: Optional[int], stone: Optional[str], index_error: str = "",
+                  held: str = "", baked: str = "", unverified: str = "") -> str:
+    """How to get DjangoLux to the stored-files floor (1.15.3) on this stack (``held`` and the rest as
+    for ``update_way_out``)."""
     floor = SCHEMA_STEP_FLOORS[4]
-    finish = "then run 'composer check --fix' to make stored files private (stack schema 4)."
+    finish = "then run './start.sh check --fix' to make stored files private (stack schema 4)."
     stone_triple = _triple(stone) if stone else None
     if stone_triple is not None and stone_triple >= floor:
         return (
             f"Run './start.sh dlux update --version {stone}' (the newest release this stack takes inline; "
-            f"stored files need DjangoLux {_text(floor)} or later), {finish}"
+            f"stored files need DjangoLux {_text(floor)} or later{_unverified_note(unverified)}), {finish}"
         )
     if index_error:
         return (
@@ -255,19 +313,43 @@ def media_way_out(*, running, stamp: Optional[int], stone: Optional[str], index_
             f"being the newest release this stack takes (Composer could not read the release index: "
             f"{index_error}), or with a project image built on it; {finish}"
         )
+    why = f" ({_held_note(held, baked)})" if held else ""
     return (
-        f"No release this stack takes inline reaches DjangoLux {_text(floor)}: put the project image on "
-        f"{_text(floor)} or later ('./start.sh pull' for a published image, or bump the django-lux pin and "
-        f"rebuild), deploy, {finish}"
+        f"No release this stack takes inline reaches DjangoLux {_text(floor)}{why}: put the project image on "
+        f"{_at_least(floor, held)} or later ('./start.sh pull' for a published image, or bump the django-lux "
+        f"pin and rebuild), deploy, {finish}"
     )
 
 
+class Stone(NamedTuple):
+    """What ``find_stone`` learnt; ``**stone._asdict()`` passes it to the advice functions."""
+
+    stone: Optional[str]
+    index_error: str = ""
+    #: The lowest image floor that held releases back, when no stone remains.
+    held: str = ""
+    #: The DjangoLux the project image bakes, as read ("" when unknown).
+    baked: str = ""
+    #: The stone's own image floor, when ``baked`` is unknown and so unchecked.
+    unverified: str = ""
+
+
 def find_stone(running, *, below: str = "", channel: str = dlux_channel.STABLE,
-               exclude: Sequence[str] = ()) -> Tuple[Optional[str], str]:
-    """``(stepping stone or None, index error or "")``, never raising."""
+               exclude: Sequence[str] = (), baked: str = "") -> Stone:
+    """The stepping stone and what the advice needs to name it, never raising."""
+    baked = str(baked or "").strip()
+    baked = baked if try_parse(baked) is not None else ""
+    report: dict = {}
     try:
-        return stepping_stone(running, below=below, channel=channel, exclude=exclude), ""
+        stone = stepping_stone(running, below=below, channel=channel, exclude=exclude, baked=baked, report=report)
     except release_source.ReleaseSourceError as exc:
-        return None, str(exc)
+        return Stone(None, str(exc), baked=baked)
     except Exception as exc:  # the advice must never take the refusal down with it
-        return None, f"{type(exc).__name__}: {exc}"
+        return Stone(None, f"{type(exc).__name__}: {exc}", baked=baked)
+    held: List[str] = report.get("held") or []
+    return Stone(
+        stone,
+        held="" if stone else _lowest(held),
+        baked=baked,
+        unverified=report.get("floor", "") if stone and not baked else "",
+    )

@@ -8,10 +8,10 @@ asks each as a short question whose default is the recommended answer. Anything
 else (a script, the resident pair, an Operations panel apply, ``--json``) is never
 asked and keeps the WARN with its advice. A skipped question changes nothing.
 
-An answer that sets a value is written to the secrets file in place, like the
-stamp repair: only that line changes (added at the end when it is missing), the
-file keeps its owner, mode and line endings, and it is never copied, so no second
-copy of the secrets outlives their rotation.
+An answer that sets a value is written to the secrets file like the stamp
+repair: only that line changes (added at the end when it is missing), through a
+new 0600 file renamed over it with its owner and line endings, and it is never
+copied, so no second copy of the secrets outlives their rotation.
 """
 
 from __future__ import annotations
@@ -209,8 +209,15 @@ def ask_update_policy(current: str, *, path_lists: bool = False, reader=None, st
 
     ``path_lists`` adds the image-only policies, which only DjangoLux and a resident pair new enough
     to read them understand (``update_policy.PATH_LIST_DJANGOLUX`` / ``PATH_LIST_COMPOSER``).
-    The value names answer too."""
+    The value names answer too, a list in any order, case or spacing (``Composer, image``)."""
     from . import update_policy
+
+    raw_reader = _reader(reader)
+
+    def named(prompt: str) -> str:
+        answer = str(raw_reader(prompt)).strip()
+        policy, valid = update_policy.normalize(answer)
+        return policy if answer and valid else answer
 
     values = [(update_policy.ALL, "all: DjangoLux inline updates, application image and Composer updates")]
     if path_lists:
@@ -232,7 +239,7 @@ def ask_update_policy(current: str, *, path_lists: bool = False, reader=None, st
         default,
         intro=["Checks, rollbacks and your own './start.sh update' stay allowed whatever you choose."],
         aliases={value: key for key, value in by_key.items()},
-        reader=reader,
+        reader=named,
         stream=stream,
     )
     return by_key.get(choice) if choice else None
@@ -409,11 +416,13 @@ def next_step(entry: Mapping[str, Any], *, ran: bool, manual: str = "") -> str:
     --fix`` for a finding it left goes in a circle: the repair ran and did not
     clear it, or there is none for this form of it. The step by hand is named
     instead: the finding's own ``manual``, or its repair's, or the doc section.
-    A finding whose only advice is ``check`` gets its step by hand too.
+    A finding whose only advice is ``check`` gets its step by hand too, and so
+    does one whose own step by hand ends in the command (edit, then restart).
     """
     command = next_command(entry)
-    manual = str(entry.get("manual") or manual or "")
-    if command == "./start.sh check" and manual:
+    own = str(entry.get("manual") or "")
+    manual = own or manual or ""
+    if manual and (command == "./start.sh check" or (own and command in own)):
         return manual
     if not ran or command != _REPAIR:
         return command

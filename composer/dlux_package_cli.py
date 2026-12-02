@@ -121,7 +121,7 @@ def parse_dlux_update_args(argv, *, action="update"):
 AVAILABILITY_FILENAME = "package-available.json"
 
 
-def stack_schema_way_out(message: str, runtime, *, channel=None) -> str:
+def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None) -> str:
     """A stack schema refusal (``message``) rewritten to name the real way out, or ``""``.
 
     The release source refuses a release whose stack schema floor the stack is
@@ -129,7 +129,9 @@ def stack_schema_way_out(message: str, runtime, *, channel=None) -> str:
     turn needs a newer DjangoLux. This names what breaks the circle, worked out
     from the release data: the newest release the stack still takes inline,
     then ``check --fix``, then a project image for what no inline release
-    reaches (break-it finding #1).
+    reaches (break-it finding #1). ``baked`` (``() -> str``) reads the DjangoLux
+    the project image bakes, so no release it is too old for is named; without
+    it no release is held back for its image floor.
     """
     from . import dlux_upgrade_path as path
 
@@ -146,10 +148,16 @@ def stack_schema_way_out(message: str, runtime, *, channel=None) -> str:
         exclude = runtime.quarantined_versions()
     except Exception:
         exclude = []
-    stone, error = path.find_stone(running, below=refusal["version"], channel=channel, exclude=exclude)
+    try:
+        baked_version = baked() if baked else ""
+    except Exception:
+        baked_version = ""
+    found = path.find_stone(
+        running, below=refusal["version"], channel=channel, exclude=exclude, baked=baked_version,
+    )
     return refusal["summary"] + " " + path.update_way_out(
         refused=refusal["version"], needed=refusal["floor"], stamp=refusal["stamp"],
-        running=running, stone=stone, index_error=error,
+        running=running, **found._asdict(),
     )
 
 
@@ -210,7 +218,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
             target_version, channel=channel, exclude=() if target_version else quarantined,
         )
     except Exception as exc:
-        return {
+        payload = {
             "checked_at": _utc_now(),
             "available": False,
             "version": "",
@@ -224,6 +232,14 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
             "error": " ".join(part for part in (str(exc), policy_error) if part),
             "quarantined": quarantined,
         }
+        # DjangoLux 1.17.1 and later word a known refusal from these and drop
+        # it once it no longer holds; older releases read only `error`.
+        code = getattr(exc, "code", "")
+        params = getattr(exc, "params", None)
+        if code and isinstance(params, dict):
+            payload["error_code"] = code
+            payload["error_params"] = dict(params)
+        return payload
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
         reason = stack_schema_way_out(reason, runtime, channel=channel) or reason
@@ -577,7 +593,8 @@ def _dry_run(args, runtime, staged) -> int:
                 args.version, channel=_resolved_channel(runtime), **extra,
             )
     except Exception as exc:
-        print(f"✖ {stack_schema_way_out(str(exc), runtime) or exc}", file=sys.stderr)
+        print(f"✖ {stack_schema_way_out(str(exc), runtime, baked=_baked_version_probe(args)) or exc}",
+              file=sys.stderr)
         return 1
     held = "" if args.retry_quarantined else quarantine_message(runtime, candidate.version)
     if held:
@@ -628,7 +645,9 @@ def run_dlux_update(args, argv=None) -> int:
 
     if not result.ok and not result.critical:
         # The status file is what DjangoLux shows for a panel-started update.
-        result.message = stack_schema_way_out(result.message, runtime) or result.message
+        result.message = stack_schema_way_out(
+            result.message, runtime, baked=_baked_version_probe(args),
+        ) or result.message
     _publish(args.status_file, result)
 
     if result.ok:

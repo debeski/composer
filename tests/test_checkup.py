@@ -155,6 +155,30 @@ class CheckupCheckTests(unittest.TestCase):
             result = self.launcher._check_executor_secret_access(Path('.secrets/.env'))
         self.assertEqual(result['level'], WARN)
 
+    def test_a_never_started_stack_does_not_warn_about_executor_access(self):
+        self.launcher.services = ['composer-executor']
+        for ps in ('', '{"Service":"composer-executor","Name":"x","State":"created"}'):
+            def compose(args, timeout=None, ps=ps):
+                if args[0] == 'exec':
+                    return False, '', 'service "composer-executor" is not running'
+                return True, ps, ''
+            with patch.object(self.launcher, 'run_docker_compose', side_effect=compose):
+                result = self.launcher._check_executor_secret_access(Path('.secrets/.env'))
+            self.assertEqual(result['level'], OK, ps)
+            self.assertIn('has not started yet', result['message'])
+
+    def test_a_started_stack_still_warns_when_the_executor_is_down(self):
+        self.launcher.services = ['composer-executor']
+        ps = '{"Service":"web","Name":"w","State":"running"}\n{"Service":"composer-executor","Name":"x","State":"exited"}'
+
+        def compose(args, timeout=None):
+            if args[0] == 'exec':
+                return False, '', 'not running'
+            return True, ps, ''
+        with patch.object(self.launcher, 'run_docker_compose', side_effect=compose):
+            result = self.launcher._check_executor_secret_access(Path('.secrets/.env'))
+        self.assertEqual(result['level'], WARN)
+
     def test_resident_check_uses_its_own_access_without_docker_exec(self):
         self.launcher.resident_check = True
         self.launcher.services = ['composer-executor']

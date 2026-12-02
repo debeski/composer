@@ -255,6 +255,24 @@ class ImageFloorTests(_Project):
         self.assertEqual(self._check((1, 17, 0))["level"], OK)
         self.assertIsNone(self._check(None))
 
+    def test_an_inline_prerelease_is_named_as_it_runs(self):
+        self.launcher.services = ["web"]
+        self.schema_5_project()
+        active = '{"source": "volume", "version": "1.17.0b3"}'
+        with _in(self.root), patch.object(self.launcher, "run_docker_compose", return_value=(True, active, "")):
+            running = self.launcher._running_dlux_version()
+            result = self.launcher._check_image_floor()
+        self.assertEqual(running, (1, 17, 0))
+        self.assertEqual(result["level"], OK)
+        self.assertIn("DjangoLux 1.17.0b3 has", result["message"])
+        self.assertNotIn("1.17.0 has", result["message"])
+
+    def test_a_prerelease_below_the_floor_is_named_as_it_runs(self):
+        from composer.agent_installer import parse_dlux_version
+
+        result = self._check(parse_dlux_version("dlux 1.15.1rc2"))
+        self.assertIn("runs DjangoLux 1.15.1rc2", result["message"])
+
     def test_task_worker_makes_no_claim_on_an_image_without_dlux_worker(self):
         self.launcher.services = ["web", "worker"]
         with patch.object(self.launcher, "_running_dlux_version", return_value=(1, 15, 1)):
@@ -365,7 +383,7 @@ class CircularAdviceTests(unittest.TestCase):
     """R2-021: "Still needs you" sent the operator back to `check --fix` for what it cannot repair."""
 
     PROXY = {"level": FAIL, "name": "docker-proxy", "message": "accepts writes",
-             "fix": "Run 'composer check --fix'. A proxy outside the block must be edited by hand.",
+             "fix": "Run './start.sh check --fix'. A proxy outside the block must be edited by hand.",
              "manual": "remove docker-socket-proxy by hand"}
 
     def test_after_a_run_the_step_by_hand_is_named(self):
@@ -374,7 +392,7 @@ class CircularAdviceTests(unittest.TestCase):
 
     def test_a_finding_without_its_own_step_points_at_the_doc(self):
         entry = {"level": WARN, "name": "redis-persistence", "message": "aof",
-                 "fix": "Run 'composer check --fix'."}
+                 "fix": "Run './start.sh check --fix'."}
         step = dict(guidance.summary([entry], [], [])["still"])["redis-persistence"]
         self.assertIn("docs/check.md", step)
         self.assertNotIn("./start.sh check --fix", step)
@@ -594,7 +612,7 @@ class UpdatePolicyWordingTests(unittest.TestCase):
         from composer.checkup import policy_readers
 
         self.assertEqual(policy_readers(["web", "celery", "composer-agent", "composer-executor"]),
-                         "web, composer-agent and composer-executor")
+                         "web, celery, composer-agent and composer-executor")
         self.assertEqual(policy_readers(["web", "worker", "composer-agent", "composer-executor"]),
                          "web, worker, composer-agent and composer-executor")
 

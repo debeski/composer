@@ -485,7 +485,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn("passes the SMTP relay's settings to smtp-relay only", result["message"])
         self.assertIn("SMTP_RELAY_TLS_VERIFY and SMTP_RELAY_CA_FILE in the secrets file do not reach the relay",
                       result["message"])
-        self.assertIn("composer check --fix", result["fix"])
+        self.assertIn("./start.sh check --fix", result["fix"])
 
     def test_missing_certificate_lines_alone_are_a_fixable_warning(self):
         result = self._check(MAIL_ONLY)

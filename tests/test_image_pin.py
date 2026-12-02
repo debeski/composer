@@ -746,6 +746,26 @@ class AgentUpdateSmokeTests(unittest.TestCase):
         self.assertIn("nothing to pin", out.getvalue())
 
 
+class PinWriteRefusalTests(unittest.TestCase):
+    """`agent update` in a folder it cannot write refused with an OSError traceback (image_pin.write_lock)."""
+
+    def test_an_unwritable_folder_is_a_clean_refusal(self):
+        import errno
+
+        from composer.launcher import DockerComposeLauncher
+
+        launcher = DockerComposeLauncher()
+        launcher.pin_resident = {}
+        error = OSError(errno.EROFS, "Read-only file system", ".composer-image")
+        with patch("composer.image_pin.update_pin", side_effect=error), \
+             patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": ""}):
+            ok, moved, detail = launcher.pin_resident_pair()
+        self.assertFalse(ok)
+        self.assertFalse(moved)
+        self.assertIn("could not write .composer-image (Read-only file system)", detail)
+        self.assertIn("./start.sh agent update", detail)
+
+
 class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
     """The 1.11.0b1 live proof (N-2): the pair went 1.11.0b1 -> 1.10.4 on `agent update` and `./start.sh update`.
 
@@ -900,8 +920,11 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
     def test_a_start_with_an_explicit_composer_image_behaves_as_before(self):
         calls, _, commands = self._start(tag_version="1.10.4", env={"COMPOSER_SELF_IMAGE": "mirror/composer:1.10.4"})
         self.assertEqual(calls, [["up", "-d"]])
-        # Only the interrupted-recreate listing (R2-028); no resident version is read.
-        self.assertEqual([argv for argv in commands if argv[:3] != ["docker", "ps", "-a"]], [])
+        # Only the interrupted-recreate and orphan listings (R2-028, E28); no resident version is read.
+        orphan_read = ["--profile", "*", "config", "--format", "json"]
+        self.assertEqual(
+            [argv for argv in commands if argv[:3] != ["docker", "ps", "-a"] and argv[-5:] != orphan_read], []
+        )
 
     def test_a_start_on_the_image_the_pair_already_runs_reads_no_versions(self):
         calls, _, commands = self._start(tag_version="1.10.4", tag_id="sha256:running")
