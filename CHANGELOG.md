@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The Update-Policy Question Reads Any Spelling Of A List**: `guidance.ask_update_policy` reads an answer through `update_policy.normalize`, so a list in any order, case or spacing (`composer, image`, `Image,Composer`) answers the offered `image,composer`, and `inline,image,composer` answers `all`. An item that is empty, unknown or not offered is still refused (DjangoLux ledger E29).
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
