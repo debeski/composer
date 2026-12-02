@@ -221,6 +221,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_relay_env_repair(launcher))
     repairs.extend(_update_policy_repair(launcher))
     repairs.extend(_admin_pass_repair(launcher))
+    repairs.extend(_celery_env_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
     repairs.extend(_worker_repair(launcher))
     repairs.extend(_celery_repair(launcher))
@@ -337,6 +338,25 @@ def _admin_pass_repair(launcher):
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": "ADMIN_PASS is passed with no default, as DjangoLux's scaffold passes it; the secrets file is not "
                 "read or changed.",
+    }]
+
+
+def _celery_env_repair(launcher):
+    """The old scaffold's CELERY_* lines no service reads, which `check --fix` removes."""
+    from . import celery_env
+
+    try:
+        outcome = celery_env.preview(".", launcher._maintenance_compose_files())
+    except Exception as exc:
+        return [{"name": "celery-env", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "celery-env",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "No service runs Celery; a settings file that still reads these keys falls back to the same values.",
     }]
 
 
