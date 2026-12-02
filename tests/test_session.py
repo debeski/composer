@@ -1,3 +1,4 @@
+import io
 import os
 import signal
 import subprocess
@@ -200,13 +201,20 @@ class DetachedChildTests(unittest.TestCase):
         self.assertTrue(err)
 
 
+class TerminalBuffer(io.StringIO):
+    """A captured stdout that says it is a terminal, so frames repaint in place."""
+
+    def isatty(self):
+        return True
+
+
 class DetachedRenderingTests(unittest.TestCase):
     def tearDown(self):
         session._reset_for_tests()
 
     def test_progress_lines_drop_cursor_control_when_detached(self):
         launcher = DockerComposeLauncher()
-        with patch("builtins.print") as printer:
+        with patch("sys.stdout", new=TerminalBuffer()), patch("builtins.print") as printer:
             launcher.print_progress_line("pull", "downloading")
         self.assertIn("\033[2K", printer.call_args.args[0])
 
@@ -232,7 +240,8 @@ class DetachedRenderingTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.resolve_active_compose_files()
         calls = []
-        with patch("builtins.print", side_effect=lambda *a, **k: calls.append((a, k))):
+        with patch("sys.stdout", new=TerminalBuffer()), \
+                patch("builtins.print", side_effect=lambda *a, **k: calls.append((a, k))):
             launcher.render("Refused: nothing changed.")
 
         last_args, last_kwargs = calls[-1]
@@ -247,9 +256,8 @@ class DetachedRenderingTests(unittest.TestCase):
 
         launcher = DockerComposeLauncher()
         launcher.resolve_active_compose_files()
-        out = io.StringIO()
-        with redirect_stdout(out), patch.object(session, "terminal_detached", return_value=False), \
-                patch("composer.rendering.terminal_detached", return_value=False):
+        out = TerminalBuffer()
+        with redirect_stdout(out):
             launcher.render()
             launcher.render("Failed to start containers\n\n  The edge proxy (caddy) is running: visitors get the "
                             "maintenance page whenever web cannot answer.")
@@ -259,11 +267,31 @@ class DetachedRenderingTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.resolve_active_compose_files()
         calls = []
-        with patch("builtins.print", side_effect=lambda *a, **k: calls.append((a, k))):
+        with patch("sys.stdout", new=TerminalBuffer()), \
+                patch("builtins.print", side_effect=lambda *a, **k: calls.append((a, k))):
             launcher.render()
 
         self.assertEqual(calls[-1][1].get("end"), "")
         self.assertGreater(launcher.last_render_line_count, 0)
+
+    def test_output_to_a_file_or_pipe_carries_no_redraw(self):
+        # 1.17.0b2 acceptance F2: a captured log kept ESC[2K and carriage returns.
+        from contextlib import redirect_stdout
+
+        launcher = DockerComposeLauncher()
+        launcher.resolve_active_compose_files()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            launcher.render()
+            launcher.emit_status("Pull", "downloading")
+            launcher.emit_status("Pull", "extracting")
+            launcher.finish_progress_line()
+            launcher.render("Refused: nothing changed.")
+        text = out.getvalue()
+        self.assertNotIn("\033[", text)
+        self.assertNotIn("\r", text)
+        self.assertIn("   [Pull] downloading\n   [Pull] extracting\n", text)
+        self.assertTrue(text.endswith("Refused: nothing changed.\n"), repr(text[-60:]))
 
 
 class StdoutOrderTests(unittest.TestCase):

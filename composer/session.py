@@ -23,6 +23,18 @@ def terminal_detached() -> bool:
     return _detached
 
 
+def plain_output() -> bool:
+    """True when stdout cannot be repainted: the terminal went away, or stdout is
+    a file or a pipe. Progress and frames are then appended as plain lines, with
+    no ``ESC[2K`` erase, cursor move or carriage-return redraw."""
+    if _detached:
+        return True
+    try:
+        return not sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return True
+
+
 def detach_log_path() -> Optional[str]:
     return _detach_log
 

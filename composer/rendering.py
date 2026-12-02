@@ -13,7 +13,7 @@ from .constants import (
     SERVICE_UPDATING,
 )
 from .service_selection import scoped_service_list
-from .session import terminal_detached
+from .session import plain_output
 
 
 RULE = "━" * 49
@@ -105,7 +105,7 @@ class RenderingMixin:
             else:
                 lines.append("")
 
-        if terminal_detached():
+        if plain_output():
             # No terminal to repaint: append a plain frame to the log instead.
             self.last_render_line_count = 0
             for line in lines:
