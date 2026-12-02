@@ -937,3 +937,4 @@ def run_watch(args) -> int:
                 return exit_code
         elif args.once:
             return 0
+        time.sleep(runtime.interval)
