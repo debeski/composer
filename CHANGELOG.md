@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **No Executor-Access WARN Before The First Start**: on a stack that has never started (no container, or only created ones), `check` reports `secrets` OK with a note that deployment-executor access is checked after the first `./start.sh`, instead of "deployment-executor access could not be verified" (`CheckupMixin._stack_never_started`). A started stack whose executor is down still WARNs (DjangoLux 1.17.1 scope, N2).
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
