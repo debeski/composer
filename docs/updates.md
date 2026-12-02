@@ -41,8 +41,10 @@ empty item, or `all` / `none` inside a list. A list's order, case and spaces do 
 matter (`Composer, Image` is `image,composer`), and naming all three paths is `all`.
 A refused request is answered like a failed one, with exit code 2 and a message
 naming the policy, so DjangoLux leaves maintenance and shows why. The pair reads the
-policy from its own Compose `environment`, which `web` cannot change, so it refuses
-even a request a compromised `web` wrote straight onto the runtime volume. The agent
+policy from its own Compose `environment`, which neither `web` nor `worker` can
+change, so it refuses even a request a compromised `worker` wrote straight onto the
+runtime volume (`web` mounts that volume read-only; `worker` mounts it read-write for
+DjangoLux's state writes). The agent
 reports the policy it enforces as `update_policy` in `agent-status.json`, in its
 canonical form, and DjangoLux warns when that differs from its own.
 
