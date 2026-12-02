@@ -88,6 +88,7 @@ class ComposerAgent:
         self.client = self._build_client(self.control_url)
         self.stop_event = threading.Event()
         self.poll_thread: Optional[threading.Thread] = None
+        self.relay_thread: Optional[threading.Thread] = None
         self._outbox_backoff = 0.0
         self._outbox_retry_at = 0.0
 
@@ -760,6 +761,26 @@ class ComposerAgent:
             )
         self._relay.answer()
 
+    def start_relay(self):
+        """Answer the relay from its own thread, so no check or update holds it.
+
+        The loop's PyPI attestation and registry checks, and an update it runs,
+        can each take minutes (S4: the first package check after start-up held
+        relay requests for about five). ``--once`` answers inline instead.
+        """
+        if self.args.once or (self.relay_thread and self.relay_thread.is_alive()):
+            return
+        self.relay_thread = threading.Thread(target=self._serve_relay, name="composer-relay", daemon=True)
+        self.relay_thread.start()
+
+    def _serve_relay(self):
+        while not self.stop_event.is_set():
+            try:
+                self.process_relay()
+            except Exception as exc:  # noqa: BLE001 - the relay thread must outlive a fault
+                print(f"⚠ relay failed: {type(exc).__name__}", flush=True)
+            self.stop_event.wait(max(1.0, float(self.args.interval)))
+
     def maybe_publish_maintenance_page(self) -> None:
         if time.monotonic() >= getattr(self, "_next_page_check", 0.0):
             self.publish_maintenance_page()
@@ -769,7 +790,8 @@ class ComposerAgent:
         self.watch.apply_check_policy()
         self.watch.maybe_answer_check_request()
         self.watch.maybe_answer_ops_request()
-        self.process_relay()
+        if self.relay_thread is None:
+            self.process_relay()
         self.watch.maybe_check_availability()
         self.watch.maybe_check_package_availability()
         self.process_enroll_request()
@@ -810,6 +832,7 @@ class ComposerAgent:
                         self.store.enqueue_command(validate_command(command))
             except (ControlPlaneError, ProtocolError, ValueError) as exc:
                 self.store.set_meta("last_connection_error", redact_text(exc))
+        self.start_relay()
         self.publish_maintenance_page()
         self.start_poller()
         print(
@@ -818,17 +841,19 @@ class ComposerAgent:
             flush=True,
         )
         try:
-            while True:
+            while not self.stop_event.is_set():
                 self.run_once()
                 if self.args.once:
                     return 0
                 self.stop_event.wait(max(1.0, float(self.args.interval)))
+            return 0
         except KeyboardInterrupt:
             return 130
         finally:
             self.stop_event.set()
-            if self.poll_thread:
-                self.poll_thread.join(timeout=2)
+            for thread in (self.poll_thread, self.relay_thread):
+                if thread:
+                    thread.join(timeout=2)
 
 
 def run_agent(args) -> int:

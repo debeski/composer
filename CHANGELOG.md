@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1b2
+
+- **Relay Off The Agent Loop (S4)**: R2-075 moved only Operations off the loop; `ComposerAgent.run_once` still answered the relay between `maybe_answer_check_request` and `maybe_check_availability` / `maybe_check_package_availability`, and the first package check after start-up (`next_package_check = 0`, PyPI index, probes, `verify_attestation` up to 120 s, wheel download) held relay requests for about five minutes on an acceptance run; a forced check request or an agent-run update did the same. `ComposerAgent.start_relay` now answers the relay from its own `composer-relay` thread, started first in `run()` on the `--interval` cadence and surviving a fault; `run_once` answers inline only under `--once`. The loop ends when `stop_event` is set, and `run()` joins both threads. Regression test `test_a_slow_attestation_check_at_start_up_does_not_hold_the_relay` blocks `verify_attestation` and asserts a relay request is answered meanwhile.
+
 ## v1.12.1b1
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).
