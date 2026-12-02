@@ -447,7 +447,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **`--fix`:** after the plan is confirmed (or `-y`), stops each one, sets its
   restart policy to `no` and removes it with `docker rm` (no `-v`: volumes are
   kept). A container that does not stop is left. `./start.sh` only warns about them
-  ([Before `up`](deploying.md#before-up)).
+  ([Before `up`](deploying.md#before-up)); an unscoped `./start.sh --down` (or
+  `stop`) removes them the same way after `docker compose down`
+  ([`stop`](commands.md#stop)).
 
 #### `dlux-updater-executor`
 

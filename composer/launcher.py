@@ -1043,6 +1043,30 @@ class DockerComposeLauncher(
         self.append_console(text)
         return [entry["name"] for entry in orphans]
 
+    def remove_orphan_containers_on_down(self) -> List[str]:
+        """Remove the project's containers no Compose file defines, after an unscoped down (E28).
+
+        `docker compose down` removes only the services its files define, so a
+        retired service's container outlived `--down`. Detection is
+        `orphan_containers`' (one-off `run` containers and the resident pair are
+        never counted), not Compose's `--remove-orphans`, which has neither
+        exclusion. Volumes are kept (no `-v`), whatever `-v` asked of `down`.
+        Returns the removed names.
+        """
+        found = self._find_orphan_containers()
+        if not found or not found["orphans"]:
+            return []
+        removed, failed = orphan_containers.remove(self.run_command, found["orphans"])
+        if removed:
+            text = "Removed containers no Compose file defines any more (volumes kept): " + ", ".join(removed)
+            print(f"   {text}", flush=True)
+            self.append_console(text)
+        if failed:
+            text = "Could not remove containers no Compose file defines any more: " + "; ".join(failed)
+            print(f"⚠ {text}", flush=True)
+            self.append_console(text)
+        return removed
+
     def leave_out_ocr_without_engine(self) -> List[str]:
         """Leave out an OCR service whose image has no OCR engine, and stop it (R2-057).
 
@@ -1359,6 +1383,8 @@ class DockerComposeLauncher(
                 if not ok:
                     print(f"✖ Failed to stop containers:\n  {err.strip()}")
                     sys.exit(1)
+                if not self.down_services:
+                    self.remove_orphan_containers_on_down()
                 if self.purge:
                     cache_ok, cache_err = self.prune_build_cache()
                     if not cache_ok:
