@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Stepping Stone Honours The Image Floor**: `dlux_upgrade_path.stepping_stone` skips a release whose `requires.baked_image` the project image's baked DjangoLux misses (`dlux_package_update.image_floor_problem`, new `manifest_floor`), so `check`, `check --fix` and the `dlux update` refusal no longer advise a `dlux update --version` that refuses with "needs a project image with DjangoLux … or later" (CRM gov ledger E3b: image baking 1.11.0, 1.15.5 needing 1.15.0b1). `find_stone` returns a `Stone` (stone, index error, lowest held image floor, baked version, unchecked stone floor); when every candidate is held back, `media_way_out` / `update_way_out` advise the image step on the higher of the schema step's DjangoLux and that floor. The baked version is read as the supervisor reads it (`BAKED_VERSION_SCRIPT`; `CheckupMixin._baked_dlux_release`, `_baked_version_probe` for `dlux update`); when it cannot be read the stone is still named, with its image floor marked unchecked.
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
