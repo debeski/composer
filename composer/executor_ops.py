@@ -422,6 +422,17 @@ def _read_image_digests(operation_id: str, image: str) -> Dict:
     return result
 
 
+def _read_image_baked_dlux(operation_id: str, image: str) -> Dict:
+    from .dlux_package_cli import read_baked_dlux
+
+    if image not in _readable_images() and image not in _compose_images():
+        return proto.build_result(operation_id, "rejected", exit_code=2,
+                                  detail="That image is not one this deployment checks for updates.")
+    result = proto.build_result(operation_id, "succeeded")
+    result["baked_dlux_version"] = read_baked_dlux(image)[:64]
+    return result
+
+
 #: Executor ops the deployment update policy can refuse, and what each one is.
 #: The executor is the Docker authority, so it refuses on its own reading of the
 #: policy even when the agent asking it has been compromised.
@@ -446,6 +457,8 @@ def default_operation_handler(request: Dict) -> Dict:
     payload = request.get("payload", {})
     if op == "image_digests":
         return _read_image_digests(operation_id, payload["image"])
+    if op == "image_baked_dlux":
+        return _read_image_baked_dlux(operation_id, payload["image"])
     if op in ("deployment_check", "services_state", "logs_tail"):
         runtime = _compose_runtime(payload)
         if runtime is None:

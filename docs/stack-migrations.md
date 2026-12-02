@@ -181,7 +181,11 @@ A stepping stone must also run on the project image: a release whose
 `requires.baked_image` the image's baked DjangoLux misses is refused by `dlux update`
 ("needs a project image with DjangoLux … or later"), so it is never named. Composer
 reads the baked DjangoLux as the supervisor does (`DLUX_BAKED_VERSION`, else the
-image's package). When every candidate is held back that way, as on an image baking
+image's package). `dlux update` and `dlux check` read it in a fresh `web` container;
+the resident agent's check for the Updates card and Operations panel reads the
+project image the resident block names (`WEB_IMAGE`) in a throwaway container with no
+network, falling back to its baked-version label where Docker refuses to run one, and
+in an executor deployment asks `composer-executor` for it (`image_baked_dlux`). When every candidate is held back that way, as on an image baking
 DjangoLux 1.11.0 where the 1.15 releases need 1.15.0b1, the advice is the image step
 instead: put the project image on the higher of the schema step's DjangoLux and the
 lowest such floor, deploy, then `check --fix`. When the baked DjangoLux cannot be

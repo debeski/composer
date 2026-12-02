@@ -57,7 +57,7 @@ class FakeCompose:
 
 class ProtocolTests(unittest.TestCase):
     def test_the_reads_are_executor_ops(self):
-        self.assertEqual(proto.READ_OPS, {"services_state", "logs_tail", "image_digests"})
+        self.assertEqual(proto.READ_OPS, {"services_state", "logs_tail", "image_digests", "image_baked_dlux"})
         self.assertTrue(proto.READ_OPS <= proto.EXECUTOR_OPS)
 
     def test_logs_tail_needs_bounded_lines_and_a_service_name(self):
@@ -82,6 +82,13 @@ class ProtocolTests(unittest.TestCase):
                     {"image": "app", "format": "{{json .Config.Env}}"}):
             with self.assertRaises(proto.ProtocolError, msg=bad):
                 proto.validate_executor_request(_request("image_digests", bad))
+
+    def test_image_baked_dlux_takes_one_image_reference_only(self):
+        ok = proto.validate_executor_request(_request("image_baked_dlux", {"image": "acme/app:latest"}))
+        self.assertEqual(ok["payload"], {"image": "acme/app:latest"})
+        for bad in ({"image": "--all"}, {"image": ""}, {"image": "app", "script": "import os"}):
+            with self.assertRaises(proto.ProtocolError, msg=bad):
+                proto.validate_executor_request(_request("image_baked_dlux", bad))
 
     def test_services_state_takes_only_the_compose_target(self):
         with self.assertRaises(proto.ProtocolError):
@@ -180,6 +187,16 @@ class ExecutorHandlerTests(unittest.TestCase):
         self.assertEqual(allowed["repo_digests"], ["acme/app@sha256:" + "a" * 64])
         self.assertEqual(refused["state"], "rejected")
         docker.assert_called_once_with("acme/app:latest")
+
+    def test_image_baked_dlux_only_for_the_images_the_deployment_checks(self):
+        with patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}), \
+                patch("composer.watcher._compose_check_images", return_value=[]), \
+                patch("composer.dlux_package_cli.read_baked_dlux", return_value="1.15.0") as read:
+            allowed = self._handle("image_baked_dlux", {"image": "acme/app:latest"})
+            refused = self._handle("image_baked_dlux", {"image": "postgres:17"})
+        self.assertEqual((allowed["state"], allowed["baked_dlux_version"]), ("succeeded", "1.15.0"))
+        self.assertEqual(refused["state"], "rejected")
+        read.assert_called_once_with("acme/app:latest")
 
     def test_a_compose_file_outside_the_project_is_refused(self):
         result = self._handle("services_state", {"file": "other.yml"})

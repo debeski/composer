@@ -262,7 +262,7 @@ def _run_watch_loop(watch, op_lease, stop_event) -> None:
 
     Serializes with socket ops on the shared ``op_lease``. Availability checks are
     NOT run here: the agent runs them, asking this executor only for the local
-    digest (``image_digests``). Neither is the inline *package* trigger: staging a release means
+    digest (``image_digests``) and the baked DjangoLux (``image_baked_dlux``). Neither is the inline *package* trigger: staging a release means
     reaching PyPI, and this service sits on an internal network by design. The
     agent owns that trigger and sends the swap back as a `dlux_package_apply`
     socket op, which lands on the same lease through the ops handler. A single

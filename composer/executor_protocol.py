@@ -37,7 +37,7 @@ _LENGTH_PREFIX_BYTES = 4
 # The reads the agent needs from Docker. They return only the fields the agent
 # uses, so the agent needs no Docker API of its own: a container inspect would
 # hand it every service's environment. They do not wait on the write lease.
-READ_OPS = frozenset({"services_state", "logs_tail", "image_digests"})
+READ_OPS = frozenset({"services_state", "logs_tail", "image_digests", "image_baked_dlux"})
 
 EXECUTOR_OPS = frozenset(
     {"start", "stop", "restart", "recreate", "recovery_deploy", "dlux_package_apply", "dlux_package_rollback", "check_fix", "agent_update", "deployment_check"}
@@ -182,7 +182,7 @@ def validate_executor_request(value: Any) -> Dict[str, Any]:
         if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= LOG_LINES_MAX:
             raise ProtocolError(f"lines must be an integer from 1 to {LOG_LINES_MAX}.")
         payload = {**target, "service": service, "lines": lines}
-    elif op == "image_digests":
+    elif op in ("image_digests", "image_baked_dlux"):
         _require_payload_fields(payload, {"image"})
         image = payload.get("image")
         if not isinstance(image, str) or not _IMAGE_RE.fullmatch(image):
