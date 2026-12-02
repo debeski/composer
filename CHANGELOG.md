@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1b2
+
+- **`--down` Removes Orphan Containers (E28 follow-up)**: an unscoped `./start.sh --down` / `stop` / `down` now runs `DockerComposeLauncher.remove_orphan_containers_on_down` after `docker compose down`: `orphan_containers.find` (read against `--profile '*' config` without the runtime override) then `orphan_containers.remove` (stop, `--restart=no`, `docker rm` without `-v`, so volumes are kept even with `-v`), and prints the removed names; a failure is a warning and the stop still succeeds. One-off `run` containers and the resident pair are never counted, so Compose's `--remove-orphans` (which has neither exclusion) stays limited to `-p`/`--purge`. Scoped stops (`stop <service>`, `agent off`) and the resident pair's handling by `down` are unchanged.
+
 ## v1.12.1b1
 
 - **Finding Advice Names The Wrapper**: every `check` finding's `fix` text in `composer/checkup.py`, and the repair messages of `front_proxy`, `worker_migration`, `stack_schema`, `stack_layout`, `agent_installer` and `dlux_upgrade_path`, now say `./start.sh <command>` (`check --fix`, `check --stable`, `agent update`, `executor enable --apply`, `app-permissions revert`) where it said `composer <command>`, as most findings already did; `admin-pass-default` among them (testbed note N1).

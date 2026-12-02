@@ -336,7 +336,8 @@ descriptor.
   Compose file defines any more (a retired `docker-socket-proxy` or `celery` left
   behind when newer release files were copied in first) is named in a warning and
   left running. `up` removes nothing: `check --fix` removes it after showing its
-  plan ([`orphan-containers`](check.md#orphan-containers)). One-off `run`
+  plan ([`orphan-containers`](check.md#orphan-containers)), and an unscoped
+  `--down` removes it after the stack ([`stop`](commands.md#stop)). One-off `run`
   containers and the resident pair are never counted, and nothing is said when the
   Compose files or Docker cannot be read.
 - **OCR without its engine**: a service that runs `python -m dlux.ocr.serve` on an

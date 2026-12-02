@@ -1,6 +1,7 @@
 """Orphan containers (ledgers E16, E28): a retired service's container outlives newer files."""
 import io
 import json
+import sys
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -217,6 +218,87 @@ class UpWarningTests(_Launcher):
             with redirect_stdout(out):
                 self.assertEqual(self.launcher.warn_orphan_containers(), [])
             self.assertEqual(out.getvalue(), "")
+
+
+class DownTests(_Launcher):
+    """`--down` also removes the orphans `docker compose down` leaves behind (E28 follow-up)."""
+
+    ROWS = [
+        _row("a1", "web"), _row("c1", "celery"),
+        _row("r1", "migrate", oneoff="True", name="gov-migrate-run-1"),
+        _row("e1", "composer-executor"), _row("g1", "composer-agent"),
+    ]
+
+    def test_removes_orphans_only_keeping_volumes_and_names_them(self):
+        config = {"name": "gov", "services": {"web": {}}}
+        docker = self.wire(FakeDocker(self.ROWS, config=config))
+        out = io.StringIO()
+        with redirect_stdout(out), patch.object(self.launcher, "append_console") as console:
+            removed = self.launcher.remove_orphan_containers_on_down()
+        self.assertEqual(removed, ["gov-celery-1"])
+        self.assertEqual(docker.calls[1:], [
+            ["docker", "stop", "c1"], ["docker", "update", "--restart=no", "c1"], ["docker", "rm", "c1"],
+        ])
+        self.assertIn("gov-celery-1", out.getvalue())
+        self.assertIn("volumes kept", out.getvalue())
+        console.assert_called_once()
+
+    def test_nothing_is_removed_when_none_or_unreadable(self):
+        for docker in (FakeDocker([_row("a1", "web")]), FakeDocker(self.ROWS, ps_ok=False),
+                       FakeDocker(self.ROWS, compose_ok=False)):
+            self.wire(docker)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(self.launcher.remove_orphan_containers_on_down(), [])
+            self.assertEqual(out.getvalue(), "")
+            self.assertFalse([call for call in docker.calls if call[:2] != ["docker", "ps"]])
+
+    def test_a_failure_is_warned_and_does_not_fail_the_down(self):
+        self.wire(FakeDocker([_row("c1", "celery")], fail={"stop"}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.launcher.remove_orphan_containers_on_down(), [])
+        self.assertIn("Could not remove", out.getvalue())
+        self.assertIn("gov-celery-1 (stop: stop refused)", out.getvalue())
+
+    def _run(self, argv):
+        launcher = DockerComposeLauncher()
+        docker = FakeDocker([_row("c1", "celery")])
+        launcher.run_docker_compose = docker.compose
+        launcher.run_command = docker.command
+        out = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["composer", *argv]),
+            patch.object(launcher, "extract_config"),
+            patch.object(launcher, "discover_services", return_value=True),
+            patch.object(launcher, "take_project_lock"),
+            patch.object(launcher, "prune_build_cache", return_value=(True, "")),
+            patch.object(launcher, "down_containers", return_value=(True, "")) as down,
+            redirect_stdout(out),
+        ):
+            launcher.run()
+        down.assert_called_once()
+        return docker, out.getvalue()
+
+    def test_flat_down_and_stop_remove_them_after_compose_down(self):
+        for argv in (["--down"], ["stop"], ["down", "-v", "-y"]):
+            with self.subTest(argv=argv):
+                docker, out = self._run(argv)
+                self.assertIn(["docker", "rm", "c1"], docker.calls)
+                self.assertFalse(any("-v" in call for call in docker.calls))
+                self.assertIn("gov-celery-1", out)
+
+    def test_a_scoped_stop_leaves_them(self):
+        docker, out = self._run(["stop", "web"])
+        self.assertEqual(docker.calls, [])
+        self.assertNotIn("gov-celery-1", out)
+
+    def test_plain_down_does_not_pass_compose_remove_orphans(self):
+        launcher = DockerComposeLauncher()
+        launcher.configure_stop([])
+        with patch.object(launcher, "run_docker_compose", return_value=(True, "", "")) as run:
+            launcher.down_containers()
+        self.assertEqual(run.call_args.args[0], ["down"])
 
 
 if __name__ == "__main__":
