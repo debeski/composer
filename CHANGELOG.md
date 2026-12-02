@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **`agent update` Refuses Cleanly In A Folder It Cannot Write**: `DockerComposeLauncher.pin_resident_pair` also catches `OSError` from `image_pin.update_pin` (`write_lock` on a read-only or foreign-owned folder, EROFS in CI), so the run fails with exit 1 naming the file and the error and nothing pulled or recreated, instead of a traceback.
+- **CI Builds An Unpublished Candidate**: the `docker-build` job in `.github/workflows/ci.yml` sets the candidate's `release-manifest.json` version to `<version>+ci` before building, so a branch that still carries a published release's version (every fix branch until its release branch bumps it) is newer than the channel, and the smoke test's `agent update` step has nothing to pin. Without it, every PR cut after 1.12.0 was published failed with `EROFS` on `/workspace/.composer-image`. Release builds (`release.yml`) are unchanged.
 
 ## v1.12.0
 
