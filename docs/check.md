@@ -115,13 +115,13 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `admin-pass-default`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
    `orphan-containers`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
    finding whose service the run removed (`docker-socket-proxy`, `celery`), or an
-   `admin-pass-default` the run repaired, leaves the report, as from a fresh `check`,
+   `admin-pass-default` or deploy-folder `scaffold-drift` the run repaired, leaves the report, as from a fresh `check`,
    so the report and the summary say what stands now.
 
 The obsolete-services cleanup stops and removes only the detected obsolete
@@ -772,19 +772,41 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 #### `scaffold-drift`
 
 - **Checks:** what a stack walked forward by `check --fix` still lacks from the current
-  DjangoLux scaffold in the files `check --fix` does not write: the Dockerfile's
-  preparation of each writable app mount point (`chmod g+rwX`), `umask 0002` and
-  `python -m dlux.mount_access gate` in `entrypoint.sh`, a `manage.py` that resolves
+  DjangoLux scaffold. In the project's own files, judged only where a Dockerfile or
+  `entrypoint.sh` is in the project folder (not in a deploy folder of a pulled image):
+  the Dockerfile's preparation of each writable app mount point (`chmod g+rwX`),
+  `umask 0002`, `python -m dlux.mount_access gate` and `exec "$@"` in `entrypoint.sh`
+  (a bare `"$@"` runs the server as the shell's child), and a `manage.py` that resolves
   the active inline release (`dlux.updater.supervisor.resolve_release`, so a command
-  run outside the runtime supervisor uses the DjangoLux the site runs), and a `db`
-  service that merges the shared `x-environment` block (the database container then
-  receives the app's secrets). No finding without a Dockerfile or `entrypoint.sh` in the project
-  folder (a deploy folder of a pulled image).
+  run outside the runtime supervisor uses the DjangoLux the site runs). In the Compose
+  files, judged everywhere:
+  - a `db` service that merges the shared `x-environment` block (the database container
+    then receives the app's secrets);
+  - a `web` command whose shell (`sh`/`bash … -c '…'`) starts `gunicorn`, `uvicorn`,
+    `daphne`, `hypercorn` or `manage.py runserver` without `exec`, so a stop or a
+    supervisor restart signals the shell, not the server (the scaffold writes
+    `exec gunicorn …` and `exec python manage.py runserver …`);
+  - `CELERY_*` keys in `x-` blocks or a service's `environment` (every active Compose
+    file, `compose.dev.yml` with `-d`) while no service runs Celery (none named
+    `celery`, `celery-beat` or `beat`, and no `command`/`entrypoint` naming it). A
+    project-only `celery` kept beside `worker` keeps its keys.
 - **OK** none missing. **WARN** names each gap, an operator mount point the
-  Dockerfile does not prepare included (`/app/exports`).
+  Dockerfile does not prepare included (`/app/exports`), and each `CELERY_*` key with
+  where it is. No finding in a deploy folder with no Compose gap.
 - **Fix:** copy the missing lines from a fresh `python -m dlux startproject` by hand,
-  then rebuild the project image.
-- **`--fix`:** nothing: these are the project's own files.
+  then rebuild the project image; edit the Compose lines named by hand (`db` on its
+  own environment, `exec ` before the server, the `CELERY_*` lines once `settings.py`
+  no longer reads them).
+- **`--fix`:** removes only the old scaffold's `CELERY_BROKER_URL: "redis://redis:6379/2"`
+  and `CELERY_RESULT_BACKEND: "redis://redis:6379/3"` (`fix:celery-env`, module
+  `composer.celery_env`): an old `settings.py` reads them with
+  `os.getenv(<key>, <that same value>)`, so the app sees no change. A line in a block
+  that `db` or another service outside `web`, `worker` and `smtp-relay` merges is left
+  for the operator (removing it would recreate the database), as is any other key or
+  value. Lines and line endings are kept, the original is archived under
+  `.xclude/composer-check/<UTC>/celery-env/`, a read-only Compose file stops the repair
+  with nothing changed, and the services whose environment changed are recreated.
+  Everything else is the project's own files and is left alone.
 
 #### `celery`
 

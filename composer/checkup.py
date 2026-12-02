@@ -1326,6 +1326,40 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         return _result(OK, name, message + ".")
 
     _DB_MERGE = re.compile(r"^  db:[ \t]*(?:#.*)?$((?:\n(?:    .*|[ \t]*(?:#.*)?))*)", re.MULTILINE)
+    _WEB_SERVER = re.compile(
+        r"(?<![\w./-])(?:python[0-9.]*\s+(?:-m\s+)?)?(gunicorn|uvicorn|daphne|hypercorn|manage\.py\s+runserver)(?![\w.-])"
+    )
+    _SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\||\||\bthen\b|\belse\b|\bdo\b|\(|\{")
+    _SHELLS = ("sh", "bash", "dash", "ash", "zsh")
+
+    @classmethod
+    def _servers_without_exec(cls, command: Any) -> List[str]:
+        """The servers a shell in ``command`` starts as its child (no ``exec``), so a stop signal stops only the shell."""
+        import shlex
+
+        if isinstance(command, str):
+            try:
+                argv = shlex.split(command)
+            except ValueError:
+                return []
+        elif isinstance(command, list):
+            argv = [str(item) for item in command]
+        else:
+            return []
+        scripts = [
+            argv[index + 1] for index in range(1, len(argv) - 1)
+            if re.fullmatch(r"-[a-z]*c", argv[index]) and os.path.basename(argv[index - 1]) in cls._SHELLS
+        ]
+        found: List[str] = []
+        for script in scripts:
+            for match in cls._WEB_SERVER.finditer(script):
+                bounds = list(cls._SHELL_STATEMENT.finditer(script, 0, match.start()))
+                before = script[bounds[-1].end() if bounds else 0:match.start()]
+                if not re.fullmatch(r"\s*exec\s+(?:\w+=\S*\s+)*", before):
+                    name = re.sub(r"\s+", " ", match.group(1))
+                    if name not in found:
+                        found.append(name)
+        return found
 
     def _check_scaffold_drift(self) -> Optional[Dict[str, Any]]:
         """What a stack walked forward by ``check --fix`` still lacks from the current scaffold.
@@ -1333,10 +1367,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         ``check --fix`` repairs the Compose and proxy files; the project's
         Dockerfile and entrypoint are the operator's. These are the gaps that
         matter once the app image runs as a non-root uid, plus the database
-        receiving the app's shared environment. None when this is not a
-        DjangoLux project tree (no Dockerfile or entrypoint.sh here).
+        receiving the app's shared environment, ``CELERY_*`` keys nothing reads
+        once Celery is gone, and a ``web`` shell that starts its server without
+        ``exec``. The Compose gaps are judged in a deploy folder too; the source
+        gaps only where a Dockerfile or entrypoint.sh is present. None when
+        neither has anything to say.
         """
+        from . import celery_env
+
         gaps: List[str] = []
+        compose_gaps: List[str] = []
+        manual: List[str] = []
         dockerfile, entrypoint, manage = Path("Dockerfile"), Path("entrypoint.sh"), Path("manage.py")
         try:
             docker_text = dockerfile.read_text(encoding="utf-8", errors="replace") if dockerfile.is_file() else ""
@@ -1344,16 +1385,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             manage_text = manage.read_text(encoding="utf-8", errors="replace") if manage.is_file() else ""
         except OSError:
             return None
-        if not docker_text and not entry_text:
-            return None
+        source = bool(docker_text or entry_text)
         if "execute_from_command_line" in manage_text and "resolve_release" not in manage_text:
             gaps.append(
                 "manage.py does not resolve the active inline release (dlux.updater.supervisor.resolve_release), so "
                 "a command run outside the runtime supervisor (an operator's collectstatic, for example) uses the "
                 "image's DjangoLux instead of the one the site runs"
             )
+        config = self.compose_config_json() or {}
         if docker_text:
-            config = self.compose_config_json() or {}
             mounts = sorted({
                 str(volume.get("target"))
                 for service in app_permissions.app_services(config)
@@ -1380,6 +1420,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     "entrypoint.sh does not run 'python -m dlux.mount_access gate', so a non-root app that cannot use "
                     "its data fails later, on uploads, instead of at start"
                 )
+            if re.search(r"""^[ \t]*["']?\$(?:@|\{@\})["']?[ \t]*(?:#.*)?$""", entry_text, re.MULTILINE):
+                gaps.append(
+                    "entrypoint.sh runs the command as its child (\"$@\" without exec), so a stop signal reaches the "
+                    "shell, not the server, and the container is killed after its grace period"
+                )
+        if source:
+            manual.append("copy the missing lines from a fresh 'python -m dlux startproject' by hand, then rebuild "
+                          "the image")
         compose = next((c for c in self._maintenance_compose_files() if Path(c).is_file()), "")
         if compose:
             try:
@@ -1387,19 +1435,69 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             except OSError:
                 block = None
             if block and re.search(r"^\s*<<:\s*\*", block.group(1), re.MULTILINE):
-                gaps.append(f"db in {compose} merges the shared x-environment block, so the database container "
-                            "receives the app's secrets (SECRET_KEY, mail and registry logins)")
+                compose_gaps.append(f"db in {compose} merges the shared x-environment block, so the database "
+                                    "container receives the app's secrets (SECRET_KEY, mail and registry logins)")
+                manual.append(f"give db its own environment in {compose} instead of merging x-environment")
+        web = ((config.get("services") or {}).get("web") or {}) if isinstance(config, dict) else {}
+        servers = self._servers_without_exec(web.get("command"))
+        if servers:
+            compose_gaps.append(
+                f"web's command starts {' and '.join(servers)} from a shell without 'exec', so a stop or restart "
+                "signal reaches the shell, not the server, and the container is killed after its grace period"
+            )
+            manual.append(f"put 'exec ' before {' and '.join(servers)} in web's command, as DjangoLux's scaffold "
+                          "does, then ./start.sh")
+        try:
+            celery_state = celery_env.inspect(".", self._maintenance_compose_files())
+        except (OSError, ValueError):
+            celery_state = {"removable": [], "held": []}
+
+        def where(entries) -> str:
+            places: Dict[str, List[str]] = {}
+            for name, owner, key, *_rest in entries:
+                places.setdefault(f"{owner} in {name}", []).append(key)
+            return "; ".join(f"{', '.join(dict.fromkeys(keys))} ({place})" for place, keys in places.items())
+
+        if celery_state["removable"]:
+            compose_gaps.append(
+                "no service runs Celery, but the Compose files still pass the old scaffold's "
+                + where(celery_state["removable"]) + "; './start.sh check --fix' removes them"
+            )
+        if celery_state["held"]:
+            reasons = {reason for *_rest, reason in celery_state["held"]}
+            why = []
+            if "value" in reasons:
+                why.append("not the old scaffold's value, so the app may read it")
+            if "shared" in reasons:
+                why.append("in a block db or another non-app service also merges, which would be recreated")
+            compose_gaps.append(
+                "no service runs Celery, but the Compose files still pass " + where(celery_state["held"])
+                + " (" + "; ".join(why) + ")"
+            )
+            manual.append(
+                "remove the CELERY_* lines from the Compose files by hand once settings.py no longer reads them "
+                "(DjangoLux's docs/task-runner.md, 'Moving project tasks from Celery'), then ./start.sh"
+            )
+        gaps.extend(compose_gaps)
         if not gaps:
-            return _result(OK, "scaffold-drift", "The Dockerfile, entrypoint and db service match the current scaffold's "
-                           "non-root preparation.")
+            if not source:
+                return None
+            return _result(OK, "scaffold-drift", "The Dockerfile, entrypoint and Compose files match the current "
+                           "scaffold's non-root preparation, task worker and server start.")
+        steps = []
+        if source:
+            steps.append("Compare with a fresh 'python -m dlux startproject' (DjangoLux's docs/stack-schema.md) and "
+                         "copy the missing lines by hand, then rebuild the project image.")
+        if compose_gaps:
+            steps.append("Edit the Compose lines named by hand ('check --fix' removes only the old scaffold's "
+                         "CELERY_* lines nothing reads).")
         return _result(
             WARN,
             "scaffold-drift",
-            "This stack lacks parts of the current DjangoLux scaffold that 'check --fix' does not write: "
+            "This stack lacks parts of the current DjangoLux scaffold: "
             + "; ".join(gaps) + ".",
-            fix="Compare with a fresh 'python -m dlux startproject' (DjangoLux's docs/stack-schema.md) and copy the "
-            "missing lines by hand, then rebuild the project image. 'check --fix' leaves these files to you.",
-            manual="copy the missing lines from a fresh 'python -m dlux startproject' by hand, then rebuild the image",
+            fix=" ".join(steps),
+            manual="; ".join(manual) or "remove the CELERY_* lines named from the Compose files by hand, then ./start.sh",
         )
 
     def _check_stack_owners(self) -> Optional[Dict[str, Any]]:
@@ -2691,10 +2789,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "celery": self._check_celery,
             "admin-pass": self._check_admin_pass,
             "admin-pass-default": self._check_admin_pass_default,
+            "scaffold-drift": self._check_scaffold_drift,
             "stack-file-owner": self._check_stack_owners,
         } if confirmed else {}
         # Checks that report only while there is something to repair: no answer means repaired.
-        cleared = ("admin-pass-default",)
+        cleared = ("admin-pass-default", "scaffold-drift")
         wrappers_now = {entry["name"]: entry for entry in self._check_wrappers()} if confirmed else {}
         # The service whose removal leaves a check with nothing to report.
         subject = {"docker-proxy": "docker-socket-proxy", "celery": "celery"}
@@ -3072,6 +3171,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             admin_pass_state = admin_pass_env.inspect(".", self._maintenance_compose_files())
         except (OSError, ValueError):
             admin_pass_state = {"files": [], "services": []}
+        from . import celery_env
+
+        try:
+            celery_env_state = celery_env.inspect(".", self._maintenance_compose_files())
+        except (OSError, ValueError):
+            celery_env_state = {"files": [], "services": []}
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
             key: choices[key] for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY) if key in choices
@@ -3148,6 +3253,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             update_policy_services=update_policy_state.get("services") or [],
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
+            celery_env_files=celery_env_state["files"],
+            celery_env_services=celery_env_state["services"],
             grant_access=grant_access,
             stamp_repair=stamp_repair,
             redis_files=redis_files,
@@ -3180,7 +3287,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
-            or admin_pass_state["files"]
+            or admin_pass_state["files"] or celery_env_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal") or plan["orphans"]
         )
@@ -3193,6 +3300,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
         "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "celery_env_files",
         "redis_files",
     )
 
@@ -3240,6 +3348,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         update_policy_files = plan["update_policy_files"]
         update_policy_services = plan.get("update_policy_services") or self._policy_reader_list()
         admin_pass_files = plan.get("admin_pass_files") or []
+        celery_env_files = plan.get("celery_env_files") or []
         grant_access = plan["grant_access"]
         stamp_repair = plan["stamp_repair"]
         redis_files = plan["redis_files"]
@@ -3336,6 +3445,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "scaffold passes it: without ADMIN_PASS in the secrets file the services then receive an empty "
                 "value instead of the published password. The secrets file is not read or changed; the original "
                 "is archived under .xclude/composer-check/."
+            )
+        if celery_env_files:
+            consequences.append(
+                "Remove the old scaffold's CELERY_BROKER_URL / CELERY_RESULT_BACKEND lines ("
+                + ", ".join(celery_env_files) + "): no service runs Celery, and a settings file that still reads "
+                "them falls back to the same values. The original is archived under .xclude/composer-check/, and "
+                "the services whose environment changes are recreated."
             )
         if grant_access:
             consequences.append(
@@ -3694,6 +3810,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     ))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:admin-pass-default", str(exc)))
+
+        if celery_env_files:
+            from . import celery_env
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                outcome = celery_env.migrate(".", self._maintenance_compose_files())
+                if outcome["applied"]:
+                    fixes.append(_result(
+                        OK, "fix:celery-env",
+                        "Removed the old scaffold's CELERY_* lines no service reads: "
+                        + ", ".join(outcome["files"]) + ". Backup: " + outcome["backup_root"],
+                    ))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(
+                    FAIL, "fix:celery-env", str(exc),
+                    manual="remove the CELERY_BROKER_URL and CELERY_RESULT_BACKEND lines from the Compose files by "
+                    "hand, then ./start.sh",
+                ))
 
         if relay_env_files:
             from .stack_cleanup import StackCleanupError
@@ -4609,6 +4744,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         changed = set(stack_lifecycle.changes(before, after)["changed"])
         return changed or fallback
 
+    def _celery_env_carriers(self, owners) -> set:
+        """The services whose environment loses a CELERY_* line: its own service, or each merger of its block."""
+        carriers = {name for name in owners if not str(name).startswith("x-")}
+        if any(str(name).startswith("x-") for name in owners):
+            carriers |= self._shared_environment_services()
+        return carriers
+
     def _lifecycle_expectation(self, plan: Dict[str, Any]) -> Dict[str, List[str]]:
         """``{"remove", "recreate", "resident"}``: the services a planned run removes and recreates."""
         get = plan.get
@@ -4658,6 +4800,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if admin_pass_env.SHARED_BLOCK in carriers:
                 carriers |= self._shared_environment_services()
             recreate |= carriers
+        if get("celery_env_files"):
+            recreate |= self._celery_env_carriers(get("celery_env_services") or [])
         if get("needs_init_containers"):
             recreate |= {get("init_host") or "celery", "web"}
         if get("needs_dev_override_migration"):
