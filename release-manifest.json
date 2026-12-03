@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "version": "1.12.1b2",
-  "summary": "Composer 1.12.1b2, the second beta of 1.12.1, paired with DjangoLux 1.17.1b2. ./start.sh pins the resident pair back to .composer-image when a deploy ships a compose.yml naming a moving tag (Eldorado deploy-prod, E26); the egress relay is answered from its own thread, so the PyPI attestation check at agent start-up no longer holds it (S4); the Operations panel's stepping-stone advice reads the project image's DjangoLux like the CLI (E3b); ./start.sh --down removes containers of services that left compose.yml; check names leftover CELERY_* settings (check --fix removes the old scaffold's defaults) and a web command started without exec; output to a file or pipe carries no terminal redraw codes.",
+  "version": "1.12.1",
+  "summary": "Composer 1.12.1, the fix release on 1.12, paired with DjangoLux 1.17.1. check --fix removes containers the stack's Compose files no longer name and ./start.sh --down removes them too; the update-policy repair no longer recreates db; the stepping-stone advice skips releases the project image cannot run, in the CLI and the Operations panel. ./start.sh pins the resident pair back to .composer-image when a deploy ships a compose.yml naming a moving tag (E26); the egress relay runs in its own thread, so start-up checks no longer hold it (S4). Paired with DjangoLux 1.17.1: Composer-floor refusals carry error_code/error_params (E31), and the stack gate refuses a card or agent deploy of an image that needs newer stack files. check names leftover CELERY_* settings and a web command without exec; output to a file or pipe has no terminal redraw codes.",
   "highlights": [
-    "./start.sh pins the resident pair back to .composer-image before up when a shipped compose.yml names another image (E26).",
+    "orphan-containers: check --fix and ./start.sh --down remove containers no Compose file names (volumes kept); ./start.sh warns about them.",
+    "./start.sh pins the resident pair back to .composer-image when a shipped compose.yml names another image (E26).",
     "The egress relay runs in its own thread: no check, update or Operations request holds it (S4).",
-    "The Operations panel's stepping stone skips releases the project image is too old to run, as the CLI does (E3b).",
-    "./start.sh --down also removes containers of services no Compose file names any more (volumes kept).",
-    "scaffold-drift names leftover CELERY_* settings and a web command or entrypoint without exec; check --fix removes the old scaffold's CELERY defaults.",
-    "Output captured to a file or pipe has no ESC[2K, cursor moves or carriage returns."
+    "Stack gate and composer_floor error codes for DjangoLux 1.17.1's Updates card; the update-policy repair leaves db alone.",
+    "The stepping stone skips releases the project image is too old to run, in the CLI and the Operations panel.",
+    "scaffold-drift names leftover CELERY_* settings and a web command without exec; no redraw codes off a terminal.",
+    "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and 1.17.1."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.1b2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.1"
 }
