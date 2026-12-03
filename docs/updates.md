@@ -41,8 +41,10 @@ empty item, or `all` / `none` inside a list. A list's order, case and spaces do 
 matter (`Composer, Image` is `image,composer`), and naming all three paths is `all`.
 A refused request is answered like a failed one, with exit code 2 and a message
 naming the policy, so DjangoLux leaves maintenance and shows why. The pair reads the
-policy from its own Compose `environment`, which `web` cannot change, so it refuses
-even a request a compromised `web` wrote straight onto the runtime volume. The agent
+policy from its own Compose `environment`, which neither `web` nor `worker` can
+change, so it refuses even a request a compromised `worker` wrote straight onto the
+runtime volume (`web` mounts that volume read-only; `worker` mounts it read-write for
+DjangoLux's state writes). The agent
 reports the policy it enforces as `update_policy` in `agent-status.json`, in its
 canonical form, and DjangoLux warns when that differs from its own.
 
@@ -208,6 +210,19 @@ registry, so whoever can push to Docker Hub cannot change what a deployment runs
    `check --fix` ([upgrading from 1.11.0](stack-files.md#upgrading-from-1110)).
 5. The wrapper then pulls that digest. A pull by digest is checked against the
    content, so the registry cannot substitute another image.
+
+**A shipped `compose.yml` does not undo the pin.** A deploy that writes the
+project's files from a repository (Eldorado's `deploy-prod` ships the recipe's
+`compose.yml`, whose block names `debeski/composer:latest`) brings the channel tag
+back. Every `./start.sh` start (`up`, `update`, `pull`) therefore compares the block
+with `.composer-image` before it pulls or recreates anything and, when they differ,
+rewrites the block's `debeski/composer` lines back to the pin, offline and without
+asking, as `check --fix` would (the original under `.xclude/`), and says so in the
+deploy's warnings. It leaves the block as it is when the pin cannot be trusted (it
+predates signing, or its tag and digest name different releases; `check` gives the
+way out), when `COMPOSER_SELF_IMAGE` is set, and on `agent update`, which sets the
+pin itself. The repository's copy is not changed, so the next deploy is pinned back
+again.
 
 **Only when there is something to update.** The channel's version is compared with
 the pin, or, before the first pin, with the Composer doing the update:

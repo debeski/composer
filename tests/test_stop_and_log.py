@@ -141,11 +141,13 @@ class StopCommandTests(unittest.TestCase):
             patch.object(launcher, "extract_config"),
             patch.object(launcher, "discover_services", return_value=True),
             patch.object(launcher, "down_containers", return_value=(True, "")) as down,
+            patch.object(launcher, "remove_orphan_containers_on_down", return_value=[]) as orphans,
         ):
             launcher.run()
 
         self.assertTrue(launcher.assume_yes)
         down.assert_called_once()
+        orphans.assert_called_once()
 
 
 class LogCommandTests(unittest.TestCase):

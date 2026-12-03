@@ -706,10 +706,10 @@ class WatchRuntime:
         self.next_package_check = time.monotonic() + self.check_interval
         self.package_channel = channel
         try:
-            from .dlux_package_cli import build_availability_payload, write_availability
+            from .dlux_package_cli import build_availability_payload, resident_baked_probe, write_availability
 
-            write_availability(None, build_availability_payload(state_dir=state_dir),
-                               self.package_availability_file)
+            payload = build_availability_payload(state_dir=state_dir, baked=resident_baked_probe())
+            write_availability(None, payload, self.package_availability_file)
         except Exception as exc:
             # Publication is best-effort; it must never take the watch loop down.
             print(f"⚠ package availability check failed: {redact_text(exc)}", flush=True)

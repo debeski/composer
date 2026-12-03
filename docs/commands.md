@@ -74,6 +74,17 @@ project-wide, so they cannot be combined with service names and require a typed
 [confirmation](#confirmation-guard). `composer down ...` is an alias and
 `composer --down ...` a flat-flag equivalent.
 
+An unscoped stop also removes this project's containers whose service no Compose
+file defines any more ([`orphan-containers`](check.md#orphan-containers)), which
+`docker compose down` leaves behind, and names each one. Each is stopped, its
+restart policy set to `no`, and removed with `docker rm` (no `-v`): their volumes
+are kept even with `-v`. One-off `run` containers and the resident pair
+(`composer-agent`, `composer-executor`) are never counted, and nothing is removed
+when the Compose files or Docker cannot be read. A container that cannot be
+removed is named in a warning; the stop still succeeds. Compose's own
+`--remove-orphans` is passed only by `-p`/`--purge`. A scoped stop
+(`stop web`, `agent off`) leaves orphans alone.
+
 ### `run`
 
 `composer run [-m] [-s] [-F] [-f FILE] [-d] <service> <command...>`

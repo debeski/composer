@@ -727,6 +727,85 @@ class SteppingStoneTests(_Project):
         self.assertIn("--version 1.15.5'", advice)
         self.assertIn("it needs a project image on DjangoLux 1.15.0b1 or later, which Composer could not check", advice)
 
+    def _panel_reason(self, baked):
+        """E3b follow-up: the reason the Operations panel's availability check publishes."""
+        from composer.dlux_package_cli import build_availability_payload
+
+        runtime = SimpleNamespace(
+            state_dir=Path(self.root), exists=lambda: True,
+            read_active=lambda: {"version": "1.11.0", "source": "volume"},
+            quarantined_versions=lambda: [], quarantined_reason=lambda _version: None,
+        )
+        refusal = {"version": "1.16.5", "inline_safe": False, "manifest": {}, "reason": (
+            "DjangoLux 1.16.5 needs stack schema 5 (this stack is on 3): run "
+            "'./start.sh check --fix' with Composer 1.10 or later, first.")}
+        with self._index(image=">=1.15.0b1"), patch.object(release_source, "describe", return_value=refusal):
+            return build_availability_payload(runtime=runtime, channel="stable", baked=baked)["reason"]
+
+    def test_the_panel_advises_the_image_on_an_old_image(self):
+        reason = self._panel_reason(lambda: "1.11.0")
+        self.assertNotIn("dlux update --version", reason)
+        self.assertIn("bakes DjangoLux 1.11.0", reason)
+        self.assertIn("project image on DjangoLux 1.16.0 or later", reason)
+
+    def test_the_panel_keeps_the_stone_on_an_image_that_meets_the_floor(self):
+        reason = self._panel_reason(lambda: "1.15.0")
+        self.assertIn("'./start.sh dlux update --version 1.15.5'", reason)
+        self.assertNotIn("could not check", reason)
+
+    def test_the_panel_says_an_unread_image_was_not_checked(self):
+        def broken():
+            raise RuntimeError("docker is gone")
+
+        for baked in (lambda: "", broken, None):
+            reason = self._panel_reason(baked)
+            self.assertIn("--version 1.15.5'", reason)
+            self.assertIn("1.15.0b1 or later, which Composer could not check", reason)
+
+    def test_the_resident_probe_asks_the_executor_for_the_web_image(self):
+        from composer import dlux_package_cli as cli
+
+        with (
+            patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
+            patch("composer.executor_client.reads_via_executor", return_value=True),
+            patch("composer.dlux_package_cli.read_baked_dlux", side_effect=AssertionError("the agent ran docker")),
+            patch("composer.executor_client.read", return_value={"baked_dlux_version": "1.15.0"}) as read,
+        ):
+            self.assertEqual(cli.resident_baked_probe()(), "1.15.0")
+        read.assert_called_once_with("image_baked_dlux", {"image": "acme/app:latest"})
+        with (
+            patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
+            patch("composer.executor_client.reads_via_executor", return_value=True),
+            patch("composer.executor_client.read", side_effect=ValueError("composer-executor does not serve this read yet")),
+        ):
+            self.assertEqual(cli.resident_baked_probe()(), "")
+
+    def test_the_resident_probe_reads_docker_without_an_executor(self):
+        from composer import dlux_package_cli as cli
+
+        with (
+            patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
+            patch("composer.executor_client.reads_via_executor", return_value=False),
+            patch("composer.dlux_package_cli.read_baked_dlux", return_value="1.15.0b2") as read,
+        ):
+            self.assertEqual(cli.resident_baked_probe()(), "1.15.0b2")
+        read.assert_called_once_with("acme/app:latest")
+
+    def test_reading_the_baked_dlux_falls_back_to_the_label(self):
+        """The agent's read-only socket proxy refuses `docker run`; `image inspect` still answers."""
+        from composer import dlux_package_cli as cli
+
+        def docker(argv, **_kwargs):
+            if argv[1] == "run":
+                return SimpleNamespace(returncode=1, stdout="", stderr="403 Forbidden")
+            return SimpleNamespace(returncode=0, stdout='{"org.acme.dlux_baked_version": "1.15.0"}', stderr="")
+
+        with patch("subprocess.run", side_effect=docker) as run:
+            self.assertEqual(cli.read_baked_dlux("acme/app:latest"), "1.15.0")
+        self.assertIn("--network", run.call_args_list[0].args[0])
+        with patch("subprocess.run", side_effect=OSError("no docker")):
+            self.assertEqual(cli.read_baked_dlux("acme/app:latest"), "")
+
     def test_the_stored_files_check_and_fix_advise_the_image_on_an_old_image(self):
         from composer import guidance
 

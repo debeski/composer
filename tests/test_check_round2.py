@@ -379,6 +379,81 @@ class ScaffoldDriftTests(_Project):
         self.assertIsNone(self._check())
 
 
+class ScaffoldDriftLeftoverTests(_Project):
+    """R2-019 follow-up: CELERY_* leftovers and a web server started without exec were not named."""
+
+    SCRIPT = (" if [ \"$DEBUG_STATUS\" = \"True\" ]; then\n    echo \"Starting in DEBUG mode...\"\n"
+              "    {exec}python manage.py runserver 0.0.0.0:8000\nelse\n    echo \"Starting in PRODUCTION mode...\"\n"
+              "    {exec}gunicorn -c gunicorn.py shop.wsgi:application\nfi")
+
+    def command(self, exec_=""):
+        return ["python", "-m", "dlux.updater.supervisor", "--", "bash", "-c", self.SCRIPT.replace("{exec}", exec_)]
+
+    def _check(self, command=None):
+        model = {"services": {"web": {"image": "shop/web", **({"command": command} if command is not None else {})}}}
+        with _in(self.root), patch.object(self.launcher, "compose_config_json", return_value=model):
+            return self.launcher._check_scaffold_drift()
+
+    def source(self):
+        self.write("Dockerfile", "FROM python:3.14\n")
+        self.write("entrypoint.sh", "#!/bin/sh\numask 0002\npython -m dlux.mount_access gate\nexec \"$@\"\n")
+        self.write("compose.yml", "services:\n  web:\n    image: x\n")
+
+    def test_a_server_the_web_shell_does_not_exec_is_named(self):
+        self.source()
+        result = self._check(self.command())
+        self.assertEqual(result["level"], WARN)
+        self.assertIn("web's command starts manage.py runserver and gunicorn from a shell without 'exec'",
+                      result["message"])
+        self.assertIn("put 'exec ' before manage.py runserver and gunicorn in web's command", result["manual"])
+        as_string = "python -m dlux.updater.supervisor -- bash -c '" + self.SCRIPT.replace("{exec}", "") + "'"
+        self.assertIn("without 'exec'", self._check(as_string)["message"])
+
+    def test_the_scaffold_shape_and_a_direct_command_pass(self):
+        self.source()
+        self.assertEqual(self._check(self.command("exec "))["level"], OK)
+        self.assertEqual(self._check(["python", "-m", "dlux.updater.supervisor", "--", "gunicorn", "x"])["level"], OK)
+        self.assertEqual(self._check(["bash", "-c", "echo hi && exec uvicorn shop.asgi:app"])["level"], OK)
+        self.assertIn("uvicorn", self._check(["bash", "-c", "echo hi && uvicorn shop.asgi:app"])["message"])
+
+    def test_an_entrypoint_running_the_command_as_its_child_is_named(self):
+        self.source()
+        self.write("entrypoint.sh", "#!/bin/sh\numask 0002\npython -m dlux.mount_access gate\n\"$@\"\n")
+        self.assertIn("entrypoint.sh runs the command as its child", self._check()["message"])
+
+    def test_celery_leftovers_are_named_removable_or_by_hand(self):
+        self.source()
+        self.write("compose.yml",
+                   "x-environment: &de\n  CELERY_BROKER_URL: \"redis://redis:6379/2\"\n"
+                   "  CELERY_RESULT_BACKEND: \"redis://redis:6379/3\"\nservices:\n"
+                   "  web:\n    image: x\n    environment:\n      <<: *de\n      CELERY_BROKER_URL: redis://cache:6379/0\n"
+                   "  worker:\n    image: x\n    environment:\n      <<: *de\n")
+        result = self._check()
+        self.assertEqual(result["level"], WARN)
+        self.assertIn("old scaffold's CELERY_BROKER_URL, CELERY_RESULT_BACKEND (x-environment in compose.yml); "
+                      "'./start.sh check --fix' removes them", result["message"])
+        self.assertIn("CELERY_BROKER_URL (web in compose.yml) (not the old scaffold's value", result["message"])
+        self.assertIn("remove the CELERY_* lines from the Compose files by hand", result["manual"])
+
+    def test_celery_keys_stay_while_a_celery_service_runs(self):
+        self.source()
+        self.write("compose.yml", "x-environment: &de\n  CELERY_BROKER_URL: \"redis://redis:6379/2\"\nservices:\n"
+                                  "  celery:\n    image: x\n    environment:\n      <<: *de\n")
+        self.assertEqual(self._check()["level"], OK)
+
+    def test_a_deploy_folder_still_gets_the_compose_gaps(self):
+        self.write("compose.yml", "x-environment: &de\n  CELERY_BROKER_URL: \"redis://redis:6379/2\"\nservices:\n"
+                                  "  db:\n    image: postgres:17\n    environment:\n      <<: *de\n"
+                                  "  web:\n    image: x\n    environment:\n      <<: *de\n")
+        result = self._check(["bash", "-c", "gunicorn shop.wsgi"])
+        self.assertEqual(result["level"], WARN)
+        for gap in ("db in compose.yml merges the shared x-environment", "starts gunicorn from a shell",
+                    "CELERY_BROKER_URL (x-environment in compose.yml) (in a block db"):
+            self.assertIn(gap, result["message"])
+        self.assertNotIn("startproject", result["manual"])
+        self.assertNotIn("rebuild", result["fix"])
+
+
 class CircularAdviceTests(unittest.TestCase):
     """R2-021: "Still needs you" sent the operator back to `check --fix` for what it cannot repair."""
 

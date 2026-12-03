@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 from .agent_protocol import redact_text
 
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
-from .session import terminal_detached
+from .session import plain_output
 
 #: Terminal control sequences: OSC (titles, links), CSI (colours, ``ESC[2K``
 #: line erases, cursor moves, 7- and 8-bit), the other ESC sequences, and a
@@ -146,14 +146,14 @@ class OutputUtilsMixin:
         self.print_progress_line(label, message)
 
     def print_progress_line(self, label: str, message: str):
-        if terminal_detached():
+        if plain_output():
             print(f"   [{label}] {message}", flush=True)
             return
         print(f"\r\033[2K   [{label}] {message}", end="", flush=True)
 
     def finish_progress_line(self):
         """Close the in-place status line so later output starts on its own row."""
-        if self.last_progress_text and not terminal_detached():
+        if self.last_progress_text and not plain_output():
             print("", flush=True)
         self.last_progress_text = ""
         self.last_progress_label = ""
@@ -172,7 +172,7 @@ class OutputUtilsMixin:
         self.last_progress_text = summary
         self.last_progress_label = label
         self.append_console(f"[{label}] {summary}")
-        if terminal_detached():
+        if plain_output():
             # No terminal to repaint: the coarse summary keeps the log readable.
             print(f"   [{label}] {summary}", flush=True)
             return
