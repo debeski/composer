@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1
+
+- **Stable 1.12.1**: Promote the published and accepted 1.12.1b2, which carries 1.12.1b1, paired with DjangoLux 1.17.1: `orphan-containers` check and repair plus `--down` orphan removal, the update-policy repair that leaves `db` alone, the stepping stone that honours the image floor (CLI and Operations panel, E3b), the resident pin restored before `up` (E26), the relay on its own thread (S4), `composer_floor` error codes (E31) and the stack gate for DjangoLux 1.17.1's card, `scaffold-drift` for leftover `CELERY_*` settings and a `web` command without `exec`, and no redraw codes off a terminal. Also the `python` base image bump to `08a4c22` (#76).
+
 ## v1.12.1b2
 
 - **Update-Policy Docs Name The Writable Mount**: `docs/updates.md` (update policy) said a compromised `web` could write a request straight onto the runtime volume; `web` mounts `dlux_runtime` read-only and `worker` read-write, so the sentence now names `worker`, and says the pair's policy in its own Compose `environment` is out of reach of both.
