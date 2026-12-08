@@ -43,6 +43,7 @@
 
 ### Incomplete Tasks:
 - **Priority 1:**
+  - [ ] `1.12/attestation_errors` (C1, local, for 1.12.2b1 with DjangoLux `1.17/handoff_failure_reason`): verifier failures say invalid vs could-not-check with the verifier's reason; agent log prints it. Then rerun the 1.17.3 stable-channel card apply on testbed-dlux to read the real staging error.
   - [ ] eservices production: `./start.sh agent update` + `check --fix` (1.11.2 stable published 2026-11-29, composer#55).
   - [ ] **1.12.0 stable** (`1.12/release_1_12_0`): merge on green CI, tag `v1.12.0` (latest). Next 1.12.x: acceptance notes N1-N3 (`'composer check --fix'` wording, "Still needs you" for a hand-edited `/media/` snippet, DjangoLux shown as 1.17.0 while 1.17.0b3 runs) and the `pin_resident_pair` OSError. The lists pair with DjangoLux 1.17.2 or 1.18.0, which must mirror `update_policy.parse`/`canonical`/`intersect` in `dlux/updater/policy.py` (intersection replaces `_RANK`), test the fixture, add the card/doctor/en-ar side; if it lands in 1.17.2, lower `PATH_LIST_DJANGOLUX` to (1, 17, 2) and the docs in the paired beta. Accept together on testbed-dlux: `image` refuses an inline apply and `agent-update`, deploys an image; an older DjangoLux + `image` -> `check` WARN. Eldorado `deploy-prod`: `up_command: ./start.sh update --post-check` once 1.12 is on the server.
   - [ ] **Composer 1.10.3 stable** (`1.10/stable_1_10_3`): after green CI and the owner's OK, merge and tag `v1.10.3` (stable, latest) before DjangoLux tags `v1.16.3`; then consumers move to the stables. Follow-ups for 1.10.4: #44 `1.10/code_followups` (oversize executor results, `executor run` drops `--package-trigger-file`, +3; merge only after the `v1.10.3` tag); temp `DOCKER_CONFIG` left by a SIGTERM; recheck Docker plugin CVEs.
@@ -69,14 +70,14 @@
   - [x] v1.3.10: inline updates work end to end — agent stages the verified wheel and the executor swaps it offline over `dlux_package_apply` (`dlux_package_stage.py`), `verify_release` accepts schema-2 manifests, `dlux update` from the project root re-runs itself with the runtime volume attached (`dlux_runtime_access.py`), and the image ships `pypi-attestations`. +47 tests.
   - [x] 2026-11-26 `1.11/b2_fixes` (local, for 1.11.0b2; no version bump): F1 `update self --pin` routing, F2/O6 no pin before 1.11.0b1 + recovery, fresh non-root volumes created before the grant, O4 switch recreates the pair, O3 plain-text panel reads, O1/O5 docs. No wrapper change.
 ### One-line info about last verified Tests:
+- 2026-12-08: `1.12/attestation_errors`: suite 2,138 OK (18 skips, `pkg-django-lux/main/.venv`). Unit tests only.
 - 2026-12-01: `1.12/release_1_12_1b1`: suite 2,089 OK (18 skips) with `DLUX_CHECKOUT=pkg-django-lux/assembly_1_17_1`; `scaffold_alignment.py` `aligned` against it. Unit tests only; no image or testbed run yet.
 - 2026-11-29: `1.12/post_deploy_check` with main (`6001c66`) merged: suite 2,012 OK (18 skips, macOS, `pkg-django-lux/main/.venv`, DjangoLux main alongside); `test_post_deploy_check` 23 OK. Unit tests only, no image/testbed run.
 - 2026-11-29: `1.12/image_update_policy`: suite OK (18 skips, macOS, `pkg-django-lux/main/.venv`, DjangoLux main alongside), scaffold alignment `aligned`, compileall. Unit tests only, no image/testbed run.
-- 2026-11-29: `1.11/scaffold_drift` with `pkg-django-lux/main/.venv` and DjangoLux main alongside: suite 1,988 OK (18 skips: pwsh, root), no scaffold test skipped or failing; compileall; alignment `aligned`. Unit tests only; no image smoke, no live stack.
 - Host Python cannot run the suite (no cryptography/packaging/yaml): use a venv with CI's set (`PyYAML==6.0.3 "packaging>=23.2" "cryptography>=42"`), or run it in the built image with `pip install PyYAML==6.0.3` and `~/Desktop/depy` mounted at `/depy`, so the sibling `pkg-django-lux` comparisons run.
 ### One-line info about last time edited Docs:
+- 2026-12-08: `1.12/attestation_errors`: `updates.md` (`dlux update` step 2: invalid vs could-not-check); CHANGELOG `## v1.12.2b1`.
 - 2026-11-29: `1.12/image_update_policy`: `updates.md` (five-value table, "Image-only policies and older readers"), `check.md` (question row, `update-policy`), `agent-protocol-v1.md` (`agent-update`); CHANGELOG `## v1.12.0b2`; manifest 1.12.0b2.
-- 2026-11-29: `1.11/scaffold_drift`: `check.md` (`admin-pass-default`, order, re-check), `maintenance-page.md` (migration writes the CSP), `agent-protocol-v1.md` (preview list); CHANGELOG (folded into `## v1.12.0b1`).
 - 2026-11-29: `1.11/stack_file_writes`: new `docs/stack-files.md` (the write rule, archives, heal, upgrade from 1.11.0, testing); `check.md` (`stack-file-owner`, order, secrets), `updates.md`, `deploying.md`, `stack-migrations.md`, `docs/README.md`; CHANGELOG `## v1.11.2b1`.
 - 2026-11-29: `1.12/post_deploy_check`: `deploying.md` (new Post-deploy check + Exit status), `commands.md` (flags, `update`, `check`), `check.md` (exit code); CHANGELOG `## v1.12.0b1`; manifest 1.12.0b1.
 
