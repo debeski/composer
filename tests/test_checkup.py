@@ -670,11 +670,12 @@ class DockerProxyCheckTests(unittest.TestCase):
         self.launcher.services = ["web"]
         self.assertIsNone(self._check({"POST": "1"}))
 
-    def test_a_read_only_proxy_beside_an_executor_is_a_leftover_warning(self):
-        """Its container inspect hands composer-agent every service's environment."""
+    def test_a_read_only_proxy_beside_an_executor_fails(self):
+        """Its container inspect hands composer-agent every service's environment, and the
+        stack contract lets only composer-executor mount the Docker socket."""
         self.launcher.services = ["web", "composer-agent", "composer-executor", "docker-socket-proxy"]
         result = self._check({"CONTAINERS": "1", "POST": "0", "EXEC": "0"})
-        self.assertEqual(result["level"], WARN)
+        self.assertEqual(result["level"], FAIL)
         self.assertIn("environment", result["message"])
         self.assertIn("check --fix", result["fix"])
 

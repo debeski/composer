@@ -87,8 +87,9 @@ generated block has no proxy. The executor answers the agent's reads
 ([below](#the-agents-reads)).
 
 A stack that still runs a proxy beside `composer-executor` gets a `docker-proxy`
-WARN from `composer check`. A write-enabled proxy is a FAIL: any write endpoint lets
-a client start a privileged container, which is root on the host.
+FAIL from `composer check`: the DjangoLux stack contract lets only
+`composer-executor` mount the Docker socket. A write-enabled proxy is a FAIL too: any
+write endpoint lets a client start a privileged container, which is root on the host.
 
 `composer check --fix` removes the proxy from the generated block. That covers the
 service with the comment lines above it, the agent's `DOCKER_HOST` that points at it,

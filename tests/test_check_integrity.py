@@ -389,10 +389,13 @@ class CeleryProbeTests(unittest.TestCase):
         reason, _check, _args = self._probe('{"celery": true, "app": false}')
         self.assertIn("no Celery app 'config'", reason)
 
-    def test_a_working_celery_is_left_alone(self):
+    def test_a_working_celery_is_left_in_place_with_a_warning(self):
         reason, check, _args = self._probe('{"celery": true, "app": true}')
         self.assertEqual(reason, "")
-        self.assertIsNone(check)
+        self.assertEqual(check["level"], WARN)
+        self.assertIn("no longer supports Celery", check["message"])
+        self.assertNotIn("check --fix", check["fix"])
+        self.assertIn("by hand", check["manual"])
 
 
 class CeleryRemovalTests(_Project):
