@@ -75,7 +75,7 @@ class AgentRelayTests(unittest.TestCase):
             args.interval = 1
             entered, release = threading.Event(), threading.Event()
 
-            def slow_attestation(candidate, **_kwargs):
+            def slow_attestation(candidate, *_args, **_kwargs):
                 entered.set()
                 release.wait(30)
                 raise dlux_release_source.ReleaseSourceError("released")
@@ -91,6 +91,8 @@ class AgentRelayTests(unittest.TestCase):
                 return responder(*a, perform_call=perform, **kw)
             with patch.dict(os.environ, {"COMPOSER_RELAY_DIR": str(declared)}), \
                     patch.object(dlux_release_source, "resolve_candidate", return_value=candidate), \
+                    patch.object(dlux_release_source, "download_wheel",
+                                 side_effect=lambda candidate, destination, **_k: Path(destination)), \
                     patch.object(dlux_release_source, "verify_attestation", side_effect=slow_attestation), \
                     patch.object(relay, "RelayResponder", offline_responder):
                 agent = ComposerAgent(args)

@@ -52,7 +52,10 @@ class PackageTriggerTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
     def _runtime(self, **overrides):
-        return WatchRuntime(_args(self.trigger, **overrides))
+        runtime = WatchRuntime(_args(self.trigger, **overrides))
+        # The re-check after an update reads PyPI; it is not under test here.
+        runtime.maybe_check_package_availability = lambda force=False: None
+        return runtime
 
     def _write_request(self, **payload):
         request = {"token": "tok-1", "operation_id": "op-1", "payload": payload}

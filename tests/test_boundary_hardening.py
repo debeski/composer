@@ -92,6 +92,13 @@ class StateDirTestCase(unittest.TestCase):
 class RequestFileTests(StateDirTestCase):
     """R2-004: FIFOs, symlinks and oversized files at request names."""
 
+    @staticmethod
+    def _offline(runtime):
+        """The check request's own image and PyPI checks are not under test here."""
+        runtime.maybe_check_availability = lambda **_kwargs: None
+        runtime.maybe_check_package_availability = lambda **_kwargs: None
+        return runtime
+
     def test_a_fifo_at_ops_request_does_not_stall_the_loop(self):
         os.mkfifo(self.state / "ops-request.json")
         runtime = self.runtime()
@@ -103,7 +110,7 @@ class RequestFileTests(StateDirTestCase):
     def test_a_check_request_is_answered_while_a_fifo_sits_at_ops_request(self):
         os.mkfifo(self.state / "ops-request.json")
         self.write("check-request.json", {"schema_version": 1, "token": "check-1"})
-        runtime = self.runtime()
+        runtime = self._offline(self.runtime())
         with _quiet():
             _within(runtime.maybe_answer_ops_request)
             _within(runtime.maybe_answer_check_request)
@@ -247,7 +254,7 @@ class OpsOffTheLoopTests(StateDirTestCase):
     def test_a_slow_operation_does_not_hold_a_check_request(self):
         release = threading.Event()
         handlers = {"services": lambda runtime, request: release.wait(10) and {"exit_code": 0, "findings": []}}
-        runtime = self.runtime(once=False)
+        runtime = RequestFileTests._offline(self.runtime(once=False))
         self.write("ops-request.json", {"schema_version": 1, "token": "slow", "operation": "services"})
         self.write("check-request.json", {"schema_version": 1, "token": "check-2"})
         with patch.dict("composer.ops.HANDLERS", handlers), _quiet():

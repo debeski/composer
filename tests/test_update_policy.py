@@ -93,7 +93,7 @@ class ImageTriggerTests(unittest.TestCase):
             Path(args.trigger_file).write_text(json.dumps({"token": "t-1"}), encoding="utf-8")
             with policy(value), patch(
                 "composer.watcher.subprocess.run", return_value=SimpleNamespace(returncode=0),
-            ) as child:
+            ) as child, patch("composer.watcher.WatchRuntime.maybe_check_package_availability"):
                 code = run_watch(args)
             status = json.loads(Path(args.status_file).read_text(encoding="utf-8")) if Path(args.status_file).exists() else {}
             ack = json.loads(Path(f"{args.trigger_file}.ack").read_text(encoding="utf-8"))

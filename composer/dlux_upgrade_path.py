@@ -118,7 +118,7 @@ class _Prober:
             raise LookupError("probe limit")
         try:
             wheel = release_source.download_wheel(
-                candidate, self.workdir / candidate.filename, opener=self.opener
+                candidate, self.workdir / candidate.filename, opener=self.opener, attempts=1
             )
             manifest = release_source.normalize_manifest(
                 release_source.read_wheel_manifest(wheel), candidate.version
@@ -187,7 +187,8 @@ def stepping_stone(
     skipped = {parsed for parsed in map(try_parse, exclude) if parsed is not None}
     prereleases = dlux_channel.prereleases_allowed(channel)
     pool = []
-    for candidate in release_source.fetch_index(opener=opener):
+    # Advice inside `check`: one read, so a host without PyPI is not held 40 s.
+    for candidate in release_source.fetch_index(opener=opener, attempts=1):
         parsed = try_parse(candidate.version)
         if parsed is None or parsed.is_devrelease or parsed in skipped:
             continue
