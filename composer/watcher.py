@@ -811,13 +811,14 @@ class WatchRuntime:
         if mode == "apply" and not update_policy.allows(update_policy.INLINE_UPDATE):
             exit_code = update_policy.REFUSED_EXIT
             launch_error = update_policy.refusal(update_policy.INLINE_UPDATE)
-            print(f"✖ {launch_error}", flush=True)
         else:
             exit_code, launch_error = run(mode, version, token, operation_id)
         if exit_code != 0:
             fallback = launch_error or (
                 f"Composer dlux {mode} exited with status {exit_code}."
             )
+            if launch_error:
+                print(f"✖ {redact_text(launch_error)}", flush=True)
             if self.args.status_file:
                 _publish_terminal_failure(
                     self.args.status_file, token, exit_code,

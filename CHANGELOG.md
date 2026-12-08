@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.12.2b1
+
+- **Attestation Failures Say Why (1.17.3 stable-channel check, C1)**: `dlux_release_source.verify_attestation` reported every non-zero exit of `pypi_attestations verify pypi` as "The wheel's PyPI Trusted Publisher attestation is invalid.", so a `files.pythonhosted.org` read timeout read as a security failure, and the verifier's stderr was dropped. New `attestation_failure(stderr)` keeps the verifier's last stderr line (redacted, 300 characters) in the message and says "attestation is invalid" only for the verifier's own verdicts (`ATTESTATION_VERDICTS`: verification failed, missing or invalid provenance, no attestations, artifact not on PyPI); any other failure, and a `TimeoutExpired` after 120 s, says "Could not check the wheel's PyPI attestation … nothing was installed. Try again." Both still refuse the wheel.
+- **The Agent Log Names A Failed Package Update's Reason**: `WatchRuntime._process_package` printed only `failed (exit 1)` for an inline apply the agent could not stage; it now prints the failure (`✖ Could not stage the DjangoLux release: …`) before the ack, as it did for an update-policy refusal alone.
+
 ## v1.12.1
 
 - **Stable 1.12.1**: Promote the published and accepted 1.12.1b2, which carries 1.12.1b1, paired with DjangoLux 1.17.1: `orphan-containers` check and repair plus `--down` orphan removal, the update-policy repair that leaves `db` alone, the stepping stone that honours the image floor (CLI and Operations panel, E3b), the resident pin restored before `up` (E26), the relay on its own thread (S4), `composer_floor` error codes (E31) and the stack gate for DjangoLux 1.17.1's card, `scaffold-drift` for leftover `CELERY_*` settings and a `web` command without `exec`, and no redraw codes off a terminal. Also the `python` base image bump to `08a4c22` (#76).

@@ -31,6 +31,7 @@ from typing import Optional
 from urllib.parse import quote, urlparse
 
 from . import dlux_channel, safe_files, stack_schema
+from .agent_protocol import redact_text
 from .version import read_composer_version
 from .versions import at_least, try_parse
 
@@ -366,10 +367,41 @@ def verify_attestation(candidate: ReleaseCandidate, *, runner=subprocess.run) ->
             ],
             check=False, capture_output=True, text=True, timeout=120,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise ReleaseSourceError(
+            "Could not check the wheel's PyPI attestation: the verifier did not finish in time."
+        ) from exc
     except Exception as exc:
         raise ReleaseSourceError("Could not verify the wheel's PyPI attestation.") from exc
     if completed.returncode != 0:
-        raise ReleaseSourceError("The wheel's PyPI Trusted Publisher attestation is invalid.")
+        raise ReleaseSourceError(attestation_failure(completed.stderr))
+
+
+#: Verifier messages that judge the attestation itself. Anything else (a download
+#: or PyPI lookup that failed, a crash) means the check could not run.
+ATTESTATION_VERDICTS = (
+    "verification failed",
+    "provenance for file",
+    "invalid provenance",
+    "invalid attestation",
+    "couldn't find attestations",
+    "could not find the artifact",
+)
+
+
+def attestation_failure(stderr) -> str:
+    """The refusal for a failed ``pypi_attestations verify``, with the verifier's reason.
+
+    Both outcomes refuse the wheel; they differ in what an operator should do. A
+    rejected attestation is a security failure, a check that could not run (the
+    wheel or PyPI's provenance did not download) is worth retrying.
+    """
+    lines = [line.strip() for line in str(stderr or "").splitlines() if line.strip()]
+    reason = redact_text(lines[-1])[:300] if lines else ""
+    suffix = f" ({reason})" if reason else ""
+    if any(marker in reason.lower() for marker in ATTESTATION_VERDICTS):
+        return f"The wheel's PyPI Trusted Publisher attestation is invalid{suffix}."
+    return f"Could not check the wheel's PyPI attestation{suffix}; nothing was installed. Try again."
 
 
 def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.request.urlopen) -> Path:

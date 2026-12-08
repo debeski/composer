@@ -198,6 +198,53 @@ class AttestationTests(unittest.TestCase):
             with self.assertRaises(ReleaseSourceError):
                 source.verify_attestation(self.CANDIDATE, runner=lambda *a, **k: _Completed())
 
+    def _refusal(self, stderr):
+        class _Completed:
+            returncode = 1
+            stdout = ""
+
+        _Completed.stderr = stderr
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            with self.assertRaises(ReleaseSourceError) as ctx:
+                source.verify_attestation(self.CANDIDATE, runner=lambda *a, **k: _Completed())
+        return str(ctx.exception)
+
+    def test_a_download_failure_is_not_called_an_invalid_attestation(self):
+        message = self._refusal(
+            "Error downloading file: HTTPSConnectionPool(host='files.pythonhosted.org', "
+            "port=443): Read timed out. (read timeout=None)\n"
+        )
+        self.assertIn("Could not check", message)
+        self.assertNotIn("invalid", message)
+        self.assertIn("Read timed out", message)
+
+    def test_a_rejected_attestation_says_invalid_and_why(self):
+        message = self._refusal(
+            "Verification failed for django_lux-1.8.0-py3-none-any.whl: "
+            "Certificate's Build Config URI does not match\n"
+        )
+        self.assertIn("attestation is invalid", message)
+        self.assertIn("Build Config URI", message)
+
+    def test_missing_provenance_is_an_invalid_attestation(self):
+        message = self._refusal('Provenance for file "django_lux-1.8.0-py3-none-any.whl" was not found\n')
+        self.assertIn("attestation is invalid", message)
+
+    def test_an_unexplained_failure_still_refuses_with_the_last_line(self):
+        message = self._refusal("Traceback (most recent call last):\n  ...\nOSError: [Errno 30] Read-only file system\n")
+        self.assertIn("Could not check", message)
+        self.assertIn("Read-only file system", message)
+        self.assertIn("nothing was installed", message)
+
+    def test_a_verifier_timeout_says_so(self):
+        def runner(*_a, **_k):
+            raise source.subprocess.TimeoutExpired("pypi_attestations", 120)
+
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            with self.assertRaises(ReleaseSourceError) as ctx:
+                source.verify_attestation(self.CANDIDATE, runner=runner)
+        self.assertIn("did not finish in time", str(ctx.exception))
+
     def test_a_passing_verification_is_accepted(self):
         class _Completed:
             returncode = 0
