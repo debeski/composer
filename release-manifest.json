@@ -1,15 +1,12 @@
 {
   "schema_version": 1,
-  "version": "1.12.1",
-  "summary": "Composer 1.12.1, the fix release on 1.12, paired with DjangoLux 1.17.1. check --fix removes containers the stack's Compose files no longer name and ./start.sh --down removes them too; the update-policy repair no longer recreates db; the stepping-stone advice skips releases the project image cannot run, in the CLI and the Operations panel. ./start.sh pins the resident pair back to .composer-image when a deploy ships a compose.yml naming a moving tag (E26); the egress relay runs in its own thread, so start-up checks no longer hold it (S4). Paired with DjangoLux 1.17.1: Composer-floor refusals carry error_code/error_params (E31), and the stack gate refuses a card or agent deploy of an image that needs newer stack files. check names leftover CELERY_* settings and a web command without exec; output to a file or pipe has no terminal redraw codes.",
+  "version": "1.12.2b1",
+  "summary": "Composer 1.12.2, a fix release on 1.12, paired with DjangoLux 1.17.4. A failed PyPI attestation check now says why: \"attestation is invalid\" only when the verifier rejected the attestation, \"could not check\" with the verifier's reason when the wheel or its provenance did not download or the verifier timed out, and the release is refused either way. The agent log names the reason a package update failed. Carries everything in 1.12.1.",
   "highlights": [
-    "orphan-containers: check --fix and ./start.sh --down remove containers no Compose file names (volumes kept); ./start.sh warns about them.",
-    "./start.sh pins the resident pair back to .composer-image when a shipped compose.yml names another image (E26).",
-    "The egress relay runs in its own thread: no check, update or Operations request holds it (S4).",
-    "Stack gate and composer_floor error codes for DjangoLux 1.17.1's Updates card; the update-policy repair leaves db alone.",
-    "The stepping stone skips releases the project image is too old to run, in the CLI and the Operations panel.",
-    "scaffold-drift names leftover CELERY_* settings and a web command without exec; no redraw codes off a terminal.",
-    "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and 1.17.1."
+    "Attestation failures say \"invalid\" or \"could not check\", with the verifier's reason; both refuse the wheel.",
+    "The agent log names why an inline DjangoLux update failed.",
+    "Paired with DjangoLux 1.17.4, whose Updates card shows this reason instead of \"exit 1\".",
+    "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and later."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.2b1"
 }
