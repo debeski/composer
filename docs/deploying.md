@@ -217,9 +217,13 @@ then reads wrongly. The guard is always on; it does not need the opt-in
 
 - **What is compared**: the app version (the `version` in the image's
   `org.dlux.project.release-manifest` label, else `org.opencontainers.image.version`)
-  and the baked DjangoLux version (`org.<project>.dlux_baked_version`). A version
-  either side does not label is not compared; an image with neither label is refused
-  when the recorded release had them, since nothing shows it is not older.
+  and the DjangoLux the target will run. That is the baked DjangoLux version
+  (`org.<project>.dlux_baked_version`), or the runtime volume's active DjangoLux
+  release when it is newer and the image meets that release's declared image floor
+  (`requires.baked_image`), since DjangoLux then serves the active release instead of
+  the baked one. The record keeps the baked version. A version either side does not
+  label is not compared; an image with neither label is refused when the recorded
+  release had them, since nothing shows it is not older.
 - **What it is compared with**: the labels of the app containers that have started
   (they ran the migrator, even if they then failed their health check; one only
   created, never started, ran nothing and is not counted), and the deploy record,

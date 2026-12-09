@@ -302,6 +302,74 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
         self.assertEqual(verdict, (True, "1.17.0b2"))
 
 
+class ActiveRuntimeReleaseTests(GuardHarness, unittest.TestCase):
+    """C4 (1.17.4 stable-channel check): the release that runs is the active one, not the baked one.
+
+    A stack ran a 1.17.2b1-baked candidate image, went back to its 1.16.3-baked
+    image and updated inline to 1.17.4b2; later inline updates pruned 1.17.2b1
+    from the runtime volume. The record still names 1.17.2b1, but the code that
+    runs is 1.17.4b2.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.applied = {(app, name) for app, names in OLD_KNOWN.items() for name in names}
+        downgrade_guard.write_record(
+            {"app": "1.6.3", "dlux": "1.17.2b1"}, "debeski/archive:candidate", replace=False,
+            database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
+        )
+        self.runtime = {"active": "1.17.4b2", "floor": "1.16.0b1"}
+        self.launcher.runtime_volume = lambda: "stack_dlux_runtime"
+        self.launcher.runtime_state = lambda volume: dict(self.runtime)
+
+    def test_a_newer_active_release_than_the_record_passes(self):
+        ok, message = self.launcher.downgrade_guard()
+        self.assertTrue(ok, message)
+        self.assertEqual(message, "")
+
+    def test_the_record_keeps_the_baked_version(self):
+        self.launcher.downgrade_guard()
+        self.assertEqual(self.launcher.guard_target, (TARGET, {"app": "1.6.3", "dlux": "1.16.3"}))
+
+    def test_without_an_active_release_the_baked_version_is_compared(self):
+        self.runtime = {}
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("DjangoLux 1.16.3 is older than 1.17.2b1", message)
+
+    def test_an_active_release_older_than_the_record_is_still_compared(self):
+        self.runtime = {"active": "1.17.1", "floor": "1.16.0b1"}
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("DjangoLux 1.17.1 is older than 1.17.2b1", message)
+
+    def test_an_image_below_the_active_floor_is_refused(self):
+        self.runtime = {"active": "1.17.4b2", "floor": "1.17.0"}
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("below the image floor 1.17.0 of the active runtime release 1.17.4b2", message)
+
+    def test_an_active_release_without_a_floor_does_not_count(self):
+        self.runtime = {"active": "1.17.4b2"}
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("DjangoLux 1.16.3 is older than 1.17.2b1", message)
+
+    def test_unknown_migrations_are_still_refused(self):
+        self.applied.add(("dlux", "0099_future"))
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("dlux.0099_future", message)
+
+    def test_effective_target(self):
+        effective = downgrade_guard.effective_target
+        self.assertEqual(effective({"dlux": "1.16.3", "app": "2.2.2"}, {"active": "1.17.4b2", "floor": "1.16.0b1"}),
+                         {"dlux": "1.17.4b2", "app": "2.2.2"})
+        self.assertEqual(effective({"dlux": "1.17.4"}, {"active": "1.17.3", "floor": "1.16.0b1"}), {"dlux": "1.17.4"})
+        self.assertEqual(effective({"dlux": "1.16.3"}, {"active": "1.17.4", "floor": "1.17.0"}), {"dlux": "1.16.3"})
+        self.assertEqual(effective({"app": "2.2.2"}, {"active": "1.17.4", "floor": "1.16.0"}), {"app": "2.2.2"})
+
+
 class MigrationsScriptTests(unittest.TestCase):
     """The scan runs in the app image with nothing imported: run it for real here."""
 

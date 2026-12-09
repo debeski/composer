@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.3b1
+
+- **The Downgrade Guard Compares The DjangoLux That Runs (1.17.4 stable-channel check, C4)**: the guard compared only the image's baked DjangoLux (`org.<project>.dlux_baked_version`) with the deploy record, so a stack whose image is baked older than the record but runs a newer active release from the runtime volume was refused at `./start.sh` ("DjangoLux 1.16.3 is older than 1.17.2b1; DjangoLux 1.17.2b1's release manifest cannot be read here") once inline updates had pruned the recorded release from the volume. It passed earlier only through `rollback_verdict` while that release was still there. New `downgrade_guard.effective_target(target, runtime)` takes the active release as the target's DjangoLux when it is newer than the baked version and the image meets its declared floor (`requires.baked_image`); `downgrade_guard()` compares that and hands it to `rollback_verdict`. Without a declared floor, or with an image below it, the baked version is compared as before; unknown migrations are still refused; the record keeps the baked version. Documented in `docs/deploying.md` (downgrade guard). Guard code unchanged since 1.11.2; found on testbed-dlux after a 1.17.2b1-baked candidate image had run there.
+
 ## v1.12.2
 
 - **Stable 1.12.2**: Promote the published and accepted 1.12.2b2, which carries 1.12.2b1, paired with DjangoLux 1.17.4: inline DjangoLux updates download the wheel once, verify that local file's attestation and retry a dropping link to PyPI 10 s and 30 s apart (an invalid attestation or digest mismatch is final), the root cause of the 1.17.3 card staging failures; attestation failures say "invalid" or "could not check" with the verifier's reason; the agent log names why a package update failed. Accepted on testbed-dlux through the beta channel with DjangoLux 1.17.4b1 and 1.17.4b2.
