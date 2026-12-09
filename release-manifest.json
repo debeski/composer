@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.12.2",
-  "summary": "Composer 1.12.2, a fix release on 1.12, paired with DjangoLux 1.17.4. Inline DjangoLux updates ride out a dropping link to PyPI: the wheel is downloaded once and its digest checked, then that local file's attestation is verified, and the index read, the download and a check that could not run are retried 10 s and 30 s apart; an invalid attestation or a digest mismatch is never retried. A failed PyPI attestation check says why: \"attestation is invalid\" only when the verifier rejected it, \"could not check\" with the verifier's reason otherwise, and the release is refused either way. The agent log names the reason a package update failed. Carries everything in 1.12.1.",
+  "version": "1.12.3b1",
+  "summary": "Composer 1.12.3, a fix release on 1.12, paired with DjangoLux 1.17.4. The downgrade guard compares the DjangoLux that runs: when the runtime volume's active release is newer than the DjangoLux baked into the image, and the image meets that release's floor, the active release is compared with the deploy record, so a stack that once ran a newer-baked image and now runs a newer release inline is no longer refused at start once that image's release was pruned from the volume. Unknown migrations are still refused. Carries everything in 1.12.2: inline DjangoLux updates download the wheel once, verify the local file and retry a dropping link to PyPI; attestation failures say why.",
   "highlights": [
+    "The downgrade guard compares the active DjangoLux release when it is newer than the baked one and the image meets its floor.",
     "Inline updates download the wheel once, verify the local file and retry a dropping link (10 s, 30 s); invalid or mismatched is final.",
     "Attestation failures say \"invalid\" or \"could not check\", with the verifier's reason; both refuse the wheel.",
     "The agent log names why an inline DjangoLux update failed.",
     "Paired with DjangoLux 1.17.4, whose Updates card shows this reason instead of \"exit 1\".",
     "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and later."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.3b1"
 }
