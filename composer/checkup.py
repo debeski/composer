@@ -34,6 +34,8 @@ from .stack_cleanup import OBSOLETE_SERVICES
 
 # First DjangoLux whose inline updates Composer can drive end to end.
 DLUX_COMPOSER_UPDATER_MIN = (1, 8, 0)
+# DjangoLux drops Celery and its stack contract stops tolerating docker-socket-proxy.
+CELERY_DROPPED_FLOOR = (1, 18, 0)
 
 OK = "ok"
 WARN = "warn"
@@ -496,8 +498,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
     )
 
     def _check_docker_proxy(self) -> Optional[Dict[str, Any]]:
-        """FAIL when docker-socket-proxy accepts writes; WARN when it is only a leftover
-        beside composer-executor. None when there is none, or it is unreadable."""
+        """FAIL when docker-socket-proxy accepts writes, or is a leftover beside
+        composer-executor on DjangoLux 1.18.0 or later (whose stack contract lets only
+        composer-executor mount the Docker socket); WARN for that leftover on an older
+        DjangoLux. None when there is none, or it is unreadable."""
         if "docker-socket-proxy" not in set(self.services):
             return None
         ok, out, _err = self.run_docker_compose(["config", "--format", "json"], timeout=20)
@@ -518,12 +522,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if enabled:
             return self._writable_proxy(enabled)
         if "composer-executor" in set(self.services):
+            contract = self._stack_on_dlux(CELERY_DROPPED_FLOOR)
             return _result(
-                WARN,
+                FAIL if contract else WARN,
                 "docker-proxy",
                 "docker-socket-proxy lets composer-agent read every container's environment "
                 "(database password, SECRET_KEY) and files. composer-agent no longer uses it: "
-                "composer-executor answers its Docker reads.",
+                "composer-executor answers its Docker reads"
+                + (", and only composer-executor may mount the Docker socket." if contract else "."),
                 fix=(
                     "Run './start.sh check --fix': it removes the proxy's container and its service "
                     "from the generated Composer block. A proxy outside that block must be removed "
@@ -4915,6 +4921,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         entries.append({"name": "recreate-services", "files": [], "diff": "", "note": note})
         return entries
 
+    def _stack_on_dlux(self, floor: Tuple[int, int, int]) -> bool:
+        """Does this stack run, or is it about to deploy, DjangoLux ``floor`` or later?
+        The running release first, then the image the Compose files name. Unknown is no."""
+        cache = self.__dict__.setdefault("_stack_on_dlux_cache", {})
+        if floor not in cache:
+            running = self._running_dlux_version()
+            if running is not None and tuple(running) >= floor:
+                cache[floor] = True
+            else:
+                _image, configured = self._configured_dlux_version()
+                cache[floor] = configured is not None and tuple(configured) >= floor
+        return cache[floor]
+
     def _configured_dlux_version(self) -> Tuple[str, Optional[Tuple[int, int, int]]]:
         """``(image, (major, minor, patch) or None)``: the DjangoLux baked into the app
         image the Compose files name, read only when Docker already has that image.
@@ -5270,13 +5289,30 @@ print(json.dumps(out))
         self._celery_probe_cache = reason
         return reason
 
+    CELERY_BY_HAND = (
+        "move the project's tasks to @dlux.taskrunner.task and their schedule to DLUX_TASK_SCHEDULE, "
+        "then remove the celery service, celery.py and the CELERY_* settings by hand "
+        "(DjangoLux docs/task-runner.md, \"Moving project tasks from Celery\")"
+    )
+
     def _check_celery(self) -> Optional[Dict[str, Any]]:
-        """On a schema 5 stack, can celery still run the project's own tasks?"""
+        """On a schema 5 stack, celery runs only the project's own tasks. From DjangoLux
+        1.18.0, WARN that DjangoLux no longer supports that; offer --fix only when it
+        cannot run."""
         if not {"worker", "celery"} <= set(self.services):
             return None
         reason = self._celery_unusable()
         if not reason:
-            return None
+            if not self._stack_on_dlux(CELERY_DROPPED_FLOOR):
+                return None
+            return _result(
+                WARN,
+                "celery",
+                "celery runs the project's own tasks. DjangoLux no longer supports Celery for project "
+                "tasks; its tasks run in worker, which can run the project's too.",
+                fix="Move the project's tasks to the DjangoLux task manager, then remove celery by hand.",
+                manual=self.CELERY_BY_HAND,
+            )
         return _result(
             WARN,
             "celery",

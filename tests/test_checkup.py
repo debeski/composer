@@ -670,21 +670,62 @@ class DockerProxyCheckTests(unittest.TestCase):
         self.launcher.services = ["web"]
         self.assertIsNone(self._check({"POST": "1"}))
 
-    def test_a_read_only_proxy_beside_an_executor_is_a_leftover_warning(self):
-        """Its container inspect hands composer-agent every service's environment."""
+    def test_a_read_only_proxy_beside_an_executor_fails_on_dlux_1_18(self):
+        """Its container inspect hands composer-agent every service's environment, and the
+        DjangoLux 1.18.0 stack contract lets only composer-executor mount the Docker socket."""
         self.launcher.services = ["web", "composer-agent", "composer-executor", "docker-socket-proxy"]
-        result = self._check({"CONTAINERS": "1", "POST": "0", "EXEC": "0"})
-        self.assertEqual(result["level"], WARN)
+        with patch.object(self.launcher, "_stack_on_dlux", return_value=True) as gate:
+            result = self._check({"CONTAINERS": "1", "POST": "0", "EXEC": "0"})
+        gate.assert_called_once_with((1, 18, 0))
+        self.assertEqual(result["level"], FAIL)
         self.assertIn("environment", result["message"])
+        self.assertIn("only composer-executor may mount", result["message"])
+        self.assertIn("check --fix", result["fix"])
+
+    def test_a_read_only_proxy_beside_an_executor_warns_before_dlux_1_18(self):
+        self.launcher.services = ["web", "composer-agent", "composer-executor", "docker-socket-proxy"]
+        with patch.object(self.launcher, "_stack_on_dlux", return_value=False):
+            result = self._check({"CONTAINERS": "1", "POST": "0", "EXEC": "0"})
+        self.assertEqual(result["level"], WARN)
+        self.assertNotIn("only composer-executor may mount", result["message"])
         self.assertIn("check --fix", result["fix"])
 
     def test_a_writable_proxy_beside_an_executor_still_fails(self):
         self.launcher.services = ["web", "composer-agent", "composer-executor", "docker-socket-proxy"]
-        self.assertEqual(self._check({"POST": "1"})["level"], FAIL)
+        with patch.object(self.launcher, "_stack_on_dlux", return_value=False):
+            self.assertEqual(self._check({"POST": "1"})["level"], FAIL)
 
     def test_a_hardened_stack_without_a_proxy_reports_nothing(self):
         self.launcher.services = ["web", "composer-agent", "composer-executor"]
         self.assertIsNone(self._check({}))
+
+
+class StackOnDluxTests(unittest.TestCase):
+    def setUp(self):
+        self.launcher = DockerComposeLauncher()
+
+    def _gate(self, running, configured):
+        with (
+            patch.object(self.launcher, "_running_dlux_version", return_value=running),
+            patch.object(self.launcher, "_configured_dlux_version", return_value=("img", configured)) as image,
+        ):
+            return self.launcher._stack_on_dlux((1, 18, 0)), image.called
+
+    def test_the_running_release_decides_first(self):
+        self.assertEqual(self._gate((1, 18, 0), None), (True, False))
+
+    def test_an_older_running_release_falls_back_to_the_named_image(self):
+        self.assertEqual(self._gate((1, 17, 4), (1, 18, 0)), (True, True))
+        self.launcher = DockerComposeLauncher()
+        self.assertEqual(self._gate((1, 17, 4), (1, 17, 4)), (False, True))
+
+    def test_an_unknown_version_is_no(self):
+        self.assertEqual(self._gate(None, None), (False, True))
+
+    def test_a_prerelease_counts(self):
+        from composer.agent_installer import parse_dlux_version
+        self.assertEqual(self._gate(parse_dlux_version("1.18.0b1"), None), (True, False))
+
 
 
 class CheckupRunTests(unittest.TestCase):
