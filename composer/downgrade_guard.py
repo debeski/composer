@@ -28,12 +28,14 @@ version in the project release manifest (``org.dlux.project.release-manifest``,
 falling back to ``org.opencontainers.image.version``). So the record's ``dlux``
 is the newest *baked* DjangoLux deployed, not the release that runs: an inline
 update activates a newer release on the runtime volume without a deploy, and the
-record keeps the image's version. That is enough. DjangoLux's supervisor serves
-a volume release only while it is newer than the baked package, so an image
-baked older than the active release still runs the active release, and the
-floor check below refuses an image that release cannot run on. A dimension either side
-does not label is not compared; a target that labels neither while the
-recorded release did is refused, since nothing shows it is not older.
+record keeps the image's version. DjangoLux's supervisor serves a volume release
+only while it is newer than the baked package, so an image baked older than the
+active release still runs the active release. The target's DjangoLux is
+therefore the active release when that is newer than the baked version and the
+image meets its floor (``effective_target``); the floor check below refuses an
+image that release cannot run on. A dimension either side does not label is not
+compared; a target that labels neither while the recorded release did is
+refused, since nothing shows it is not older.
 
 The baked DjangoLux version is also checked against the image floor of the
 release the runtime volume has active (``requires.baked_image`` in
@@ -459,6 +461,23 @@ def below_runtime_floor(target: Mapping[str, str], runtime: Mapping[str, str]) -
         f"DjangoLux {target['dlux']} is below the image floor {runtime['floor']} of the "
         f"active runtime release {runtime.get('active') or '(unknown)'}"
     )
+
+
+def effective_target(target: Mapping[str, str], runtime: Mapping[str, str]) -> Dict[str, str]:
+    """The target's versions with DjangoLux as the release it will run.
+
+    The active runtime release runs instead of the baked package when it is
+    newer and the image meets its declared floor. Without a declared floor
+    nothing shows the image's supervisor serves it, so the baked version stays.
+    """
+    result = dict(target)
+    baked = versions.try_parse(target.get("dlux"))
+    active = versions.try_parse(runtime.get("active"))
+    floor = versions.try_parse(runtime.get("floor"))
+    if baked is None or active is None or floor is None or active <= baked or baked < floor:
+        return result
+    result["dlux"] = str(runtime["active"])
+    return result
 
 
 def parse_applied(output: str) -> set:
@@ -987,7 +1006,8 @@ class DowngradeGuardMixin:
         self.guard_target = (image, target)
         floor = newest(self.guard_records, self.deployed_app_versions(services))
         runtime_reason = below_runtime_floor(target, runtime) if target.get("dlux") else None
-        found = downgrades(target, floor)
+        running = effective_target(target, runtime)
+        found = downgrades(running, floor)
         unlabeled = not target and bool(floor)
         unknown = unknown_migrations(applied or set(), known)
         if not found and not unlabeled and not runtime_reason and not unknown:
@@ -998,11 +1018,11 @@ class DowngradeGuardMixin:
             why = f"the project's own app{'s' if len(own) > 1 else ''} {', '.join(own)} {'are' if len(own) > 1 else 'is'} among them"
         elif not unlabeled and not runtime_reason and all(label == "DjangoLux" for label, _, _ in found):
             allowed, verdict = rollback_verdict(
-                target.get("dlux", ""), floor.get("dlux", ""), unknown,
+                running.get("dlux", ""), floor.get("dlux", ""), unknown,
                 self.readable_releases(image, services, runtime, unknown),
             )
             if allowed:
-                self.warn_operator(rollback_warning(target["dlux"], verdict))
+                self.warn_operator(rollback_warning(running["dlux"], verdict))
                 return True, ""
             why = verdict
         if found or unlabeled or runtime_reason:
