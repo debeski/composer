@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.3
+
+- **Stable 1.12.3**: Promote the published and accepted 1.12.3b1, paired with DjangoLux 1.17.4: the downgrade guard compares the DjangoLux that runs (`downgrade_guard.effective_target`: the active runtime release when it is newer than the baked version and the image meets its floor), so a stack running a newer release inline is no longer refused at start once a newer-baked image's release was pruned from the runtime volume (C4). Carries everything in 1.12.2. Accepted on testbed-dlux through the beta channel: a plain `./start.sh` on the stack 1.12.2 refused started healthy.
+
 ## v1.12.3b1
 
 - **The Downgrade Guard Compares The DjangoLux That Runs (1.17.4 stable-channel check, C4)**: the guard compared only the image's baked DjangoLux (`org.<project>.dlux_baked_version`) with the deploy record, so a stack whose image is baked older than the record but runs a newer active release from the runtime volume was refused at `./start.sh` ("DjangoLux 1.16.3 is older than 1.17.2b1; DjangoLux 1.17.2b1's release manifest cannot be read here") once inline updates had pruned the recorded release from the volume. It passed earlier only through `rollback_verdict` while that release was still there. New `downgrade_guard.effective_target(target, runtime)` takes the active release as the target's DjangoLux when it is newer than the baked version and the image meets its declared floor (`requires.baked_image`); `downgrade_guard()` compares that and hands it to `rollback_verdict`. Without a declared floor, or with an image below it, the baked version is compared as before; unknown migrations are still refused; the record keeps the baked version. Documented in `docs/deploying.md` (downgrade guard). Guard code unchanged since 1.11.2; found on testbed-dlux after a 1.17.2b1-baked candidate image had run there.
