@@ -418,10 +418,11 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Checks:** whether the stack still runs a `docker-socket-proxy`. No finding without
   one.
 - **OK** a read-only proxy on a stack without `composer-executor` (a legacy agent
-  reads through it). **FAIL** a read-only proxy beside `composer-executor`: it lets
-  `composer-agent` read every container's environment and files, the agent does not
-  use it, and the DjangoLux stack contract lets only `composer-executor` mount the
-  Docker socket. **FAIL** `POST` or `EXEC` is enabled.
+  reads through it). **FAIL** a read-only proxy beside `composer-executor` on
+  DjangoLux 1.18.0 or later: it lets `composer-agent` read every container's
+  environment and files, the agent does not use it, and the DjangoLux stack contract
+  lets only `composer-executor` mount the Docker socket. On an older DjangoLux the
+  same leftover is a **WARN**. **FAIL** `POST` or `EXEC` is enabled.
 - **`--fix`:** removes the proxy from the generated block, its container first
   (resident-block repair or `executor enable`), then re-checks. A proxy outside the
   generated block is removed by hand. Why:
@@ -818,8 +819,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   (no Compose hooks, mounts or environment) looks up the `celery` module and the app
   its command names (`-A`/`--app`), importing nothing of the project but that app's
   package.
-- **WARN** celery can run: it runs only the project's own tasks, and DjangoLux no
-  longer supports Celery for project tasks. Move them to `@dlux.taskrunner.task` and
+- **WARN** celery can run on DjangoLux 1.18.0 or later: it runs only the project's
+  own tasks, and DjangoLux no longer supports Celery for project tasks. On an older
+  DjangoLux a working celery gets no finding. Move them to `@dlux.taskrunner.task` and
   `DLUX_TASK_SCHEDULE`, then remove the service, `celery.py` and the `CELERY_*`
   settings by hand; `--fix` leaves a working celery in place.
 - **WARN** the image has no Celery, or no such app: celery restarts for good, while

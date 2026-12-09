@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **A Working Project Celery Is Warned About, Not Removed (DjangoLux 1.18.0)**: `_check_celery` now answers WARN for a `celery` service beside `worker` that can run (it used to report nothing): DjangoLux no longer supports Celery for project tasks. The finding names the move to `@dlux.taskrunner.task` and `DLUX_TASK_SCHEDULE` and carries a by-hand step (`CELERY_BY_HAND`); `check --fix` leaves a working celery in place and still removes one the image cannot run. Documented in `docs/check.md` (`celery`).
-- **A Leftover docker-socket-proxy Fails The Check (DjangoLux 1.18.0)**: a read-only `docker-socket-proxy` beside `composer-executor` is now FAIL instead of WARN, matching DjangoLux 1.18.0's stack contract, which no longer tolerates its socket mount. `check --fix` still removes it from the generated block. Documented in `docs/check.md` (`docker-proxy`) and `docs/executor-hardening.md`.
+- **A Working Project Celery Is Warned About, Not Removed (DjangoLux 1.18.0)**: `_check_celery` now answers WARN for a `celery` service beside `worker` that can run when the stack runs, or its named image bakes, DjangoLux 1.18.0 or later (`_stack_on_dlux(CELERY_DROPPED_FLOOR)`; an older DjangoLux still gets no finding): DjangoLux no longer supports Celery for project tasks. The finding names the move to `@dlux.taskrunner.task` and `DLUX_TASK_SCHEDULE` and carries a by-hand step (`CELERY_BY_HAND`); `check --fix` leaves a working celery in place and still removes one the image cannot run. Documented in `docs/check.md` (`celery`).
+- **A Leftover docker-socket-proxy Fails The Check (DjangoLux 1.18.0)**: a read-only `docker-socket-proxy` beside `composer-executor` is now FAIL instead of WARN on DjangoLux 1.18.0 or later (still WARN below it), matching DjangoLux 1.18.0's stack contract, which no longer tolerates its socket mount. `check --fix` still removes it from the generated block. Documented in `docs/check.md` (`docker-proxy`) and `docs/executor-hardening.md`.
 
 ## v1.12.3
 

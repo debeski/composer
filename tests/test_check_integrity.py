@@ -361,8 +361,9 @@ class ServiceStateTests(unittest.TestCase):
 class CeleryProbeTests(unittest.TestCase):
     """#4: a project image without Celery is detected, so `--fix` can offer to remove celery."""
 
-    def _probe(self, output, command=None):
+    def _probe(self, output, command=None, dlux_1_18=True):
         launcher = DockerComposeLauncher()
+        launcher._stack_on_dlux = lambda floor: dlux_1_18
         launcher.services = ["web", "worker", "celery"]
         config = {"services": {"celery": {"command": command or [
             "python", "-m", "dlux.updater.supervisor", "--", "python", "-m", "celery", "-A", "config", "worker"]}}}
@@ -396,6 +397,11 @@ class CeleryProbeTests(unittest.TestCase):
         self.assertIn("no longer supports Celery", check["message"])
         self.assertNotIn("check --fix", check["fix"])
         self.assertIn("by hand", check["manual"])
+
+    def test_a_working_celery_is_not_reported_before_dlux_1_18(self):
+        reason, check, _args = self._probe('{"celery": true, "app": true}', dlux_1_18=False)
+        self.assertEqual(reason, "")
+        self.assertIsNone(check)
 
 
 class CeleryRemovalTests(_Project):
