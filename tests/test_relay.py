@@ -76,8 +76,9 @@ class FakeConnection:
         self.host, self.address, self.timeout, self.sent, self.closed = host, address, timeout, None, False
         FakeConnection.instances.append(self)
 
-    def request(self, method, target, headers=None):
+    def request(self, method, target, body=None, headers=None):
         self.sent = (method, target, dict(headers or {}))
+        self.body = body
 
     def getresponse(self):
         return FakeConnection.response
@@ -127,7 +128,8 @@ class ParseOperationTests(unittest.TestCase):
         parse_operation({**PAGE, "url": "https://rates.example.com:443/x"})
 
     def test_unknown_keys_methods_and_names_are_refused(self):
-        self.bad(method="POST")
+        self.bad(method="PUT")
+        self.bad(method="post")
         self.bad(surprise=True)
         self.bad(name="Rates")
         self.bad(name="rates")

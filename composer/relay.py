@@ -90,12 +90,13 @@ DEFAULT_CONTENT_TYPES = {
 
 OPERATION_KEYS = {"name", "method", "url", "params", "headers", "auth", "response", "timeout", "rate"}
 PARAM_KEYS = {"type", "in", "required", "max", "min", "pattern"}
-RESPONSE_KEYS = {"type", "fields", "max_bytes", "content_types"}
+RESPONSE_KEYS = {"type", "fields", "max_bytes", "content_types", "field_max"}
+#: The longest string a JSON projection returns unless the operation says otherwise.
+DEFAULT_FIELD_MAX = 2000
+METHODS = {"GET", "POST"}
 
-#: Operations Composer itself ships. Same shape as a declared operation and
-#: parsed by the same code; they are trusted by being part of this release, so
-#: no lock is needed. DjangoLux features (weather) are added here.
-BUILTIN_OPERATIONS: List[Dict[str, Any]] = [
+#: The weather operations; ``tests/fixtures/relay_weather_ops.json`` is the same list.
+WEATHER_OPERATIONS: List[Dict[str, Any]] = [
     {
         "name": "weather.geocode",
         "url": "https://api.openweathermap.org/geo/1.0/direct",
@@ -183,6 +184,58 @@ BUILTIN_OPERATIONS: List[Dict[str, Any]] = [
 ]
 
 
+_SIGNIN_TOKEN_PARAMS: Dict[str, Any] = {
+    "grant_type": {"type": "string", "in": "form", "max": 32, "pattern": "^authorization_code$"},
+    "code": {"type": "string", "in": "form", "max": 256, "pattern": "^[A-Za-z0-9._~/+=-]{8,256}$"},
+    # PKCE: Google takes it; Apple documents none, so it is optional.
+    "code_verifier": {"type": "string", "in": "form", "max": 128, "pattern": "^[A-Za-z0-9._~-]{43,128}$", "required": False},
+    "redirect_uri": {
+        "type": "string", "in": "form", "max": 256,
+        "pattern": "^(https://[a-z0-9.-]+(:[0-9]{1,5})?|http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?)/[A-Za-z0-9._~/%-]*$",
+    },
+    "client_id": {"type": "string", "in": "form", "max": 200, "pattern": "^[A-Za-z0-9._-]{1,200}$"},
+}
+_SIGNIN_KEYS_FIELDS = ["keys.[].kid", "keys.[].kty", "keys.[].alg", "keys.[].use", "keys.[].n", "keys.[].e"]
+
+
+def _signin_operations(provider: str, token_url: str, keys_url: str) -> List[Dict[str, Any]]:
+    return [
+        {
+            "name": f"signin.{provider}.token",
+            "method": "POST",
+            "url": token_url,
+            "params": _SIGNIN_TOKEN_PARAMS,
+            "auth": {"placement": "form", "name": "client_secret"},
+            "headers": {"Accept": "application/json"},
+            "response": {"type": "json", "fields": ["id_token"], "field_max": 8192, "max_bytes": 65536},
+            "timeout": 10,
+            "rate": {"per_minute": 120},
+        },
+        {
+            "name": f"signin.{provider}.keys",
+            "url": keys_url,
+            "headers": {"Accept": "application/json"},
+            "response": {"type": "json", "fields": _SIGNIN_KEYS_FIELDS, "max_bytes": 65536},
+            "timeout": 10,
+            "rate": {"per_minute": 30},
+        },
+    ]
+
+
+#: Google and Apple sign-in for DjangoLux public users: the authorization-code
+#: exchange (the client secret sealed, sent as the ``client_secret`` form field;
+#: only ``id_token`` comes back) and the provider's signing keys.
+#: ``tests/fixtures/relay_signin_ops.json`` is the same list.
+SIGNIN_OPERATIONS: List[Dict[str, Any]] = [
+    *_signin_operations("google", "https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/certs"),
+    *_signin_operations("apple", "https://appleid.apple.com/auth/token", "https://appleid.apple.com/auth/keys"),
+]
+
+#: Operations Composer itself ships. Same shape as a declared operation and
+#: parsed by the same code; they are trusted by being part of this release, so
+#: no lock is needed.
+BUILTIN_OPERATIONS: List[Dict[str, Any]] = [*WEATHER_OPERATIONS, *SIGNIN_OPERATIONS]
+
 class OperationError(ValueError):
     """A declaration is not acceptable; the message says which rule it broke."""
 
@@ -223,11 +276,14 @@ class Operation:
     per_minute: int
     digest: str
     builtin: bool = False
+    method: str = "GET"
+    field_max: int = DEFAULT_FIELD_MAX
     raw: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def describe(self) -> Dict[str, Any]:
         return {
             "host": self.host,
+            "method": self.method,
             "response": self.response_type,
             "auth": bool(self.auth),
             "params": sorted(self.params),
@@ -263,7 +319,8 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
     name = raw.get("name")
     _require(isinstance(name, str) and NAME_RE.match(name),
              "name must be namespaced like 'app.operation' (lowercase letters, digits, underscore)")
-    _require(raw.get("method", "GET") == "GET", "only GET is supported")
+    method = raw.get("method", "GET")
+    _require(method in METHODS, "method must be GET or POST")
 
     url = raw.get("url")
     _require(isinstance(url, str) and url.startswith("https://"), "url must start with https://")
@@ -292,8 +349,9 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
         _require(not extra, f"parameter {pname}: unknown key(s): {', '.join(extra)}")
         kind = spec.get("type")
         _require(kind in {"string", "integer", "number"}, f"parameter {pname}: type must be string, integer or number")
-        where = spec.get("in", "query")
-        _require(where in {"query", "path"}, f"parameter {pname}: 'in' must be query or path")
+        where = spec.get("in", "form" if method == "POST" else "query")
+        _require(where in {"query", "path", "form"}, f"parameter {pname}: 'in' must be query, path or form")
+        _require(where != "form" or method == "POST", f"parameter {pname}: form parameters need method POST")
         pattern = None
         if spec.get("pattern") is not None:
             _require(kind == "string" and isinstance(spec["pattern"], str) and len(spec["pattern"]) <= 200,
@@ -338,7 +396,8 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
     if auth is not None:
         _require(isinstance(auth, dict) and set(auth) <= {"placement", "name"}, "auth takes 'placement' and 'name'")
         placement = auth.get("placement")
-        _require(placement in {"bearer", "header", "query"}, "auth placement must be bearer, header or query")
+        _require(placement in {"bearer", "header", "query", "form"}, "auth placement must be bearer, header, query or form")
+        _require(placement != "form" or method == "POST", "form auth needs method POST")
         if placement == "bearer":
             _require("name" not in auth, "bearer auth takes no name")
         elif placement == "header":
@@ -346,7 +405,7 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
                      and auth["name"].lower() not in FORBIDDEN_AUTH_HEADERS, "auth header name is not allowed")
         else:
             _require(isinstance(auth.get("name"), str) and QUERY_NAME_RE.match(auth["name"])
-                     and auth["name"] not in params, "auth query name is not allowed or collides with a parameter")
+                     and auth["name"] not in params, f"auth {placement} name is not allowed or collides with a parameter")
 
     response = raw.get("response")
     _require(isinstance(response, dict), "response is required")
@@ -362,7 +421,8 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
                  "a json response needs 1 to 32 field paths such as 'main.temp' or '[].name'")
         fields = tuple(listed)
     else:
-        _require("fields" not in response, "a text response takes no fields")
+        _require("fields" not in response and "field_max" not in response, "a text response takes no fields")
+    field_max = _int_in(response.get("field_max"), 1, 16384, DEFAULT_FIELD_MAX, "response field_max")
     max_bytes = _int_in(response.get("max_bytes"), 1, MAX_RESPONSE_BYTES, 262144, "response max_bytes")
     types = response.get("content_types", DEFAULT_CONTENT_TYPES[rtype])
     _require(isinstance(types, list) and 1 <= len(types) <= 8
@@ -379,6 +439,7 @@ def parse_operation(raw: Any, *, builtin: bool = False) -> Operation:
     return Operation(
         name=name, host=host, path=path, params=params, headers=headers, auth=auth,
         response_type=rtype, fields=fields, max_bytes=max_bytes, content_types=tuple(types),
+        method=method, field_max=field_max,
         timeout=float(timeout), per_minute=per_minute, digest=operation_digest(raw),
         builtin=builtin, raw=raw,
     )
@@ -597,23 +658,23 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def _project(node: Any, tokens: List[str]) -> Any:
+def _project(node: Any, tokens: List[str], field_max: int = DEFAULT_FIELD_MAX) -> Any:
     if not tokens:
         if isinstance(node, str):
-            return node[:2000]
+            return node[:field_max]
         return node if node is None or isinstance(node, (bool, int, float)) else None
     head, rest = tokens[0], tokens[1:]
     if head == "[]":
-        return [_project(item, rest) for item in node[:100]] if isinstance(node, list) else None
+        return [_project(item, rest, field_max) for item in node[:100]] if isinstance(node, list) else None
     if isinstance(node, dict):
-        return _project(node.get(head), rest)
+        return _project(node.get(head), rest, field_max)
     if isinstance(node, list) and head.isdigit() and int(head) < len(node):
-        return _project(node[int(head)], rest)
+        return _project(node[int(head)], rest, field_max)
     return None
 
 
-def project_fields(data: Any, fields: Tuple[str, ...]) -> Dict[str, Any]:
-    return {path: _project(data, path.split(".")) for path in fields}
+def project_fields(data: Any, fields: Tuple[str, ...], field_max: int = DEFAULT_FIELD_MAX) -> Dict[str, Any]:
+    return {path: _project(data, path.split("."), field_max) for path in fields}
 
 
 def check_param(param: Param, value: Any) -> str:
@@ -662,6 +723,7 @@ def perform(
     for name in [n for n, p in operation.params.items() if p.where == "path"]:
         path = path.replace("{" + name + "}", quote(values[name], safe=""))
     query = [(n, v) for n, v in values.items() if operation.params[n].where == "query"]
+    form = [(n, v) for n, v in values.items() if operation.params[n].where == "form"]
     headers = {"Accept-Encoding": "identity", "Connection": "close", "User-Agent": "composer-relay/1"}
     headers.update(operation.headers)
     if operation.auth:
@@ -670,15 +732,25 @@ def perform(
             headers["Authorization"] = f"Bearer {secret}"
         elif placement == "header":
             headers[operation.auth["name"]] = str(secret)
+        elif placement == "form":
+            form.append((operation.auth["name"], str(secret)))
         else:
             query.append((operation.auth["name"], str(secret)))
     target = path + ("?" + urlencode(query) if query else "")
+    body_out: Optional[bytes] = None
+    if operation.method == "POST":
+        body_out = urlencode(form).encode("ascii")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        headers["Content-Length"] = str(len(body_out))
 
     address = resolver(operation.host)
     connection = connection_factory(operation.host, address, operation.timeout)
     try:
         try:
-            connection.request("GET", target, headers=headers)
+            if body_out is None:
+                connection.request("GET", target, headers=headers)
+            else:
+                connection.request("POST", target, body=body_out, headers=headers)
             response = connection.getresponse()
             status = response.status
             content_type = (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
@@ -700,7 +772,7 @@ def perform(
         raise RelayFailure("response", "the response is larger than the operation allows")
     if operation.response_type == "json":
         try:
-            data = project_fields(json.loads(body), operation.fields)
+            data = project_fields(json.loads(body), operation.fields, operation.field_max)
         except ValueError:
             raise RelayFailure("response", "the response is not valid JSON") from None
         return {"http_status": status, "content_type": content_type, "bytes": len(body), "data": data}

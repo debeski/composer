@@ -26,10 +26,27 @@ or command. Operations come from:
 
 - **Built-in** (`BUILTIN_OPERATIONS` in `composer/relay.py`): shipped with this
   release, trusted by being part of it, no lock needed, and a project cannot shadow
-  one. Today: `weather.geocode` (city search) and `weather.current` (a reading), both
-  to `api.openweathermap.org` with the API key sealed and sent as the `appid` query
-  parameter. Their exact shape is `tests/fixtures/relay_weather_ops.json`, which
-  DjangoLux's tests check `dlux/weather.py` against.
+  one:
+  - `weather.geocode` (city search) and `weather.current` (a reading), both to
+    `api.openweathermap.org` with the API key sealed and sent as the `appid` query
+    parameter. Their exact shape is `tests/fixtures/relay_weather_ops.json`, which
+    DjangoLux's tests check `dlux/weather.py` against.
+  - `signin.google.token` and `signin.apple.token`: DjangoLux public users' Google
+    and Apple sign-in. Each POSTs the authorization-code exchange as a form to
+    `oauth2.googleapis.com/token` or `appleid.apple.com/auth/token`, with the client
+    secret sealed and sent as the `client_secret` form field (for Apple, the signed
+    JWT DjangoLux makes from the stored key). Only `id_token` comes back; access and
+    refresh tokens are never projected. Parameters: `grant_type`
+    (`authorization_code` only), `code`, `code_verifier` (PKCE), `redirect_uri`
+    (https, or `http://localhost` / `127.0.0.1` for development) and `client_id`,
+    each with a pattern.
+  - `signin.google.keys` and `signin.apple.keys`: the providers' public signing
+    keys (`www.googleapis.com/oauth2/v3/certs`, `appleid.apple.com/auth/keys`),
+    returning only `kid`, `kty`, `alg`, `use`, `n` and `e`, so DjangoLux can check
+    each `id_token`'s signature itself.
+
+  Their exact shape is `tests/fixtures/relay_signin_ops.json`, which DjangoLux's
+  tests check `dlux/auth/social.py` against.
 - **Declared by the project** in `relay/operations.json` in the project directory.
   The agent already mounts the project directory read-only (`${PWD}:${PWD}:ro`)
   and the application services do not, so application code cannot edit it. A
@@ -50,11 +67,12 @@ or command. Operations come from:
 | Field | Rule |
 | --- | --- |
 | `name` | `app.operation`, lowercase, at least two dotted parts |
+| `method` | `GET` (default) or `POST`; a `POST` sends its `form` parameters as `application/x-www-form-urlencoded` |
 | `url` | `https://`, an exact lowercase DNS name (no IP, wildcard, port other than 443, credentials, query or fragment), a plain path; `{param}` placeholders for path parameters |
-| `params` | each `string` (with `max`, `pattern`), `integer` or `number` (`min`, `max`); `in`: `query` or `path`; path parameters need a pattern; at most 16 |
+| `params` | each `string` (with `max`, `pattern`), `integer` or `number` (`min`, `max`); `in`: `query`, `path` or `form` (`POST` only, and its default there); path parameters need a pattern; at most 16 |
 | `headers` | only `User-Agent`, `Accept`, `Accept-Language`; printable ASCII |
-| `auth` | one secret: `bearer`, `header` (name) or `query` (name); never a forbidden header |
-| `response` | `text` (bounded, decoded) or `json` (only the listed `fields` come back: dotted paths, `[]` maps a list, scalars only); `max_bytes` up to 1 MiB; `content_types` |
+| `auth` | one secret: `bearer`, `header` (name), `query` (name) or `form` (name, `POST` only); never a forbidden header or a declared parameter's name |
+| `response` | `text` (bounded, decoded) or `json` (only the listed `fields` come back: dotted paths, `[]` maps a list, scalars only); `max_bytes` up to 1 MiB; `content_types`; `field_max`, the longest string a json field returns (1-16384, default 2000; longer strings are cut) |
 | `timeout` / `rate` | 1-15 s (default 10); `per_minute` 1-120 (default 30) |
 
 Unknown keys are refused. Invalid or unapproved operations are listed in

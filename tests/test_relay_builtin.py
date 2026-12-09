@@ -15,12 +15,17 @@ class BuiltinOperationTests(unittest.TestCase):
         return json.loads((FIXTURES / "relay_weather_ops.json").read_text())["operations"]
 
     def test_builtins_are_exactly_the_specification_shared_with_djangolux(self):
-        self.assertEqual(relay.BUILTIN_OPERATIONS, self.spec())
+        self.assertEqual(relay.WEATHER_OPERATIONS, self.spec())
+        signin = json.loads((FIXTURES / "relay_signin_ops.json").read_text())["operations"]
+        self.assertEqual(relay.SIGNIN_OPERATIONS, signin)
+        self.assertEqual(relay.BUILTIN_OPERATIONS, self.spec() + signin)
 
     def test_builtins_parse_and_run_without_a_lock_or_a_project_directory(self):
         catalog = build_catalog(None)
-        self.assertEqual(sorted(catalog.operations), ["weather.current", "weather.geocode"])
-        self.assertTrue(all(op.builtin and op.host == "api.openweathermap.org" for op in catalog.operations.values()))
+        self.assertEqual(sorted(catalog.operations), sorted(op["name"] for op in relay.BUILTIN_OPERATIONS))
+        self.assertTrue(all(op.builtin for op in catalog.operations.values()))
+        self.assertTrue(all(catalog.operations[name].host == "api.openweathermap.org"
+                            for name in ("weather.current", "weather.geocode")))
         self.assertEqual(catalog.unapproved, [])
 
     def test_a_project_cannot_shadow_a_builtin(self):
@@ -68,7 +73,7 @@ class BuiltinOperationTests(unittest.TestCase):
         responder = RelayResponder(state, agent, None, composer_version="test")
         responder.answer()
         caps = json.loads((state / "relay" / "capabilities.json").read_text())
-        self.assertEqual(sorted(caps["operations"]), ["weather.current", "weather.geocode"])
+        self.assertEqual(sorted(caps["operations"]), sorted(op["name"] for op in relay.BUILTIN_OPERATIONS))
         self.assertTrue(caps["operations"]["weather.geocode"]["builtin"] and caps["operations"]["weather.geocode"]["auth"])
 
     def test_projection_matches_the_cases_djangolux_also_checks(self):
