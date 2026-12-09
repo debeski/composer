@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.12.3",
-  "summary": "Composer 1.12.3, a fix release on 1.12, paired with DjangoLux 1.17.4. The downgrade guard compares the DjangoLux that runs: when the runtime volume's active release is newer than the DjangoLux baked into the image, and the image meets that release's floor, the active release is compared with the deploy record, so a stack that once ran a newer-baked image and now runs a newer release inline is no longer refused at start once that image's release was pruned from the volume. Unknown migrations are still refused. Carries everything in 1.12.2: inline DjangoLux updates download the wheel once, verify the local file and retry a dropping link to PyPI; attestation failures say why.",
+  "version": "1.12.4b1",
+  "summary": "Composer 1.12.4, paired with DjangoLux 1.18.0. Four built-in relay operations carry Google and Apple sign-in for DjangoLux public users (the OAuth code exchange and the providers' signing keys), so web and worker keep no internet; the operation schema gains form-encoded POST and a longer JSON field limit for them. On DjangoLux 1.18.0 and later, check warns about a project celery service (DjangoLux no longer supports Celery for project tasks) and fails a leftover docker-socket-proxy; older DjangoLux stacks see no change.",
   "highlights": [
-    "The downgrade guard compares the active DjangoLux release when it is newer than the baked one and the image meets its floor.",
-    "Inline updates download the wheel once, verify the local file and retry a dropping link (10 s, 30 s); invalid or mismatched is final.",
-    "Attestation failures say \"invalid\" or \"could not check\", with the verifier's reason; both refuse the wheel.",
-    "The agent log names why an inline DjangoLux update failed.",
-    "Paired with DjangoLux 1.17.4, whose Updates card shows this reason instead of \"exit 1\".",
+    "New relay operations signin.google.token, signin.google.keys, signin.apple.token and signin.apple.keys for DjangoLux 1.18.0's Google and Apple sign-in.",
+    "Relay operations can POST form-encoded bodies, put the sealed secret in a form field, and return JSON fields up to 16384 characters.",
+    "On DjangoLux 1.18.0+, a working project celery service is a WARN with the move to dlux.taskrunner; check --fix leaves it in place.",
+    "On DjangoLux 1.18.0+, a leftover docker-socket-proxy beside composer-executor is a FAIL; check --fix removes it.",
+    "Paired with DjangoLux 1.18.0b1.",
     "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and later."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.3"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.4b1"
 }
