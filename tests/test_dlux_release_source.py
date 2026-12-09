@@ -176,11 +176,92 @@ class DownloadTests(unittest.TestCase):
             source.download_wheel(self._candidate(payload), self.root / "w.whl", opener=opener)
 
 
+    def test_a_stalled_transfer_is_tried_again(self):
+        payload = _wheel_bytes()
+        calls, sleeps = [], []
+
+        def opener(request, timeout=None):
+            calls.append(timeout)
+            if len(calls) < 3:
+                raise TimeoutError("The read operation timed out")
+            return _Response(payload, "https://files.pythonhosted.org/x.whl", None)
+
+        path = source.download_wheel(self._candidate(payload), self.root / "w.whl",
+                                     opener=opener, sleep=sleeps.append)
+        self.assertEqual(path.read_bytes(), payload)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, list(source.RETRY_DELAYS))
+
+    def test_a_download_that_never_completes_says_why(self):
+        def opener(request, timeout=None):
+            raise TimeoutError("The read operation timed out")
+
+        with self.assertRaises(ReleaseSourceError) as ctx:
+            source.download_wheel(self._candidate(b"x"), self.root / "w.whl",
+                                  opener=opener, sleep=lambda _s: None)
+        self.assertIn("timed out", str(ctx.exception))
+        self.assertIn("Try again", str(ctx.exception))
+
+    def test_a_digest_mismatch_is_never_tried_again(self):
+        payload = _wheel_bytes()
+        calls = []
+
+        def opener(request, timeout=None):
+            calls.append(1)
+            return _Response(payload, "https://files.pythonhosted.org/x.whl", None)
+
+        candidate = ReleaseCandidate("1.8.0", "w.whl", "https://files.pythonhosted.org/w.whl", "f" * 64)
+        with self.assertRaises(ReleaseSourceError):
+            source.download_wheel(candidate, self.root / "w.whl", opener=opener, sleep=lambda _s: None)
+        self.assertEqual(len(calls), 1)
+
+    def test_obtain_verifies_the_downloaded_wheel(self):
+        """Download once (digest-checked), then verify that file: no second download."""
+        payload = _wheel_bytes()
+        candidate = self._candidate(payload)
+        order = []
+
+        def verify(candidate_, wheel=None, **_kwargs):
+            order.append(("verify", Path(wheel).name if wheel else None, Path(wheel).exists() if wheel else False))
+            raise ReleaseSourceError("stop here")
+
+        real_download = source.download_wheel
+
+        def download(candidate_, destination, **kwargs):
+            order.append(("download",))
+            return real_download(candidate_, destination, opener=_opener_for(payload), sleep=kwargs.get("sleep"))
+
+        with (
+            patch.object(source, "resolve_candidate", return_value=candidate),
+            patch.object(source, "download_wheel", side_effect=download),
+            patch.object(source, "verify_attestation", side_effect=verify),
+        ):
+            with self.assertRaises(ReleaseSourceError):
+                source.obtain("1.8.0", workdir=self.root / "work", sleep=lambda _s: None)
+        self.assertEqual(order, [("download",), ("verify", candidate.filename, True)])
+
+    def test_an_index_read_that_fails_is_tried_again(self):
+        payload = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
+        calls, sleeps = [], []
+
+        def opener(request, timeout=None):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("Name or service not known")
+            return _Response(payload, source.PYPI_SIMPLE_URL, None)
+
+        found = source.fetch_index(opener=opener, sleep=sleeps.append)
+        self.assertEqual([c.version for c in found], ["1.8.0"])
+        self.assertEqual(sleeps, [source.RETRY_DELAYS[0]])
+
 class AttestationTests(unittest.TestCase):
     CANDIDATE = ReleaseCandidate(
         "1.8.0", "django_lux-1.8.0-py3-none-any.whl",
         "https://files.pythonhosted.org/django_lux-1.8.0-py3-none-any.whl", "a" * 64,
     )
+
+    def setUp(self):
+        self.sleeps = []
 
     def test_missing_verifier_refuses_rather_than_passes(self):
         """Fail closed: no verifier must never mean 'unsigned is fine'."""
@@ -196,7 +277,7 @@ class AttestationTests(unittest.TestCase):
 
         with patch.object(source.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError):
-                source.verify_attestation(self.CANDIDATE, runner=lambda *a, **k: _Completed())
+                source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
 
     def _refusal(self, stderr):
         class _Completed:
@@ -206,7 +287,7 @@ class AttestationTests(unittest.TestCase):
         _Completed.stderr = stderr
         with patch.object(source.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
-                source.verify_attestation(self.CANDIDATE, runner=lambda *a, **k: _Completed())
+                source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
         return str(ctx.exception)
 
     def test_a_download_failure_is_not_called_an_invalid_attestation(self):
@@ -242,7 +323,7 @@ class AttestationTests(unittest.TestCase):
 
         with patch.object(source.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
-                source.verify_attestation(self.CANDIDATE, runner=runner)
+                source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=runner)
         self.assertIn("did not finish in time", str(ctx.exception))
 
     def test_a_passing_verification_is_accepted(self):
@@ -251,7 +332,54 @@ class AttestationTests(unittest.TestCase):
             stdout = stderr = ""
 
         with patch.object(source.importlib.util, "find_spec", return_value=object()):
-            source.verify_attestation(self.CANDIDATE, runner=lambda *a, **k: _Completed())
+            source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
+
+
+    def _scripted(self, *outcomes):
+        """A runner that answers each call with the next (returncode, stderr)."""
+        calls = []
+
+        def runner(command, **_kwargs):
+            calls.append(command[-1])
+            code, stderr = outcomes[len(calls) - 1]
+            return type("Completed", (), {"returncode": code, "stdout": "", "stderr": stderr})()
+        return runner, calls
+
+    def test_a_check_that_could_not_run_is_tried_again(self):
+        runner, calls = self._scripted(
+            (1, "Error downloading file: Read timed out.\n"),
+            (1, "Error trying to get information for 'django-lux' from PyPI: 503\n"),
+            (0, "OK: django_lux-1.8.0-py3-none-any.whl\n"),
+        )
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(self.sleeps, list(source.RETRY_DELAYS))
+
+    def test_an_invalid_attestation_is_never_tried_again(self):
+        runner, calls = self._scripted((1, "Verification failed for x.whl: wrong repository\n"))
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            with self.assertRaises(ReleaseSourceError) as ctx:
+                source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.sleeps, [])
+        self.assertIn("attestation is invalid", str(ctx.exception))
+
+    def test_a_check_that_never_runs_refuses_after_the_last_try(self):
+        runner, calls = self._scripted(*[(1, "Error downloading file: Read timed out.\n")] * 3)
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            with self.assertRaises(ReleaseSourceError) as ctx:
+                source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("Could not check", str(ctx.exception))
+
+    def test_a_downloaded_wheel_is_verified_from_disk(self):
+        """The verifier must not fetch the wheel a second time over a slow link (C3)."""
+        runner, calls = self._scripted((0, ""))
+        wheel = Path("/tmp/django_lux-1.8.0-py3-none-any.whl")
+        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+            source.verify_attestation(self.CANDIDATE, wheel, runner=runner, sleep=self.sleeps.append)
+        self.assertEqual(calls, [str(wheel)])
 
 
 class AssessAndUnpackTests(unittest.TestCase):
@@ -447,15 +575,15 @@ class StaleIndexRetryTests(unittest.TestCase):
         chosen = []
         stale = iter(indexes)
 
-        def capture(candidate, runner=None):
+        def capture(candidate, destination, **_kwargs):
             chosen.append(candidate.version)
             raise self._Selected()
 
         sleeps = []
         with (
-            patch.object(source, "fetch_index", side_effect=lambda opener=None: next(stale)),
+            patch.object(source, "fetch_index", side_effect=lambda **_k: next(stale)),
             patch.object(source, "fetch_release", return_value=None),
-            patch.object(source, "verify_attestation", side_effect=capture),
+            patch.object(source, "download_wheel", side_effect=capture),
         ):
             with self.assertRaises(self._Selected):
                 source.obtain(channel="beta", sleep=sleeps.append, **kwargs)

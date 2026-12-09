@@ -585,7 +585,7 @@ class SteppingStoneTests(_Project):
         self.write("compose.yml", 'x-environment: &de\n  DLUX_STACK_SCHEMA: "3"\n')
         self.probed = []
 
-    def _download(self, candidate, destination, opener=None):
+    def _download(self, candidate, destination, opener=None, **_kwargs):
         self.probed.append(candidate.version)
         Path(destination).parent.mkdir(parents=True, exist_ok=True)
         Path(destination).write_text(candidate.version)

@@ -682,7 +682,10 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
 
     def _agent(self, root):
         with patch("composer.agent.ComposerAgent._build_client", return_value=None):
-            return ComposerAgent(agent_args(root))
+            agent = ComposerAgent(agent_args(root))
+        # The re-check after an update reads PyPI; it is not under test here.
+        agent.watch.maybe_check_package_availability = lambda force=False: None
+        return agent
 
     def _request(self, agent, **payload):
         base = {"mode": "apply", "target_version": "1.8.0", "backup_mode": "data"}

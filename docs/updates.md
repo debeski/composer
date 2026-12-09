@@ -378,13 +378,18 @@ the quarantine still decide.
    `--version`, honoured on either channel) from PyPI. See
    [a lagging index](#a-lagging-pypi-index) for how it copes with PyPI's CDN right
    after a publish;
-2. verifies its Trusted Publisher attestation and SHA-256, and honours the
-   manifest's `inline_safe` ([release manifests](#release-manifests)). Either way
-   a failed attestation check refuses the release, and its message carries the
-   verifier's last line: "attestation is invalid" when the verifier judged the
-   attestation (verification failed, no provenance), "could not check" when the
-   check did not run (the wheel or PyPI's provenance did not download, the
-   verifier timed out or crashed), which is worth retrying;
+2. downloads the wheel once and checks its SHA-256 against the index, then
+   verifies that file's Trusted Publisher attestation (the verifier fetches only
+   PyPI's provenance), and honours the manifest's `inline_safe`
+   ([release manifests](#release-manifests)). Either way a failed attestation
+   check refuses the release, and its message carries the verifier's last line:
+   "attestation is invalid" when the verifier judged the attestation
+   (verification failed, no provenance), "could not check" when the check did
+   not run (PyPI's provenance did not download, the verifier timed out or
+   crashed). A slow or dropping link is ridden out: the index read, the download
+   and a check that could not run are each tried three times, 10 and 30 seconds
+   apart, before the release is refused. An invalid attestation or a digest
+   mismatch is never tried again;
 3. unpacks only the `dlux` package and its `django_lux-*.dist-info` into the
    runtime volume's `staging/`. Any other top-level entry in the wheel (a
    `sitecustomize.py`, a `.pth` file, another package) refuses the release, so

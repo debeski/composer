@@ -124,19 +124,44 @@ def _read_bounded(response, limit: int) -> bytes:
     return payload
 
 
-def fetch_index(*, opener=urllib.request.urlopen) -> list:
-    """Every published wheel, newest last. Digest comes from the index fragment."""
+#: Waits before the second and third try of a network step that failed (a slow or
+#: stalling link to PyPI drops for seconds at a time; seen on the 1.17.3 stable-channel check).
+RETRY_DELAYS = (10, 30)
+
+
+def _retrying(read, failure, *, sleep=time.sleep, attempts=None):
+    """``read()``, tried again after each of `RETRY_DELAYS` when the network fails.
+
+    A `ReleaseSourceError` (a refused redirect, an oversized answer) is final.
+    """
+    attempts = len(RETRY_DELAYS) + 1 if attempts is None else max(1, attempts)
+    for attempt in range(attempts):
+        if attempt:
+            sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
+        try:
+            return read()
+        except ReleaseSourceError:
+            raise
+        except Exception as exc:
+            last = exc
+    raise ReleaseSourceError(f"{failure} ({_reason(last)}); nothing was installed. Try again.") from last
+
+
+def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=None) -> list:
+    """Every published wheel, newest last. Digest comes from the index fragment.
+
+    A read that fails is tried again after `RETRY_DELAYS`, as the download is.
+    """
     request = urllib.request.Request(
         PYPI_SIMPLE_URL, headers={"User-Agent": "composer-dlux-updater/1"}
     )
-    try:
+
+    def read():
         with opener(request, timeout=30) as response:
             _validated_https_url(response.geturl())
-            payload = _read_bounded(response, MAX_INDEX_BYTES).decode("utf-8", "replace")
-    except ReleaseSourceError:
-        raise
-    except Exception as exc:
-        raise ReleaseSourceError("Could not read the DjangoLux release index.") from exc
+            return _read_bounded(response, MAX_INDEX_BYTES).decode("utf-8", "replace")
+
+    payload = _retrying(read, "Could not read the DjangoLux release index", sleep=sleep, attempts=attempts)
 
     candidates = []
     for href, text in _HREF_RE.findall(payload):
@@ -249,7 +274,7 @@ def _probe(versions, opener) -> list:
 
 
 def published_candidates(*, opener=urllib.request.urlopen, target_version="", expected="",
-                         channel=dlux_channel.STABLE) -> list:
+                         channel=dlux_channel.STABLE, sleep=time.sleep) -> list:
     """The index, topped up from per-release pages the CDN cannot have cached stale.
 
     A pin reads its own release page when the index lacks it; an unpinned read
@@ -257,7 +282,7 @@ def published_candidates(*, opener=urllib.request.urlopen, target_version="", ex
     release a recent check saw. Adding a candidate is not choosing it: channel
     and quarantine filtering still happen in `select_candidate`.
     """
-    candidates = fetch_index(opener=opener)
+    candidates = fetch_index(opener=opener, sleep=sleep)
     versions = {try_parse(c.version) for c in candidates}
     if target_version:
         if try_parse(target_version) in versions:
@@ -281,7 +306,7 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
     for delay in INDEX_RETRY_DELAYS + (None,):
         candidates = published_candidates(
             opener=opener, target_version=target_version, expected=expected if wanted else "",
-            channel=channel,
+            channel=channel, sleep=sleep,
         )
         try:
             candidate = select_candidate(candidates, target_version, channel=channel, exclude=exclude)
@@ -348,8 +373,14 @@ def select_candidate(candidates, target_version="", *, channel=dlux_channel.STAB
     return max(pool, key=lambda item: item[0])[1]
 
 
-def verify_attestation(candidate: ReleaseCandidate, *, runner=subprocess.run) -> None:
+def verify_attestation(candidate: ReleaseCandidate, wheel=None, *, runner=subprocess.run,
+                       sleep=time.sleep, attempts=len(RETRY_DELAYS) + 1) -> None:
     """Refuse the artifact unless PyPI's Trusted Publisher attestation checks out.
+
+    ``wheel`` is the downloaded file, already matched to PyPI's SHA-256: the
+    verifier then fetches only the provenance, not the wheel a second time over a
+    link that may be slow. Without it the verifier downloads ``candidate.url``.
+    A check that could not run is tried again; an invalid attestation is final.
 
     Fails closed: a missing verifier is a refusal, never a pass. Mirrors
     ``dlux.updater.manifest.verify_pypi_attestation``.
@@ -359,22 +390,30 @@ def verify_attestation(candidate: ReleaseCandidate, *, runner=subprocess.run) ->
             "PyPI attestation verification is unavailable in this Composer image; "
             "refusing to install an unverified DjangoLux wheel."
         )
-    try:
-        completed = runner(
-            [
-                sys.executable, "-m", "pypi_attestations", "verify", "pypi",
-                "--repository", PYPI_PROJECT_REPOSITORY, candidate.url,
-            ],
-            check=False, capture_output=True, text=True, timeout=120,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise ReleaseSourceError(
-            "Could not check the wheel's PyPI attestation: the verifier did not finish in time."
-        ) from exc
-    except Exception as exc:
-        raise ReleaseSourceError("Could not verify the wheel's PyPI attestation.") from exc
-    if completed.returncode != 0:
-        raise ReleaseSourceError(attestation_failure(completed.stderr))
+    target = str(wheel) if wheel else candidate.url
+    message = ""
+    for attempt in range(max(1, attempts)):
+        if attempt:
+            sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
+        try:
+            completed = runner(
+                [
+                    sys.executable, "-m", "pypi_attestations", "verify", "pypi",
+                    "--repository", PYPI_PROJECT_REPOSITORY, target,
+                ],
+                check=False, capture_output=True, text=True, timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            message = "Could not check the wheel's PyPI attestation: the verifier did not finish in time."
+            continue
+        except Exception as exc:
+            raise ReleaseSourceError("Could not verify the wheel's PyPI attestation.") from exc
+        if completed.returncode == 0:
+            return
+        message = attestation_failure(completed.stderr)
+        if attestation_rejected(completed.stderr):
+            break
+    raise ReleaseSourceError(message)
 
 
 #: Verifier messages that judge the attestation itself. Anything else (a download
@@ -396,28 +435,42 @@ def attestation_failure(stderr) -> str:
     rejected attestation is a security failure, a check that could not run (the
     wheel or PyPI's provenance did not download) is worth retrying.
     """
-    lines = [line.strip() for line in str(stderr or "").splitlines() if line.strip()]
-    reason = redact_text(lines[-1])[:300] if lines else ""
+    reason = _last_line(stderr)
     suffix = f" ({reason})" if reason else ""
-    if any(marker in reason.lower() for marker in ATTESTATION_VERDICTS):
+    if attestation_rejected(stderr):
         return f"The wheel's PyPI Trusted Publisher attestation is invalid{suffix}."
     return f"Could not check the wheel's PyPI attestation{suffix}; nothing was installed. Try again."
 
 
-def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.request.urlopen) -> Path:
+def _last_line(text) -> str:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    return redact_text(lines[-1])[:300] if lines else ""
+
+
+def attestation_rejected(stderr) -> bool:
+    """Did the verifier judge the attestation (rather than fail to run)?"""
+    return any(marker in _last_line(stderr).lower() for marker in ATTESTATION_VERDICTS)
+
+
+def _reason(exc) -> str:
+    return redact_text(f"{type(exc).__name__}: {exc}")[:200]
+
+
+def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.request.urlopen,
+                   sleep=time.sleep, attempts=None) -> Path:
+    """Download the wheel once, retrying a failed transfer; the digest decides, never a retry."""
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(
         candidate.url, headers={"User-Agent": "composer-dlux-updater/1"}
     )
-    try:
+
+    def read():
         with opener(request, timeout=60) as response:
             _validated_https_url(response.geturl())
-            payload = _read_bounded(response, MAX_WHEEL_BYTES)
-    except ReleaseSourceError:
-        raise
-    except Exception as exc:
-        raise ReleaseSourceError("Could not download the DjangoLux update wheel.") from exc
+            return _read_bounded(response, MAX_WHEEL_BYTES)
+
+    payload = _retrying(read, "Could not download the DjangoLux update wheel", sleep=sleep, attempts=attempts)
     actual = hashlib.sha256(payload).hexdigest()
     if actual != candidate.sha256:
         raise ReleaseSourceError("The downloaded wheel does not match PyPI's SHA-256 digest.")
@@ -584,8 +637,8 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
                                   opener=opener, sleep=sleep)
     workdir = Path(workdir or tempfile.mkdtemp(prefix="composer-dlux-check-"))
     workdir.mkdir(parents=True, exist_ok=True)
-    verify_attestation(candidate, runner=runner)
-    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener)
+    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener, sleep=sleep)
+    verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
     manifest = normalize_manifest(read_wheel_manifest(wheel), candidate.version)
     inline_safe = manifest["inline_safe"]
     return {
@@ -686,8 +739,8 @@ def obtain(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
                                   expected=expected, opener=opener, sleep=sleep)
     workdir = Path(workdir or tempfile.mkdtemp(prefix="composer-dlux-"))
     workdir.mkdir(parents=True, exist_ok=True)
-    verify_attestation(candidate, runner=runner)
-    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener)
+    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener, sleep=sleep)
+    verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
     assess(candidate, wheel)
     unpacked = unpack(wheel, workdir / "unpacked")
     return candidate, unpacked

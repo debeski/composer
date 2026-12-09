@@ -57,6 +57,7 @@ class WatchLoopTests(unittest.TestCase):
             sleep.assert_called_once_with(2)
 
 
+@patch("composer.watcher.WatchRuntime.maybe_check_package_availability", lambda self, force=False: None)
 class WatcherTerminalStatusTests(unittest.TestCase):
     def test_operation_id_is_forwarded_to_status_and_ack(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -162,6 +163,7 @@ def _stale_status(path, record):
     os.utime(path, (then, then))
 
 
+@patch("composer.watcher.WatchRuntime.maybe_check_package_availability", lambda self, force=False: None)
 class TerminalStatusDescribesOnlyItsRequestTests(unittest.TestCase):
     """1.11.0b1 live proof F4 / N-8: a refused or failed request kept the previous run's fields."""
 
