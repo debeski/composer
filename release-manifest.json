@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.12.4b1",
+  "version": "1.12.4",
   "summary": "Composer 1.12.4, paired with DjangoLux 1.18.0. Four built-in relay operations carry Google and Apple sign-in for DjangoLux public users (the OAuth code exchange and the providers' signing keys), so web and worker keep no internet; the operation schema gains form-encoded POST and a longer JSON field limit for them. On DjangoLux 1.18.0 and later, check warns about a project celery service (DjangoLux no longer supports Celery for project tasks) and fails a leftover docker-socket-proxy; older DjangoLux stacks see no change.",
   "highlights": [
     "New relay operations signin.google.token, signin.google.keys, signin.apple.token and signin.apple.keys for DjangoLux 1.18.0's Google and Apple sign-in.",
     "Relay operations can POST form-encoded bodies, put the sealed secret in a form field, and return JSON fields up to 16384 characters.",
     "On DjangoLux 1.18.0+, a working project celery service is a WARN with the move to dlux.taskrunner; check --fix leaves it in place.",
     "On DjangoLux 1.18.0+, a leftover docker-socket-proxy beside composer-executor is a FAIL; check --fix removes it.",
-    "Paired with DjangoLux 1.18.0b1.",
+    "Paired with DjangoLux 1.18.0.",
     "No wrapper change (wrapper 8); works with DjangoLux 1.17.0 and later."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.4b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.4"
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.4
+
+- **Stable 1.12.4**: Promote the published and accepted 1.12.4b1, paired with DjangoLux 1.18.0: the built-in relay operations `signin.google.token`, `signin.google.keys`, `signin.apple.token` and `signin.apple.keys` carry DjangoLux's Google and Apple sign-in (operation schema: form-encoded POST, sealed secret in a form field, JSON fields up to 16384 characters), and on DjangoLux 1.18.0+ `check` warns about a working project `celery` service and fails a leftover `docker-socket-proxy`, which `check --fix` removes. Accepted with DjangoLux 1.18.0b1 on testbed-dlux through the beta channel.
+
 ## v1.12.4b1
 
 - **Google And Apple Sign-In Relay Operations (DjangoLux 1.18.0)**: four new built-in relay operations for DjangoLux public users' sign-in, so `web` and `worker` keep no internet: `signin.google.token` and `signin.apple.token` POST the OAuth authorization-code exchange (`grant_type`, `code`, PKCE `code_verifier`, `redirect_uri`, `client_id`, each pattern-checked) with the sealed client secret as the `client_secret` form field and return only `id_token` (access and refresh tokens are never projected); `signin.google.keys` and `signin.apple.keys` fetch the providers' signing keys (`kid`, `kty`, `alg`, `use`, `n`, `e` only) so DjangoLux checks each `id_token` signature itself. To carry them the operation schema gains `method: POST` (form-encoded body), `in: form` parameters, `auth.placement: form` and a JSON `response.field_max` (1-16384, default 2000, so an `id_token` is not cut at 2000 characters); `describe()` and `capabilities.json` name each operation's method. GET operations are unchanged. The shape is pinned in `tests/fixtures/relay_signin_ops.json`, shared with DjangoLux. Documented in `docs/relay.md`.
