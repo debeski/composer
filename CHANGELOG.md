@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.5
+
+- **Stable 1.12.5**: Promote the published and accepted 1.12.5b1: `./start.sh agent update` recreates a `composer-agent` and `composer-executor` pair that still runs an older Composer than the pin, instead of answering "Nothing to update" after `update self` (C5). A pair already left behind by 1.12.4 or older needs `./start.sh agent update` (or a plain `./start.sh`) on the server once: the Operations card's update runs in the older executor, which answers "Nothing to update". Accepted on testbed-dlux through the beta channel with DjangoLux 1.18.2, from the command line and the card.
+
 ## v1.12.5b1
 
 - **`agent update` Moves A Pair Left On An Older Release (C5)**: `./start.sh update self` moves `.composer-image` and the generated block but recreates nothing, and `./start.sh agent update` after it answered "Nothing to update" while `composer-agent` and `composer-executor` kept running the older Composer, until the next plain `./start.sh`. That is the order DjangoLux's own messages give (weather, relay, the Operations card). `DockerComposeLauncher.resident_pair_behind()` now compares the running containers with the pin: a pair on an older release is recreated on the pinned image, without a registry when the image is already local. A newer pair, a stopped pair and a pin whose tag and digest disagree stay as they are. The Operations card's Composer update runs the same command.
