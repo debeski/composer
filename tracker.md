@@ -36,7 +36,8 @@
 - v1.2.7 pins the control origin, blocks credentialed redirects, and validates strict recovery booleans plus full Authorization redaction.
 
 ### Current Project's Unsolved Known Bugs:
-- None open after the pre-1.19 audit (2026-12-15); C5 is fixed on `1.12/agent_update_running_pair`. The older entries here (shared-volume temp paths and queue bounds, executor peer check, version gate on missing labels, Windows shell reconstruction, the POST-enabled proxy) are fixed and named in the changelog.
+- **C6 (Low, 2026-12-15)**: the deploy warning for an older resident block says "set COMPOSER_SELF_IMAGE to it", and `updates.md` promises the same, but neither wrapper passes that variable into the container, so it changes nothing from a shell (it works from the secrets file). Forwarding it as is would break the documented `COMPOSER_SELF_IMAGE=… ./start.sh check --beta -y` recovery (`update_pin` refuses when it is set).
+- C5 is fixed on `1.12/agent_update_running_pair`; nothing else open after the pre-1.19 audit (2026-12-15). The older entries here (shared-volume temp paths and queue bounds, executor peer check, version gate on missing labels, Windows shell reconstruction, the POST-enabled proxy) are fixed and named in the changelog.
 - A release that fails before publication is re-cut under the same tag; only a published version is unrecoverable.
 
 ### Incomplete Tasks:
@@ -65,7 +66,7 @@
   - [x] v1.3.10: inline updates work end to end — agent stages the verified wheel and the executor swaps it offline over `dlux_package_apply` (`dlux_package_stage.py`), `verify_release` accepts schema-2 manifests, `dlux update` from the project root re-runs itself with the runtime volume attached (`dlux_runtime_access.py`), and the image ships `pypi-attestations`. +47 tests.
   - [x] 2026-11-26 `1.11/b2_fixes` (local, for 1.11.0b2; no version bump): F1 `update self --pin` routing, F2/O6 no pin before 1.11.0b1 + recovery, fresh non-root volumes created before the grant, O4 switch recreates the pair, O3 plain-text panel reads, O1/O5 docs. No wrapper change.
 ### One-line info about last verified Tests:
-- 2026-12-15: `1.12/agent_update_running_pair`: suite 2,182 OK (18 skipped) beside DjangoLux main, `scaffold_alignment.py` `aligned`; 7 new tests in `test_image_pin.py` (4 failed before the fix). No image or testbed run yet.
+- 2026-12-15: `1.12/agent_update_running_pair`: suite 2,182 OK (18 skipped) beside DjangoLux main, `scaffold_alignment.py` `aligned`; 7 new tests in `test_image_pin.py` (4 failed before the fix). Live on testbed-dlux (branch code mounted in the published 1.12.4 image): pair on 1.12.3 after `update self`; published `agent update` left it there, the branch's recreated it on 1.12.4, a second run changed nothing.
 - 2026-12-09: `1.12/release_1_12_2` stable: suite 2,147 OK (18 skips) beside DjangoLux `1.17/release_1_17_4`, `scaffold_alignment.py` `aligned`, `release_tag` classifies `v1.12.2` stable/latest.
 - 2026-12-10: `1.12.4` stable (release run green: classify, build-push, sign, github-release, aliases). Candidate: suite 2,175 OK (18 skipped) with DjangoLux `1.18/release_1_18_0` beside it; `release_tag v1.12.4` stable/latest (advances `:beta`); `scaffold_alignment.py` `aligned`. 1.12.4b1 beta channel on testbed-dlux with DjangoLux 1.18.0b1: PASS.
 - 2026-11-29: `1.12/post_deploy_check` with main (`6001c66`) merged: suite 2,012 OK (18 skips, macOS, `pkg-django-lux/main/.venv`, DjangoLux main alongside); `test_post_deploy_check` 23 OK. Unit tests only, no image/testbed run.
