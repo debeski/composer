@@ -8,7 +8,7 @@
 # deploy hosts and the resident pair pull images and never build.
 CVE-2026-17106 exp:2027-01-31
 
-# docker-compose-plugin 5.8.0 (newest release; compose main still pins it):
+# docker-compose-plugin 5.8.1 (newest release; compose main still pins it):
 # golang.org/x/net v0.60.0, denial of service on crafted HTML.
 # Compose parses no untrusted HTML in Composer's use (it reads compose files,
 # registry JSON and build output).

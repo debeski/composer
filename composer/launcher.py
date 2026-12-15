@@ -260,6 +260,8 @@ class DockerComposeLauncher(
         self.up_service = None
         # `agent update` pins the channel's signed release before it pulls.
         self.pin_resident: Optional[Dict[str, bool]] = None
+        # The pinned Composer image is already on this host, so `agent update` needs no registry.
+        self.resident_image_ready = False
         self.post_check_flag: Optional[str] = None
         self.post_check_mode = post_check.OFF
         self.post_check_due = False
@@ -514,7 +516,9 @@ class DockerComposeLauncher(
     def pin_resident_pair(self) -> Tuple[bool, bool, str]:
         """`agent update`: ``(ok, moved, detail)``. Moves the lock and the block to the channel's signed release.
 
-        The pair is pulled and recreated only when ``moved``. When the resolution
+        The pair is pulled and recreated only when ``moved``: the pin moved, or
+        the containers still run an older Composer than the pin the block names
+        (`update self` moves the pin and recreates nothing). When the resolution
         keeps (nothing newer, an unreadable channel, a release not verifiable
         yet), the block may still name the moving channel tag, and following it
         could move the pair backwards, so nothing is pulled or recreated.
@@ -544,7 +548,56 @@ class DockerComposeLauncher(
         self.report_pin(resolution, outcome)
         if self.pin_moved(resolution, outcome):
             return True, True, ""
+        if self.resident_pair_behind(resolution.pin):
+            return True, True, ""
         return True, False, "Nothing to update: the resident pair was not pulled or recreated."
+
+    def resident_pair_behind(self, pin) -> bool:
+        """Does a running resident stay on an older Composer than ``pin``, which its block names?
+
+        Never true for a newer resident, a stopped pair, a block that names
+        something else, or a pin whose digest is another release than its tag.
+        """
+        from . import image_pin
+        from .stack_lifecycle import RESIDENT_SERVICES, images, join
+        from .versions import try_parse
+
+        if pin is None or image_pin.predates_signing(pin.version):
+            return False
+        defined = images(self.compose_config_json())
+        ok, rows, _ = self.get_compose_ps_entries()
+        containers = {
+            str(row.get("Service") or ""): str(row.get("ID") or "")
+            for row in (rows if ok else [])
+            if str(row.get("State") or "").lower() == "running" and row.get("ID")
+        }
+        services = [name for name in RESIDENT_SERVICES if defined.get(name) == pin.ref and containers.get(name)]
+        if not services:
+            return False
+        pinned = self._local_image_id(pin.ref)
+        versions: Dict[str, str] = {}
+        behind = []
+        for name in services:
+            found, out, _ = self.run_command(
+                ["docker", "inspect", "--format", "{{.Image}}", containers[name]], timeout=15)
+            image = out.strip() if found else ""
+            if not image or image == pinned:
+                continue
+            if image not in versions:
+                versions[image] = self._composer_image_version(image)
+            running = try_parse(versions[image])
+            if running is not None and running < try_parse(pin.version):
+                behind.append((name, versions[image]))
+        if not behind:
+            return False
+        mismatch = self._lock_mismatch(pin) if pinned else ""
+        if mismatch:
+            print(f"⚠ The resident pair was not moved: {mismatch} Run './start.sh check' for the way out.")
+            return False
+        self.resident_image_ready = bool(pinned)
+        print(f"{join([name for name, _ in behind])} still run{'s' if len(behind) == 1 else ''} Composer "
+              f"{behind[0][1]}: recreating the resident pair on the pinned {pin.version}.")
+        return True
 
     def _resident_on_moving_tag(self, named=None) -> Tuple[List[str], Dict[str, str]]:
         """``(services, images)``: the resident services in scope whose block names no digest."""
@@ -1486,7 +1539,7 @@ class DockerComposeLauncher(
                     self.write_status("failed", error=detail)
                     self.render(detail)
                     sys.exit(2)
-                ok, out, err = self.pull_images()
+                ok, out, err = (True, "", "") if self.resident_image_ready else self.pull_images()
                 if not ok:
                     self.sections["pull"] = ERROR
                     detail = self.build_failure_detail(out, err) + registry_hint(f"{out}\n{err}")

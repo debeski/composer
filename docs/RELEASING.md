@@ -206,10 +206,11 @@ ships a fixed plugin, or renew it with the reason still true.
 | CVE | Where | Why it is accepted | Expires |
 | --- | --- | --- | --- |
 | CVE-2026-17106 | `docker-buildx-plugin` 0.39.1 (`moby/go-archive` v0.2.0, link following in tar extraction) | buildx runs only to build the project's own source (`-b`, `-d`); deploy hosts and the resident pair never build. It is kept because without it `--build` falls back to the deprecated classic builder. | 2027-01-31 |
-| CVE-2026-78661 | `docker-compose-plugin` 5.8.0 (`golang.org/x/net` v0.60.0, denial of service on crafted HTML) | Compose parses no untrusted HTML in Composer's use. | 2027-01-31 |
+| CVE-2026-78661 | `docker-compose-plugin` 5.8.1 (`golang.org/x/net` v0.60.0, denial of service on crafted HTML) | Compose parses no untrusted HTML in Composer's use. | 2027-01-31 |
 
-Both plugins were the newest upstream releases when the exceptions were recorded
-(2026-11-25), and neither upstream main branch had bumped the library yet.
+Both plugins are the newest upstream releases (checked 2026-12-15). buildx's main
+branch already carries the fixed `moby/go-archive`, so its next release drops the
+first entry; Compose's main branch has not bumped `golang.org/x/net`.
 
 ## Versioning note
 
