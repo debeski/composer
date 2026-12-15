@@ -238,8 +238,14 @@ the pin, or, before the first pin, with the Composer doing the update:
 None of the "nothing changes" outcomes is an error. `agent update` and `update self`
 then pull and recreate nothing, say so and exit 0: before the first pin the block
 and the deployer name the channel tag, and following it could move them backwards.
-The wrapper keeps the deployer it has. `agent update` still pulls and recreates the
-pair when the block did not name the existing pin yet. That is also why a release
+The wrapper keeps the deployer it has. `agent update` still moves the pair when the
+block did not name the existing pin yet, and when the running `composer-agent` or
+`composer-executor` is on an older Composer than the pin. `update self` leaves them
+there: it moves the pin and recreates nothing, so `update self` followed by
+`agent update` brings the deployer and the pair to the same release. That needs no
+registry when the pinned image is already on the host. A pair newer than the pin, a
+stopped pair, and a pin whose digest is another release than its tag are left as they
+are. That is also why a release
 candidate's own smoke test, which runs a Composer newer than any published release,
 needs no statement and no network beyond the channel's version label.
 

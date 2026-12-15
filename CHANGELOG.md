@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`agent update` Moves A Pair Left On An Older Release (C5)**: `./start.sh update self` moves `.composer-image` and the generated block but recreates nothing, and `./start.sh agent update` after it answered "Nothing to update" while `composer-agent` and `composer-executor` kept running the older Composer, until the next plain `./start.sh`. That is the order DjangoLux's own messages give (weather, relay, the Operations card). `DockerComposeLauncher.resident_pair_behind()` now compares the running containers with the pin: a pair on an older release is recreated on the pinned image, without a registry when the image is already local. A newer pair, a stopped pair and a pin whose tag and digest disagree stay as they are. The Operations card's Composer update runs the same command.
+- **Vulnerability Exceptions Rechecked**: the two accepted findings in `.trivyignore` still apply to the newest Docker plugins (buildx 0.39.1, Compose 5.8.1).
+
 ## v1.12.4
 
 - **Stable 1.12.4**: Promote the published and accepted 1.12.4b1, paired with DjangoLux 1.18.0: the built-in relay operations `signin.google.token`, `signin.google.keys`, `signin.apple.token` and `signin.apple.keys` carry DjangoLux's Google and Apple sign-in (operation schema: form-encoded POST, sealed secret in a form field, JSON fields up to 16384 characters), and on DjangoLux 1.18.0+ `check` warns about a working project `celery` service and fails a leftover `docker-socket-proxy`, which `check --fix` removes. Accepted with DjangoLux 1.18.0b1 on testbed-dlux through the beta channel.

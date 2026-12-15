@@ -949,6 +949,70 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
         self.assertEqual(calls[0], ["pull", *self.PAIR])
         self.assertEqual(calls[1], ["up", "-d", *self.PAIR])
 
+    def _agent_update_on_an_unmoved_pin(self, *, running, pin="1.12.4", pin_image="sha256:pinned", pair_running=True,
+                                        note="Composer is already the beta channel's release.", pinned_is=None):
+        """`agent update` when `update self` moved the pin (and the block) before it."""
+        from composer.version import RELEASE_MANIFEST_LABEL
+
+        lock = image_pin.Pin(pin, DIGEST_A)
+        versions = {"sha256:running": running, pin_image: pinned_is or pin, lock.ref: pinned_is or pin}
+
+        def run_command(argv, **kwargs):
+            if argv[:2] == ["docker", "inspect"]:
+                return True, "sha256:running\n", ""
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return (True, f"{pin_image}\n", "") if pin_image else (False, "", "No such image")
+            return False, "", "unexpected"
+
+        rows = [{"Service": name, "ID": f"c-{name}", "State": "running"} for name in self.PAIR] if pair_running else []
+        calls, out, _ = self._run(
+            ["agent", "update"], resident_image=lock.ref,
+            resolution=image_pin.Resolution(pin=lock, current=lock, changed=False, note=note),
+            effects={
+                "run_command": run_command,
+                "get_compose_ps_entries": lambda include_all=False: (True, rows, ""),
+                "image_labels": lambda image: (
+                    {RELEASE_MANIFEST_LABEL: json.dumps({"version": versions.get(image, "")})}
+                    if image != lock.ref or pin_image else {}),
+            },
+        )
+        return calls, out
+
+    def test_agent_update_after_update_self_recreates_a_pair_left_behind(self):
+        """C5: `update self` moved the pin, so `agent update` said "Nothing to update" over a 1.12.4b1 pair."""
+        calls, out = self._agent_update_on_an_unmoved_pin(running="1.12.4b1")
+        self.assertEqual(calls, [["up", "-d", *self.PAIR]], "the pinned image is already on the host")
+        self.assertIn("composer-executor and composer-agent still run Composer 1.12.4b1", out)
+        self.assertNotIn("Nothing to update", out)
+
+    def test_agent_update_pulls_the_pinned_image_a_left_behind_pair_needs(self):
+        calls, _ = self._agent_update_on_an_unmoved_pin(running="1.12.4b1", pin_image="")
+        self.assertEqual(calls, [["pull", *self.PAIR], ["up", "-d", *self.PAIR]])
+
+    def test_agent_update_moves_a_left_behind_pair_with_the_channel_unreadable(self):
+        calls, _ = self._agent_update_on_an_unmoved_pin(
+            running="1.12.4b1", note="The published version could not be read. The Composer pin is unchanged.")
+        self.assertEqual(calls, [["up", "-d", *self.PAIR]])
+
+    def test_agent_update_leaves_a_pair_on_the_pin_alone(self):
+        calls, out = self._agent_update_on_an_unmoved_pin(running="1.12.4", pin_image="sha256:running")
+        self.assertEqual(calls, [])
+        self.assertIn("Nothing to update", out)
+
+    def test_agent_update_never_moves_a_newer_pair_back_to_the_pin(self):
+        calls, out = self._agent_update_on_an_unmoved_pin(running="1.12.5b1")
+        self.assertEqual(calls, [])
+        self.assertIn("Nothing to update", out)
+
+    def test_agent_update_leaves_a_stopped_pair_alone(self):
+        calls, _ = self._agent_update_on_an_unmoved_pin(running="1.12.4b1", pair_running=False)
+        self.assertEqual(calls, [])
+
+    def test_agent_update_does_not_follow_a_pin_whose_digest_is_another_release(self):
+        calls, out = self._agent_update_on_an_unmoved_pin(running="1.12.4b1", pinned_is="1.12.3")
+        self.assertEqual(calls, [])
+        self.assertIn("the tag and the digest disagree", out)
+
     def test_a_plain_update_leaves_a_pair_on_its_channel_tag_alone(self):
         calls, out, launcher = self._run(["update"])
         self.assertEqual(calls[0], ["pull", "web", "worker"])
