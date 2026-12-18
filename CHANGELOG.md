@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.12.6b1
 
 - **The DjangoLux Check Removes Its Temporary Folder**: `dlux_release_source.describe()` downloaded the DjangoLux wheel into a new `composer-dlux-check-*` folder in `/tmp` and never removed it, so a resident `composer-agent`, which checks every 15 minutes, grew by about 0.4 GB a day (5.7 GB in one container). The folder is now removed on success and on every failure (`_wheel_folder`); a caller's `workdir` (`stage_release`, the runtime volume's `downloads/`) is kept. `obtain()` had the same leak outside a throwaway container: it now leaves only the unpacked release, which the update stages or discards, and `dlux update --dry-run` removes that copy too. Folders already left behind go when the agent's container is recreated, which moving it to this release does.
 - **`check --fix` Clears What The Leak Left (`agent-temp-files`)**: `check` counts the `composer-dlux-check-*` folders older than an hour in the running `composer-agent` (`composer/agent_temp.py`, read-only) and warns with their number and size; `check --fix` recreates `composer-executor` and `composer-agent` on the image the Compose file names, which clears them and moves an agent still running an older release. An Operations panel apply and `--no-recreate` leave the pair alone. Advisory: `docs/advisories/agent-temp-files.md`.

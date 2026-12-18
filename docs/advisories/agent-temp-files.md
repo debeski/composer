@@ -3,7 +3,7 @@
 | | |
 | :--- | :--- |
 | **Affected** | Composer 1.3.7 to 1.12.5, stable and beta, on any server running `composer-agent` |
-| **Fixed in** | the first release after 1.12.5 (not published yet) |
+| **Fixed in** | 1.12.6 (first in the beta 1.12.6b1) |
 | **Kind** | disk use; no data is exposed or lost, unless the disk fills up |
 | **Date** | 2026-12-18 |
 
@@ -35,7 +35,7 @@ docker exec <agent-container> find /tmp -maxdepth 1 -type d -name 'composer-dlux
 docker exec <agent-container> du -sh /tmp
 ```
 
-## Before the fix is published
+## If you cannot update yet
 
 The folders hold only a downloaded DjangoLux wheel and sit in the container's own
 layer. Replacing the container clears them. **Restarting it does not.**
@@ -53,9 +53,9 @@ the way Composer does.
 
 ## The fix
 
-Update Composer to the fixed release, then, in the project folder:
+Once 1.12.6 is on your channel, in the project folder:
 
-1. `./start.sh update self`
+1. `./start.sh update self`, which moves Composer to the fixed release
 2. `./start.sh check --fix`
 
 The check reports the leftovers as
