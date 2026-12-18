@@ -103,12 +103,13 @@ def image_floor(reach: int, needed: int) -> Optional[Tuple[int, int, int]]:
 
 
 class _Prober:
-    """Reads release manifests, each at most once."""
+    """Reads release manifests, each at most once; ``memory`` carries them over to the next check."""
 
-    def __init__(self, opener, limit: int):
+    def __init__(self, opener, limit: int, memory=None):
         self.opener = opener
         self.limit = limit
         self.cache: Dict[str, Optional[dict]] = {}
+        self.memory = memory if memory is not None else release_source.WheelMemory()
         self.workdir = Path(tempfile.mkdtemp(prefix="composer-dlux-path-"))
 
     def __call__(self, candidate) -> Optional[dict]:
@@ -116,14 +117,17 @@ class _Prober:
             return self.cache[candidate.version]
         if len(self.cache) >= self.limit:
             raise LookupError("probe limit")
+        key = release_source.WheelMemory.key(candidate)
         try:
-            wheel = release_source.download_wheel(
-                candidate, self.workdir / candidate.filename, opener=self.opener, attempts=1
-            )
-            manifest = release_source.normalize_manifest(
-                release_source.read_wheel_manifest(wheel), candidate.version
-            )
-            wheel.unlink()
+            raw = self.memory.probed.get(key)
+            if raw is None:
+                wheel = release_source.download_wheel(
+                    candidate, self.workdir / candidate.filename, opener=self.opener, attempts=1
+                )
+                raw = release_source.read_wheel_manifest(wheel)
+                wheel.unlink()
+                self.memory.probed[key] = raw
+            manifest = release_source.normalize_manifest(raw, candidate.version)
         except release_source.ReleaseSourceError:
             manifest = None
         self.cache[candidate.version] = manifest
@@ -157,6 +161,7 @@ def stepping_stone(
     report: Optional[dict] = None,
     opener=urllib.request.urlopen,
     limit: int = MAX_PROBES,
+    memory=None,
 ) -> Optional[str]:
     """The newest release above ``running`` this stack takes inline, or None.
 
@@ -203,7 +208,7 @@ def stepping_stone(
     candidates = [candidate for _parsed, candidate in pool]
     if not candidates:
         return None
-    probe = _Prober(opener, limit)
+    probe = _Prober(opener, limit, memory)
     try:
         # Floors only rise with the version: find the newest release whose floor
         # this stack meets, then walk down past any the manifest refuses inline.
@@ -336,13 +341,14 @@ class Stone(NamedTuple):
 
 
 def find_stone(running, *, below: str = "", channel: str = dlux_channel.STABLE,
-               exclude: Sequence[str] = (), baked: str = "") -> Stone:
+               exclude: Sequence[str] = (), baked: str = "", memory=None) -> Stone:
     """The stepping stone and what the advice needs to name it, never raising."""
     baked = str(baked or "").strip()
     baked = baked if try_parse(baked) is not None else ""
     report: dict = {}
     try:
-        stone = stepping_stone(running, below=below, channel=channel, exclude=exclude, baked=baked, report=report)
+        stone = stepping_stone(running, below=below, channel=channel, exclude=exclude, baked=baked, report=report,
+                              memory=memory)
     except release_source.ReleaseSourceError as exc:
         return Stone(None, str(exc), baked=baked)
     except Exception as exc:  # the advice must never take the refusal down with it

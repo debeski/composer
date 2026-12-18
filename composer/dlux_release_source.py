@@ -626,6 +626,29 @@ def assess(candidate: ReleaseCandidate, wheel_path) -> dict:
     return manifest
 
 
+class WheelMemory:
+    """Manifests the resident agent read from wheels it has already checked.
+
+    An unchanged release is then not downloaded again on every check. Only the
+    raw manifest is kept: what it means for this stack is worked out each time.
+    ``verified`` passed the attestation; ``probed`` (the upgrade advice) passed
+    only the digest and never answers for it. Held in memory, so a restart
+    starts over.
+    """
+
+    def __init__(self):
+        self.verified = {}
+        self.probed = {}
+
+    def clear(self):
+        self.verified.clear()
+        self.probed.clear()
+
+    @staticmethod
+    def key(candidate: ReleaseCandidate) -> tuple:
+        return candidate.version, candidate.filename, candidate.sha256
+
+
 @contextmanager
 def _wheel_folder(workdir, prefix):
     """The caller's ``workdir``, kept; or a temporary folder, removed on every way out."""
@@ -640,20 +663,30 @@ def _wheel_folder(workdir, prefix):
 
 def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
              opener=urllib.request.urlopen, runner=subprocess.run, exclude=(),
-             sleep=time.sleep) -> dict:
+             sleep=time.sleep, memory: Optional[WheelMemory] = None) -> dict:
     """Resolve and inspect the newest (or pinned) release without installing it.
 
     Downloads and verifies the wheel — the manifest inside it is the only
     authority on `inline_safe`, and a published version number alone cannot say
     whether a release may be applied to the runtime volume. Nothing is unpacked
     and nothing is activated. The wheel is kept only in a caller's ``workdir``.
+
+    With a ``memory``, a release it already verified (same version, file and
+    sha256) is neither downloaded nor verified again. A caller with a
+    ``workdir`` wants the wheel itself, so it always gets a verified download.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
                                   opener=opener, sleep=sleep)
-    with _wheel_folder(workdir, CHECK_FOLDER_PREFIX) as folder:
-        wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
-        verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
-        manifest = normalize_manifest(read_wheel_manifest(wheel), candidate.version)
+    key = WheelMemory.key(candidate)
+    raw = memory.verified.get(key) if memory is not None and not workdir else None
+    if raw is None:
+        with _wheel_folder(workdir, CHECK_FOLDER_PREFIX) as folder:
+            wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
+            verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
+            raw = read_wheel_manifest(wheel)
+        if memory is not None:
+            memory.verified = {key: raw}
+    manifest = normalize_manifest(raw, candidate.version)
     inline_safe = manifest["inline_safe"]
     return {
         "version": candidate.version,

@@ -266,7 +266,7 @@ class TemporaryFolderTests(unittest.TestCase):
         self.temp.mkdir()
         self.payload = _wheel_bytes()
 
-    def _run(self, call, *, payload=None, attestation=None, **kwargs):
+    def _run(self, call, *, payload=None, attestation=None, opener=None, **kwargs):
         candidate = ReleaseCandidate(
             "1.8.0", "django_lux-1.8.0-py3-none-any.whl",
             "https://files.pythonhosted.org/django_lux-1.8.0-py3-none-any.whl",
@@ -285,7 +285,7 @@ class TemporaryFolderTests(unittest.TestCase):
             patch.object(source, "resolve_candidate", return_value=candidate),
             patch.object(source, "verify_attestation", side_effect=verify),
         ):
-            return call("1.8.0", opener=_opener_for(self.payload if payload is None else payload),
+            return call("1.8.0", opener=opener or _opener_for(self.payload if payload is None else payload),
                         sleep=lambda _s: None, **kwargs)
 
     def _left(self):
@@ -322,6 +322,56 @@ class TemporaryFolderTests(unittest.TestCase):
             self._run(source.describe, workdir=work, attestation=ReleaseSourceError("invalid"))
         self.assertTrue(wheel.is_file())
         self.assertEqual(self._left(), [])
+
+    def _offline(self, *_args, **_kwargs):
+        raise AssertionError("downloaded again")
+
+    def test_an_unchanged_release_is_not_downloaded_again(self):
+        memory = source.WheelMemory()
+        first = self._run(source.describe, memory=memory)
+        self.assertEqual(self._run(source.describe, memory=memory, opener=self._offline), first)
+        self.assertEqual(self.seen, [])
+
+    def test_another_digest_is_downloaded_and_verified(self):
+        memory = source.WheelMemory()
+        self._run(source.describe, memory=memory)
+        self.payload = _wheel_bytes(extra={"dlux/new.py": ""})
+        self._run(source.describe, memory=memory)
+        self.assertEqual(len(self.seen), 1)
+        self.assertEqual(len(memory.verified), 1)
+
+    def test_a_failed_check_is_not_remembered(self):
+        memory = source.WheelMemory()
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.describe, memory=memory, attestation=ReleaseSourceError("invalid"))
+        self.assertEqual(memory.verified, {})
+
+    def test_a_probed_manifest_never_stands_in_for_a_verified_one(self):
+        memory = source.WheelMemory()
+        self._run(source.describe, memory=memory)
+        memory.probed, memory.verified = memory.verified, {}
+        self._run(source.describe, memory=memory)
+        self.assertEqual(len(self.seen), 1)
+
+    def test_a_remembered_release_is_judged_again_for_this_stack(self):
+        self.payload = _wheel_bytes(manifest={
+            "schema_version": 2, "version": "1.8.0", "requires": {"services": {"composer": ">=1.0"}},
+            "migrations": {"effect": "none", "rollback_compatible": True}, "install": {"inline": "allowed"},
+        })
+        memory = source.WheelMemory()
+        with patch.object(source, "read_composer_version", return_value="1.12.0"):
+            self.assertTrue(self._run(source.describe, memory=memory)["inline_safe"])
+        with patch.object(source, "read_composer_version", return_value="0.9.0"):
+            with self.assertRaises(source.ComposerFloorError):
+                self._run(source.describe, memory=memory, opener=self._offline)
+
+    def test_a_callers_workdir_always_gets_a_verified_wheel(self):
+        memory = source.WheelMemory()
+        self._run(source.describe, memory=memory)
+        work = self.root / "downloads"
+        self._run(source.describe, memory=memory, workdir=work)
+        self.assertEqual(len(self.seen), 1)
+        self.assertTrue((work / "django_lux-1.8.0-py3-none-any.whl").is_file())
 
     def test_obtain_leaves_only_the_unpacked_release(self):
         _candidate, unpacked = self._run(source.obtain)

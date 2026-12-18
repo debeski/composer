@@ -267,6 +267,18 @@ class PackageAvailabilityPublicationTests(unittest.TestCase):
         self.assertEqual(describe.call_args.kwargs["channel"], "beta")
         self.assertEqual(json.loads(self.report.read_text(encoding="utf-8"))["channel"], "beta")
 
+    def test_scheduled_checks_share_a_memory_and_a_manual_request_starts_over(self):
+        runtime = self._runtime()
+        with self._describe() as describe, patch.object(runtime, "maybe_check_availability"):
+            runtime.maybe_check_package_availability(force=True)
+            runtime.maybe_check_package_availability(force=True)
+            runtime.check_request.write_text(json.dumps({"schema_version": 1, "token": "now"}), encoding="utf-8")
+            runtime.maybe_answer_check_request()
+        first, second, manual = (call.kwargs["memory"] for call in describe.call_args_list)
+        self.assertIsNotNone(first)
+        self.assertIs(first, second)
+        self.assertIsNot(manual, first)
+
     def test_the_resident_check_stays_stable_without_a_policy(self):
         with self._describe() as describe:
             self._runtime().maybe_check_package_availability()

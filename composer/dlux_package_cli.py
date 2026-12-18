@@ -122,7 +122,7 @@ def parse_dlux_update_args(argv, *, action="update"):
 AVAILABILITY_FILENAME = "package-available.json"
 
 
-def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None) -> str:
+def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, memory=None) -> str:
     """A stack schema refusal (``message``) rewritten to name the real way out, or ``""``.
 
     The release source refuses a release whose stack schema floor the stack is
@@ -155,6 +155,7 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None) -> 
         baked_version = ""
     found = path.find_stone(
         running, below=refusal["version"], channel=channel, exclude=exclude, baked=baked_version,
+        memory=memory,
     )
     return refusal["summary"] + " " + path.update_way_out(
         refused=refusal["version"], needed=refusal["floor"], stamp=refusal["stamp"],
@@ -187,7 +188,7 @@ def release_display(manifest) -> dict:
 
 
 def build_availability_payload(target_version="", *, channel=None, runtime=None, state_dir=None,
-                               baked=None) -> dict:
+                               baked=None, memory=None) -> dict:
     """Resolve and verify the newest release, as a publishable report.
 
     A failure becomes a report too, never an exception: DjangoLux showing "could
@@ -198,6 +199,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     read from ``runtime`` or ``state_dir``; with neither it is stable.
     ``baked`` (``() -> str``) reads the DjangoLux the project image bakes, for the
     stack schema advice (``stack_schema_way_out``); it runs only on a refusal.
+    ``memory`` (a ``WheelMemory``) spares an unchanged release its download.
     """
     from . import dlux_channel
     from . import dlux_release_source as source
@@ -220,6 +222,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     try:
         described = source.describe(
             target_version, channel=channel, exclude=() if target_version else quarantined,
+            memory=memory,
         )
     except Exception as exc:
         payload = {
@@ -246,7 +249,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
         return payload
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
-        reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked) or reason
+        reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked, memory=memory) or reason
     # Only a pinned check can land on one.
     held = quarantine_message(runtime, described["version"]) if runtime is not None else ""
     if held:

@@ -555,9 +555,17 @@ pulling anything.
   generated block passes); DjangoLux 1.9.0+ overrides it with the interval chosen in
   Options, and asks for an immediate check through `state/check-request.json`
   ([protocol](agent-protocol-v1.md#check-interval-and-check-requests)). The same
-  interval runs the DjangoLux check, which downloads the newest wheel (about 4 MB) to a
-  temporary folder in the agent's container, verifies it, reads its manifest and
-  removes the folder, also when the check fails.
+  interval runs the DjangoLux check. It reads PyPI's index every time, and downloads
+  the newest wheel (about 4 MB) to a temporary folder, verifies it, reads its manifest
+  and removes the folder, also when the check fails.
+- **An unchanged release is downloaded once.** While the newest release keeps its
+  version, file and sha256, the agent reuses the manifest it verified, and judges it
+  again for this stack each time. A manual check (the Updates card's check, or
+  `./start.sh dlux check`) always downloads and verifies again, and so does installing
+  a release. A check DjangoLux queues itself (at most daily by default) uses the same
+  request as the card, so it does too. The agent keeps this in memory, so a restart
+  starts over. A signature withdrawn from an unchanged release is therefore noticed by
+  one of these, not by the agent's scheduled check.
 - **Updates applied elsewhere.** The document self-corrects after an update applied
   by **someone else** (`composer update` run from the project root, the executor, a
   manual `docker compose pull`). Between scheduled checks the watched images' local

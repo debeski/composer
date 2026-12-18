@@ -628,6 +628,14 @@ class SteppingStoneTests(_Project):
         self.assertEqual(self._find("1.15.1", below="1.16.5"), "1.15.5")
         self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
 
+    def test_a_second_check_downloads_no_release_again(self):
+        memory = release_source.WheelMemory()
+        found = self._find("1.15.1", below="1.16.5", memory=memory)
+        probed = len(self.probed)
+        self.assertGreater(probed, 0)
+        self.assertEqual(self._find("1.15.1", below="1.16.5", memory=memory), found)
+        self.assertEqual(len(self.probed), probed)
+
     def test_nothing_when_the_stack_already_runs_it(self):
         self.assertIsNone(self._find("1.15.5"))
 

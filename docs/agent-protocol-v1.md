@@ -19,7 +19,9 @@ from the administrator's Options choice) for both its registry and PyPI checks,
 re-read every loop tick with a 60-second floor; without it, `--check-interval`
 applies (default 900). A new token in `state/check-request.json` makes the agent
 re-check images and packages immediately and write `check-request.json.ack` with
-that token, once per token, including across restarts.
+that token, once per token, including across restarts. Such a check always downloads
+and verifies the DjangoLux wheel; a scheduled one reuses an unchanged release's
+([image availability](updates.md#image-availability)).
 
 Every trigger and request here (`image-update-request.json`,
 `package-update-request.json`, `check-request.json`, `ops-request.json`) and its ack
