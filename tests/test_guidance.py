@@ -429,6 +429,29 @@ class SummaryTests(unittest.TestCase):
 
         self.assertEqual([r["message"] for r in results], ["gone", "schema 4", "9 running"])
 
+    def test_a_recreated_pair_is_reported_on_the_release_it_now_runs(self):
+        """1.12.6b1 acceptance, F1: the report still named the release the pair had just left."""
+        from composer import guidance
+
+        launcher = DockerComposeLauncher()
+        launcher.services = ["web", "composer-agent", "composer-executor"]
+        launcher._fix_confirmed = True
+        launcher.composer_version = "1.12.6"
+        results = [
+            {"level": WARN, "name": "composer-channel", "message": "composer-agent still runs 1.12.5"},
+            {"level": WARN, "name": "versions", "message": "Version drift"},
+        ]
+        before = {result["name"]: result["level"] for result in results}
+        with patch.object(launcher, "_check_composer_channel",
+                          return_value={"level": OK, "name": "composer-channel", "message": "pinned"}), \
+                patch.object(launcher, "_resident_agent_version", return_value="1.12.6"), \
+                patch.object(launcher, "_check_pending_recreate", return_value=None):
+            launcher._recheck_after_fix(results)
+
+        self.assertEqual([r["level"] for r in results], [OK, OK])
+        self.assertIn("both 1.12.6", results[1]["message"])
+        self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
+
     def test_an_unconfirmed_run_rereads_only_its_failures(self):
         launcher = DockerComposeLauncher()
         launcher.services = ["web"]
