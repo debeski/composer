@@ -422,7 +422,8 @@ the quarantine still decide.
    `celery`) is not: its supervisor restarts it when the activation advances
    `state/generation`, and a second restart from Composer stopped it mid-task.
 
-`--dry-run` resolves and verifies without activating. Asking for the release that
+`--dry-run` resolves and verifies without activating, and keeps neither the wheel nor
+its unpacked copy. Asking for the release that
 is already active reports it and changes nothing; with `--version` nothing is
 fetched or unpacked.
 
@@ -553,7 +554,10 @@ pulling anything.
 - **Interval.** Every 15 minutes by default (`--check-interval`, 900 s, which the
   generated block passes); DjangoLux 1.9.0+ overrides it with the interval chosen in
   Options, and asks for an immediate check through `state/check-request.json`
-  ([protocol](agent-protocol-v1.md#check-interval-and-check-requests)).
+  ([protocol](agent-protocol-v1.md#check-interval-and-check-requests)). The same
+  interval runs the DjangoLux check, which downloads the newest wheel (about 4 MB) to a
+  temporary folder in the agent's container, verifies it, reads its manifest and
+  removes the folder, also when the check fails.
 - **Updates applied elsewhere.** The document self-corrects after an update applied
   by **someone else** (`composer update` run from the project root, the executor, a
   manual `docker compose pull`). Between scheduled checks the watched images' local

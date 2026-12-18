@@ -254,6 +254,96 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual([c.version for c in found], ["1.8.0"])
         self.assertEqual(sleeps, [source.RETRY_DELAYS[0]])
 
+class TemporaryFolderTests(unittest.TestCase):
+    """The agent checks every 15 minutes: each check left a 4 MB wheel in /tmp
+    (5.7 GB in one container, 2026-12-18)."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.temp = self.root / "tmp"
+        self.temp.mkdir()
+        self.payload = _wheel_bytes()
+
+    def _run(self, call, *, payload=None, attestation=None, **kwargs):
+        candidate = ReleaseCandidate(
+            "1.8.0", "django_lux-1.8.0-py3-none-any.whl",
+            "https://files.pythonhosted.org/django_lux-1.8.0-py3-none-any.whl",
+            hashlib.sha256(self.payload).hexdigest(),
+        )
+        self.seen = []
+
+        def verify(_candidate, wheel, **_kwargs):
+            self.seen.append(Path(wheel))
+            self.assertTrue(Path(wheel).is_file())
+            if attestation:
+                raise attestation
+
+        with (
+            patch("tempfile.tempdir", str(self.temp)),
+            patch.object(source, "resolve_candidate", return_value=candidate),
+            patch.object(source, "verify_attestation", side_effect=verify),
+        ):
+            return call("1.8.0", opener=_opener_for(self.payload if payload is None else payload),
+                        sleep=lambda _s: None, **kwargs)
+
+    def _left(self):
+        return sorted(path.name for path in self.temp.iterdir())
+
+    def test_a_successful_check_leaves_no_folder(self):
+        self.assertEqual(self._run(source.describe)["version"], "1.8.0")
+        self.assertEqual(self.seen[0].parent.parent, self.temp)
+        self.assertEqual(self._left(), [])
+
+    def test_a_failed_download_leaves_no_folder(self):
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.describe, payload=b"not the published wheel")
+        self.assertEqual(self._left(), [])
+
+    def test_a_failed_attestation_leaves_no_folder(self):
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.describe, attestation=ReleaseSourceError("invalid"))
+        self.assertEqual(len(self.seen), 1)
+        self.assertEqual(self._left(), [])
+
+    def test_an_unreadable_manifest_leaves_no_folder(self):
+        self.payload = _wheel_bytes(manifest_version="1.7.0")
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.describe)
+        self.assertEqual(self._left(), [])
+
+    def test_a_callers_workdir_is_kept(self):
+        work = self.root / "downloads"
+        self._run(source.describe, workdir=work)
+        wheel = work / "django_lux-1.8.0-py3-none-any.whl"
+        self.assertEqual(wheel.read_bytes(), self.payload)
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.describe, workdir=work, attestation=ReleaseSourceError("invalid"))
+        self.assertTrue(wheel.is_file())
+        self.assertEqual(self._left(), [])
+
+    def test_obtain_leaves_only_the_unpacked_release(self):
+        _candidate, unpacked = self._run(source.obtain)
+        self.assertTrue((unpacked / "dlux" / "__init__.py").is_file())
+        self.assertEqual(self._left(), [unpacked.name])
+
+    def test_a_failed_obtain_leaves_no_folder(self):
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.obtain, attestation=ReleaseSourceError("invalid"))
+        self.assertEqual(self._left(), [])
+        self.payload = _wheel_bytes(extra={"sitecustomize.py": ""})
+        with self.assertRaises(ReleaseSourceError):
+            self._run(source.obtain)
+        self.assertEqual(self._left(), [])
+
+    def test_obtain_keeps_a_callers_workdir(self):
+        work = self.root / "work"
+        _candidate, unpacked = self._run(source.obtain, workdir=work)
+        self.assertEqual(unpacked, work / "unpacked")
+        self.assertTrue((work / "django_lux-1.8.0-py3-none-any.whl").is_file())
+
+
 class AttestationTests(unittest.TestCase):
     CANDIDATE = ReleaseCandidate(
         "1.8.0", "django_lux-1.8.0-py3-none-any.whl",

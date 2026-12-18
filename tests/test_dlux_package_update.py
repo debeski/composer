@@ -1014,6 +1014,20 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self._run(["--version", "1.9.0"])[0], 1)
         self.assertEqual(self._run(["--version", "1.9.0", "--retry-quarantined"])[0], 0)
 
+    def test_the_unpacked_copy_is_removed(self):
+        unpacked = []
+        obtain = self.source.obtain
+
+        def keep(*args, **kwargs):
+            found = obtain(*args, **kwargs)
+            unpacked.append(found[1])
+            return found
+
+        self.source.obtain = keep
+        self.assertEqual(self._run(["--version", "1.8.0"])[0], 0)
+        self.assertEqual(len(unpacked), 1)
+        self.assertFalse(unpacked[0].exists())
+
     def test_an_unpinned_dry_run_skips_it(self):
         code, obtain = self._run([])
         self.assertEqual(code, 0)

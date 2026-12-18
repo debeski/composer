@@ -675,7 +675,7 @@ def _dry_run(args, runtime, staged) -> int:
     ``staging/``, where a running update keeps the release it is about to stage.
     """
     from . import dlux_release_source
-    from .dlux_package_update import quarantine_message
+    from .dlux_package_update import _discard, quarantine_message
 
     source = staged or dlux_release_source
     extra = {}
@@ -683,9 +683,10 @@ def _dry_run(args, runtime, staged) -> int:
         extra["exclude"] = runtime.quarantined_versions()
     try:
         with runtime.package_operation_lock():
-            candidate, _unpacked = source.obtain(
+            candidate, unpacked = source.obtain(
                 args.version, channel=_resolved_channel(runtime), **extra,
             )
+            _discard(unpacked)
     except Exception as exc:
         print(f"✖ {stack_schema_way_out(str(exc), runtime, baked=_baked_version_probe(args)) or exc}",
               file=sys.stderr)

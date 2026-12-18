@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The DjangoLux Check Removes Its Temporary Folder**: `dlux_release_source.describe()` downloaded the DjangoLux wheel into a new `composer-dlux-check-*` folder in `/tmp` and never removed it, so a resident `composer-agent`, which checks every 15 minutes, grew by about 0.4 GB a day (5.7 GB in one container). The folder is now removed on success and on every failure (`_wheel_folder`); a caller's `workdir` (`stage_release`, the runtime volume's `downloads/`) is kept. `obtain()` had the same leak outside a throwaway container: it now leaves only the unpacked release, which the update stages or discards, and `dlux update --dry-run` removes that copy too. Folders already left behind go when the agent's container is recreated, which moving it to this release does.
+
 ## v1.12.5
 
 - **Stable 1.12.5**: Promote the published and accepted 1.12.5b1: `./start.sh agent update` recreates a `composer-agent` and `composer-executor` pair that still runs an older Composer than the pin, instead of answering "Nothing to update" after `update self` (C5). A pair already left behind by 1.12.4 or older needs `./start.sh agent update` (or a plain `./start.sh`) on the server once: the Operations card's update runs in the older executor, which answers "Nothing to update". Accepted on testbed-dlux through the beta channel with DjangoLux 1.18.2, from the command line and the card.
