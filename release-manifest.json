@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "version": "1.12.5",
-  "summary": "Composer 1.12.5, a fix release on 1.12. ./start.sh agent update moves a resident pair that still runs an older Composer than the stack's pin. Before this, ./start.sh update self moved the pin, and agent update after it answered \"Nothing to update\" while composer-agent and composer-executor kept running the older release until the next plain ./start.sh. The Operations card's Composer update runs the same command.",
+  "version": "1.12.6b1",
+  "summary": "Composer 1.12.6, a fix release on 1.12. Every DjangoLux update check left the downloaded wheel in composer-agent's container, about 0.4 GB a day at the default 15 minutes (Composer 1.3.7 to 1.12.5). Checks now remove it, ./start.sh check --fix clears what is already there, and a scheduled check no longer downloads an unchanged release again.",
   "highlights": [
-    "agent update recreates a composer-agent and composer-executor pair left on an older Composer than the pin, without a registry when the image is already local.",
-    "A newer pair, a stopped pair and a pin whose tag and digest disagree stay as they are.",
-    "A pair already left behind by update self on 1.12.4 or older: run ./start.sh agent update on the server once; the Operations card cannot move it, because its update runs in the older executor.",
-    "The accepted vulnerability exceptions were rechecked against the newest Docker plugins.",
+    "Update checks leave nothing behind in composer-agent's container, whether they succeed or fail.",
+    "check reports the leftovers of older releases as agent-temp-files, with their number and size; check --fix recreates composer-agent and composer-executor, which clears them.",
+    "To update an affected server: ./start.sh update self, then ./start.sh check --fix, on the server.",
+    "Scheduled checks download and verify an unchanged DjangoLux release once; a manual check and every install always download and verify.",
+    "check --fix offers the image-only update policies only from DjangoLux 1.19.0, the first that reads them; check warns a stack that already set one.",
     "Works with DjangoLux 1.17.0 and later; no DjangoLux update is needed.",
     "No wrapper change (wrapper 8)."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.5"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.6b1"
 }
