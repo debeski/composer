@@ -424,7 +424,7 @@ class SharedBlockTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def _check(self, secrets, model, *, dlux=(1, 18, 0), resident="1.12.0b2"):
+    def _check(self, secrets, model, *, dlux=(1, 19, 0), resident="1.12.0b2"):
         stub = SimpleNamespace(
             _compose_env_with_secrets=lambda: secrets,
             compose_config_json=lambda: model,
@@ -474,10 +474,21 @@ class CheckTests(unittest.TestCase):
         self.assertIn("DjangoLux 1.17.0; the resident pair (Composer 1.12.0b1) read image as none", result["message"])
         self.assertIn("agent update", result["fix"])
 
-    def test_djangolux_1_17_2_is_still_older(self):
-        result = self._check({"DLUX_UPDATE_POLICY": "image"}, self.FULL, dlux=(1, 17, 2))
-        self.assertEqual(result["level"], "warn", "DjangoLux may ship lists in 1.17.2 or 1.18.0; the floor stays high")
-        self.assertIn("DjangoLux 1.18.0 or later", result["fix"])
+    def test_djangolux_1_18_is_still_older(self):
+        """No 1.18 release reads a list: each takes it as none, which blocks the Updates card."""
+        for running in ((1, 17, 2), (1, 18, 0), (1, 18, 9)):
+            with self.subTest(running=running):
+                result = self._check({"DLUX_UPDATE_POLICY": "image"}, self.FULL, dlux=running)
+                self.assertEqual(result["level"], "warn")
+                self.assertIn("DjangoLux 1.19.0 or later", result["fix"])
+
+    def test_a_running_1_19_0_beta_is_new_enough(self):
+        from composer.agent_installer import parse_dlux_version
+
+        running = parse_dlux_version("1.19.0b1")
+        self.assertIsNotNone(running)
+        result = self._check({"DLUX_UPDATE_POLICY": "image,composer"}, self.FULL, dlux=running)
+        self.assertEqual(result["level"], "ok")
 
     def test_a_full_list_is_all_here_but_none_for_an_older_reader(self):
         result = self._check({"DLUX_UPDATE_POLICY": "inline,image,composer"}, self.FULL, dlux=(1, 17, 0))
