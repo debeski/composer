@@ -2834,6 +2834,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "admin-pass-default": self._check_admin_pass_default,
             "scaffold-drift": self._check_scaffold_drift,
             "stack-file-owner": self._check_stack_owners,
+            # The lifecycle step may have just recreated the resident pair on the pinned release.
+            "composer-channel": self._check_composer_channel,
+            "versions": self._check_versions,
         } if confirmed else {}
         # Checks that report only while there is something to repair: no answer means repaired.
         cleared = ("admin-pass-default", "scaffold-drift")
