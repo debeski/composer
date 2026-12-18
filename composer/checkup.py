@@ -14,6 +14,7 @@ from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
 from .secrets_manager import SecretsMixin
 from . import (
+    agent_temp,
     app_permissions,
     fetch_metadata,
     front_proxy,
@@ -605,6 +606,37 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             manual="docker stop <container>; docker update --restart=no <container>; docker rm <container> "
             "(without -v, so volumes are kept)",
         )
+
+    def _check_agent_temp(self, *, report_ok: bool = False) -> Optional[Dict[str, Any]]:
+        """WARN for the wheels an older composer-agent left in its container; None when there is nothing to say."""
+        self._agent_temp_services = []
+        running = {row["service"]: row["id"] for row in self._container_states()
+                   if row.get("state") == "running" and row.get("id")}
+        if "composer-agent" not in running:
+            return None
+        found = agent_temp.leftovers(self.run_command, running["composer-agent"])
+        if found is None:
+            return None
+        count, size = found
+        if not count:
+            return _result(OK, "agent-temp-files", "composer-agent keeps no leftover wheels.") if report_ok else None
+        self._agent_temp_services = [name for name in stack_lifecycle.RESIDENT_SERVICES if name in running]
+        return _result(
+            WARN,
+            "agent-temp-files",
+            f"composer-agent holds {count} DjangoLux wheel{'' if count == 1 else 's'} its update checks left in its "
+            f"container ({agent_temp.readable(size)}). Composer 1.3.7 to 1.12.5 leaves one on every check, about "
+            "0.4 GB a day.",
+            fix="Run './start.sh check --fix' on the server: it recreates composer-agent and composer-executor, "
+            "which clears them.",
+            manual="run './start.sh check --fix' on the server, without --no-recreate",
+        )
+
+    def _agent_temp_repair(self, args) -> List[str]:
+        """The resident services to recreate for ``agent-temp-files``; none where this run may not."""
+        if self._resident_apply(args) or getattr(args, "no_recreate", False):
+            return []
+        return list(getattr(self, "_agent_temp_services", None) or [])
 
     # The composer-side loops that can process a DjangoLux package request.
     PACKAGE_LOOP_SERVICES = ("composer-executor", "composer-agent", "composer-updater")
@@ -2632,6 +2664,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         self._skipped_questions = []
         self._written_secrets = {}
         self._orphan_containers = []
+        self._agent_temp_services = []
 
         # Before the diagnosis, so the checks below report the state the
         # operator asked for rather than the one they are leaving.
@@ -2666,6 +2699,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             orphans = self._check_orphan_containers()
             if orphans is not None:
                 results.append(orphans)
+            leftovers = self._check_agent_temp()
+            if leftovers is not None:
+                results.append(leftovers)
             results.append(self._check_dlux_updater_executor())
             results.append(self._check_proxy_routes())
             results.append(self._check_stack_schema())
@@ -2789,6 +2825,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
+            "agent-temp-files": lambda: self._check_agent_temp(report_ok=True),
             "proxy-routes": self._check_proxy_routes,
             "topology": self._check_topology,
             "compose-config": self._check_compose_parses,
@@ -3250,6 +3287,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             maintenance_unpublished=maintenance_unpublished,
             obsolete=obsolete,
             orphans=list(getattr(self, "_orphan_containers", None) or []),
+            agent_temp=self._agent_temp_repair(args),
             proxy_routes=proxy_routes,
             media_exposed=media_exposed,
             media_headers=media_headers,
@@ -3295,7 +3333,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or admin_pass_state["files"] or celery_env_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
-            or plan.get("owner_heal") or plan["orphans"]
+            or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
         )
         return plan
 
@@ -3493,6 +3531,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 + orphan_containers.describe(orphans)
                 + ". 'docker rm' without -v: their volumes are kept."
             )
+        if plan.get("agent_temp"):
+            consequences.append(
+                f"Recreate {stack_lifecycle.join(plan['agent_temp'])}, which clears the DjangoLux wheels an older "
+                "Composer left in composer-agent's container."
+            )
         if proxy_routes:
             consequences.append(
                 "Archive, validate, and remove pgAdmin routes from: "
@@ -3626,6 +3669,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             fixes.append(self._write_operator_choices(secret_writes))
         if orphans:
             fixes.append(self._remove_orphan_containers(orphans))
+        if plan.get("agent_temp"):
+            forced = getattr(self, "_fix_force_recreate", None) or set()
+            self._fix_force_recreate = forced | set(plan["agent_temp"])
 
         # Hold these together before any of them validates or archives: a read-only
         # file would stop their in-place write part way through the run.
@@ -4827,6 +4873,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate |= resident_pair
         if get("redis_files") or get("redis_corrupt"):
             recreate.add("redis")
+        recreate |= set(get("agent_temp") or [])
         known = set(services)
         if get("needs_worker") == "add":
             known.add("worker")

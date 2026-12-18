@@ -116,7 +116,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
    `front-proxy`, `update-policy`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
-   `orphan-containers`, `proxy-routes`,
+   `orphan-containers`, `agent-temp-files`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
@@ -452,6 +452,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   ([Before `up`](deploying.md#before-up)); an unscoped `./start.sh --down` (or
   `stop`) removes them the same way after `docker compose down`
   ([`stop`](commands.md#stop)).
+
+#### `agent-temp-files`
+
+- **Checks:** the running `composer-agent`'s temporary folder for
+  `composer-dlux-check-*` folders older than an hour (read-only, `docker exec`).
+  Composer 1.3.7 to 1.12.5 leaves one, with a DjangoLux wheel of about 4 MB, on every
+  update check ([advisory](advisories/agent-temp-files.md)).
+- **WARN** names their count and size. No finding when there are none, the agent is
+  not running, or its container cannot be read.
+- **`--fix`:** recreates `composer-executor` and `composer-agent` on the image the
+  Compose file names, last, with the deployment's secrets
+  ([after the repairs](#after-the-repairs)). The folders sit in the container's own
+  layer, so they go with it; volumes are kept. An Operations panel apply and
+  `--no-recreate` leave the pair, and the finding, as they are.
 
 #### `dlux-updater-executor`
 

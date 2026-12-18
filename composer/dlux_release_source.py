@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
@@ -44,6 +45,8 @@ PYPI_RELEASE_URL = "https://pypi.org/pypi/django-lux/{version}/json"
 PYPI_PROJECT_REPOSITORY = "https://github.com/debeski/django-lux"
 ALLOWED_DOWNLOAD_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
 MAX_INDEX_BYTES = 4 * 1024 * 1024
+# `agent_temp` looks for these in containers of older releases.
+CHECK_FOLDER_PREFIX = "composer-dlux-check-"
 # Seconds between re-reads while PyPI's CDN serves a stale view of a new release.
 INDEX_RETRY_DELAYS = (3, 6, 12)
 PROBE_TIMEOUT = 10
@@ -623,23 +626,67 @@ def assess(candidate: ReleaseCandidate, wheel_path) -> dict:
     return manifest
 
 
+class WheelMemory:
+    """Manifests the resident agent read from wheels it has already checked.
+
+    An unchanged release is then not downloaded again on every check. Only the
+    raw manifest is kept: what it means for this stack is worked out each time.
+    ``verified`` passed the attestation; ``probed`` (the upgrade advice) passed
+    only the digest and never answers for it. Held in memory, so a restart
+    starts over.
+    """
+
+    def __init__(self):
+        self.verified = {}
+        self.probed = {}
+
+    def clear(self):
+        self.verified.clear()
+        self.probed.clear()
+
+    @staticmethod
+    def key(candidate: ReleaseCandidate) -> tuple:
+        return candidate.version, candidate.filename, candidate.sha256
+
+
+@contextmanager
+def _wheel_folder(workdir, prefix):
+    """The caller's ``workdir``, kept; or a temporary folder, removed on every way out."""
+    if workdir:
+        folder = Path(workdir)
+        folder.mkdir(parents=True, exist_ok=True)
+        yield folder
+        return
+    with tempfile.TemporaryDirectory(prefix=prefix, ignore_cleanup_errors=True) as own:
+        yield Path(own)
+
+
 def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
              opener=urllib.request.urlopen, runner=subprocess.run, exclude=(),
-             sleep=time.sleep) -> dict:
+             sleep=time.sleep, memory: Optional[WheelMemory] = None) -> dict:
     """Resolve and inspect the newest (or pinned) release without installing it.
 
     Downloads and verifies the wheel — the manifest inside it is the only
     authority on `inline_safe`, and a published version number alone cannot say
     whether a release may be applied to the runtime volume. Nothing is unpacked
-    and nothing is activated.
+    and nothing is activated. The wheel is kept only in a caller's ``workdir``.
+
+    With a ``memory``, a release it already verified (same version, file and
+    sha256) is neither downloaded nor verified again. A caller with a
+    ``workdir`` wants the wheel itself, so it always gets a verified download.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
                                   opener=opener, sleep=sleep)
-    workdir = Path(workdir or tempfile.mkdtemp(prefix="composer-dlux-check-"))
-    workdir.mkdir(parents=True, exist_ok=True)
-    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener, sleep=sleep)
-    verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
-    manifest = normalize_manifest(read_wheel_manifest(wheel), candidate.version)
+    key = WheelMemory.key(candidate)
+    raw = memory.verified.get(key) if memory is not None and not workdir else None
+    if raw is None:
+        with _wheel_folder(workdir, CHECK_FOLDER_PREFIX) as folder:
+            wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
+            verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
+            raw = read_wheel_manifest(wheel)
+        if memory is not None:
+            memory.verified = {key: raw}
+    manifest = normalize_manifest(raw, candidate.version)
     inline_safe = manifest["inline_safe"]
     return {
         "version": candidate.version,
@@ -734,13 +781,17 @@ def obtain(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
     ``expected`` is the newest release a recent check saw; see
     `resolve_candidate` for how a lagging index is handled. ``exclude`` is
     passed to `select_candidate`.
+
+    Without a ``workdir`` only the unpacked folder is left, for the caller to
+    stage or discard.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
                                   expected=expected, opener=opener, sleep=sleep)
-    workdir = Path(workdir or tempfile.mkdtemp(prefix="composer-dlux-"))
-    workdir.mkdir(parents=True, exist_ok=True)
-    wheel = download_wheel(candidate, workdir / candidate.filename, opener=opener, sleep=sleep)
-    verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
-    assess(candidate, wheel)
-    unpacked = unpack(wheel, workdir / "unpacked")
+    with _wheel_folder(workdir, "composer-dlux-wheel-") as folder:
+        wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
+        verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
+        assess(candidate, wheel)
+        unpacked = unpack(
+            wheel, folder / "unpacked" if workdir else tempfile.mkdtemp(prefix="composer-dlux-")
+        )
     return candidate, unpacked

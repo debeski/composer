@@ -27,6 +27,10 @@ Start with the [README](../README.md) for what Composer is and a quick start.
 - [Agent Protocol v1](agent-protocol-v1.md): the state files DjangoLux and the agent exchange, the Operations card's operations, the control-plane protocol.
 - [The egress relay](relay.md): named outbound operations the application asks the agent to make, and sealed secrets.
 
+## Advisories
+
+- [Update checks fill the agent container's disk](advisories/agent-temp-files.md): Composer 1.3.7 to 1.12.5.
+
 ## Maintaining Composer
 
 - [Releasing](RELEASING.md): cutting a release, stable and beta channels, CI.

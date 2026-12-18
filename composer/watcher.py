@@ -601,6 +601,7 @@ class WatchRuntime:
         )
         self.next_package_check = 0.0
         self.package_channel = None
+        self.wheel_memory = None
         self.check_policy_file = self.package_trigger.with_name(CHECK_POLICY_FILENAME)
         self.check_request = self.package_trigger.with_name(CHECK_REQUEST_FILENAME)
         self.check_request_ack = Path(f"{self.check_request}.ack")
@@ -637,6 +638,8 @@ class WatchRuntime:
         if not token or token in self.seen_check_tokens:
             return
         self.maybe_check_availability(force=True)
+        # Somebody asked: download and verify again, also when nothing changed.
+        self.wheel_memory = None
         self.maybe_check_package_availability(force=True)
         self.seen_check_tokens.add(token)
         _write_ack(self.check_request_ack, token, 0, recent=self.seen_check_tokens)
@@ -707,8 +710,13 @@ class WatchRuntime:
         self.package_channel = channel
         try:
             from .dlux_package_cli import build_availability_payload, resident_baked_probe, write_availability
+            from .dlux_release_source import WheelMemory
 
-            payload = build_availability_payload(state_dir=state_dir, baked=resident_baked_probe())
+            if self.wheel_memory is None:
+                self.wheel_memory = WheelMemory()
+            payload = build_availability_payload(
+                state_dir=state_dir, baked=resident_baked_probe(), memory=self.wheel_memory,
+            )
             write_availability(None, payload, self.package_availability_file)
         except Exception as exc:
             # Publication is best-effort; it must never take the watch loop down.
