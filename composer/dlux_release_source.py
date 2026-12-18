@@ -45,6 +45,8 @@ PYPI_RELEASE_URL = "https://pypi.org/pypi/django-lux/{version}/json"
 PYPI_PROJECT_REPOSITORY = "https://github.com/debeski/django-lux"
 ALLOWED_DOWNLOAD_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
 MAX_INDEX_BYTES = 4 * 1024 * 1024
+# `agent_temp` looks for these in containers of older releases.
+CHECK_FOLDER_PREFIX = "composer-dlux-check-"
 # Seconds between re-reads while PyPI's CDN serves a stale view of a new release.
 INDEX_RETRY_DELAYS = (3, 6, 12)
 PROBE_TIMEOUT = 10
@@ -648,7 +650,7 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
                                   opener=opener, sleep=sleep)
-    with _wheel_folder(workdir, "composer-dlux-check-") as folder:
+    with _wheel_folder(workdir, CHECK_FOLDER_PREFIX) as folder:
         wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
         verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
         manifest = normalize_manifest(read_wheel_manifest(wheel), candidate.version)
