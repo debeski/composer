@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.12.7b1",
+  "version": "1.12.7",
   "summary": "Composer 1.12.7, a fix release on 1.12. A plain ./start.sh now warns when the new image needs newer stack files than the server has. Until now only ./start.sh update said so, and a deploy that set a new image and ran ./start.sh got no warning.",
   "highlights": [
     "./start.sh names the problem before it starts anything and again at the end; the deploy goes ahead as before.",
@@ -10,5 +10,5 @@
     "Works with DjangoLux 1.17.0 and later; no DjangoLux update is needed.",
     "No wrapper change (wrapper 8)."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.7b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.7"
 }
