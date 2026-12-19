@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.7b1
+
+- **A Plain `./start.sh` Warns About Old Stack Files Too**: the stack gate ("This image needs stack schema N; this deployment's stack files are schema M") ran only where images are pulled (`update`), so a deploy that puts a new image in place and runs plain `./start.sh` (a pipeline, or `WEB_IMAGE` set by hand) never said it, though `docs/updates.md` did. `DockerComposeLauncher._run` now calls `warn_stack_gate()` after the downgrade guard, which has fetched a missing app image to read its labels, and before anything is recreated. It is the same sentence as a deploy warning, printed before `up` and again after "Environment ready", and it never refuses a plain start, even where `COMPOSER_ACTIVE_VERSION_FILE` is set. `-d`, `-b` and `--force` runs are not judged. `update`, the Updates card and the Operations card behave as before.
+
 ## v1.12.6
 
 - **Stable 1.12.6**: Promote the published and accepted 1.12.6b2, which carries 1.12.6b1: a DjangoLux update check no longer leaves the downloaded wheel in `composer-agent`'s `/tmp` (about 0.4 GB a day at the default 15 minutes, Composer 1.3.7 to 1.12.5); `check` reports what older releases left (`agent-temp-files`) and `check --fix` clears it; scheduled checks download an unchanged release once, while a manual check and every install always download and verify; `check --fix` offers the image-only update policies only from DjangoLux 1.19.0; its report names the release the recreated pair runs. On an affected server: `./start.sh update self`, then `./start.sh check --fix` (`docs/advisories/agent-temp-files.md`). Accepted on testbed-dlux through the beta channel with DjangoLux 1.18.9b3 and 1.18.9b5.

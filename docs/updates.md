@@ -140,7 +140,8 @@ server first, then update."
   resident pair), it refuses the deploy: the Updates card's image update and the
   Operations panel's recovery deploy, whichever DjangoLux asked for them.
 - A deploy from the host shell (`./start.sh`, `./start.sh update`) shows it as a
-  deploy warning and proceeds. On an old stack the way forward is often to deploy
+  deploy warning and proceeds, whatever the version gate's settings on a plain
+  `./start.sh`. Runs with `-d` or `-b` are not judged there. On an old stack the way forward is often to deploy
   the new image first and run `./start.sh check --fix` after it, because the file
   steps need a newer running DjangoLux.
 - `agent update` replaces only the resident pair and is never stack-gated.
