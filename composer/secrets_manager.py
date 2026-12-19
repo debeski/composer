@@ -14,7 +14,7 @@ PLAINTEXT_ENV_CANDIDATES = (".env", "secrets/.env", ".secrets/.env")
 # a ``${VAR:-default}`` fallback, so without the file a deploy comes up on those
 # defaults: a published placeholder secret key and default database credentials.
 SECRETS_FILE_KEYS = frozenset({
-    "DJANGO_SECRET_KEY", "WEB_IMAGE", "POSTGRES_USER", "POSTGRES_PASSWORD", "ADMIN_PASS",
+    "DJANGO_SECRET_KEY", "DLUX_KEY", "WEB_IMAGE", "POSTGRES_USER", "POSTGRES_PASSWORD", "ADMIN_PASS",
     "BASE_URL", "ALLOWED_URLS", "ALLOWED_HOSTS", "TIME_ZONE",
     "NGINX_PORT", "NGINX_SERVER_NAME", "NGINX_MAX_SIZE",
     "CADDY_PORT", "CADDY_SITE_ADDRESS", "CADDY_MAX_SIZE",
@@ -23,7 +23,7 @@ SECRETS_FILE_KEYS = frozenset({
     "SMTP_RELAY_CA_FILE",
 })
 # Listed first in a report: the ones whose default is a credential.
-CREDENTIAL_KEYS = ("DJANGO_SECRET_KEY", "POSTGRES_PASSWORD", "ADMIN_PASS", "POSTGRES_USER", "SMTP_RELAY_PASSWORD")
+CREDENTIAL_KEYS = ("DJANGO_SECRET_KEY", "DLUX_KEY", "POSTGRES_PASSWORD", "ADMIN_PASS", "POSTGRES_USER", "SMTP_RELAY_PASSWORD")
 
 
 class SecretsMixin(SubprocessRunnerMixin):

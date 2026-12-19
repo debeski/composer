@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import select
 import sys
 from pathlib import Path
@@ -319,6 +320,64 @@ def ask_admin_pass(*, reader: Callable[[str], str] = _hidden, stream=None) -> Op
             return first
         print("  The two entries differ.", file=out)
     return None
+
+
+DLUX_KEY = "DLUX_KEY"
+
+
+def ask_dlux_key(
+    *, reader=None, secret_reader: Callable[[str], str] = _hidden, stream=None,
+) -> Tuple[Optional[str], bool]:
+    """``(key, created)``: a new random ``DLUX_KEY``, or one the operator already has; ``(None, False)`` for a skip."""
+    from .dlux_key_env import MIN_LENGTH
+
+    out = stream or sys.stderr
+    choice = ask(
+        "This stack has no DLUX_KEY yet. Create one?",
+        [
+            ("1", "create a new random key; it is shown once, so have a safe place ready for it"),
+            ("2", "use a key I have: this stack's own, or that of the server whose backup I will restore here"),
+        ],
+        "1",
+        intro=[
+            "It locks the secrets DjangoLux stores (two-factor, mail, sign-in) and the server-key backups.",
+            "Nothing is locked with it until you run './start.sh run -m web dlux_key relock'.",
+        ],
+        reader=reader,
+        stream=stream,
+    )
+    if choice == "1":
+        return secrets.token_urlsafe(38), True
+    if choice != "2":
+        return None, False
+    for _attempt in range(3):
+        try:
+            value = str(secret_reader("  DLUX_KEY (not shown): ")).strip()
+        except (EOFError, KeyboardInterrupt):
+            print("", file=out)
+            return None, False
+        if not value:
+            return None, False
+        if len(value) < MIN_LENGTH:
+            print(f"  A DLUX_KEY has at least {MIN_LENGTH} characters.", file=out)
+        elif _UNSAFE_VALUE.search(value) or any(char.isspace() for char in value):
+            print("  Use a key without spaces, quotes, '#' or backslashes (the secrets file keeps them).", file=out)
+        else:
+            return value, False
+    return None, False
+
+
+def show_new_dlux_key(value: str, stream=None) -> bool:
+    """Show a key this run created, once, at a terminal only. Never part of a message, a report or a log."""
+    out = stream or sys.stderr
+    if not getattr(out, "isatty", lambda: False)():
+        return False
+    print("\n".join([
+        "", "🔑 DLUX_KEY, shown once:", "", f"    {value}", "",
+        "Save it somewhere safe, outside this server. Without it the stored secrets and the server-key",
+        "backups cannot be opened, here or on another server.", "",
+    ]), file=out, flush=True)
+    return True
 
 
 def secret_values(root) -> Optional[Dict[str, str]]:

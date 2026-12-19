@@ -588,7 +588,18 @@ class MaintenanceRepairPreviewTests(unittest.TestCase):
         CADDYFILE.write_text((legacy / "Caddyfile").read_text(encoding="utf-8"), encoding="utf-8")
         self.launcher = SimpleNamespace(
             active_compose_files=["compose.yml"], _maintenance_compose_files=lambda: ["compose.yml"],
+            _stack_on_dlux=lambda floor: False,
         )
+
+    def test_dlux_key_is_previewed_from_djangolux_1_19_on(self):
+        from composer.ops import _dlux_key_repair
+
+        self.assertEqual(_dlux_key_repair(self.launcher), [])
+        self.launcher._stack_on_dlux = lambda floor: floor <= (1, 19, 0)
+        (repair,) = _dlux_key_repair(self.launcher)
+        self.assertEqual(repair["files"], ["compose.yml"])
+        self.assertIn("DLUX_KEY: ${DLUX_KEY:-}", repair["diff"])
+        self.assertIn("only by './start.sh check --fix' at a terminal", repair["note"])
 
     def test_a_legacy_stack_previews_the_page_move(self):
         from composer.ops import _dry_run_repairs

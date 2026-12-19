@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from . import dlux_channel
+from . import dlux_channel, dlux_key_env
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
 from .versions import try_parse
@@ -438,6 +438,16 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
     return ""
 
 
+def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:
+    """What DjangoLux's worker says locks the stored secrets; {} when it says nothing."""
+    try:
+        return dlux_key_env.read_state(json.loads(
+            (runtime.state_dir / dlux_key_env.STATE_FILE).read_text(encoding="utf-8")
+        ))
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
 def _recover_pointer(runtime, problem, *, restart, health_check, say, steps):
     """`dlux rollback` on an unusable ``active.json``: set it aside, serve the image."""
     steps.append("pointer-set-aside")
@@ -564,6 +574,16 @@ def rollback_package_update(
             message=(f"DjangoLux {blocker} declares that older code cannot run on its database "
                      "schema (migrations.rollback_compatible is false). Restore a pre-update "
                      "backup, then roll back with --force. Nothing was changed."),
+        )
+    key_state = _secrets_key_state(runtime)
+    landing = chosen or baked
+    if key_state.get("locked") and not landing and baked_version is not None:
+        landing = baked_version()
+    if dlux_key_env.unopenable(key_state, landing) and not force:
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, previous_version=current, steps=steps,
+            message=f"{dlux_key_env.refusal(landing)} Nothing was changed.",
         )
     say(ROLLBACK_SCHEMA_WARNING)
     if before_swap is not None:

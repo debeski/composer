@@ -16,6 +16,7 @@ from .secrets_manager import SecretsMixin
 from . import (
     agent_temp,
     app_permissions,
+    dlux_key_env,
     fetch_metadata,
     front_proxy,
     guidance,
@@ -1942,6 +1943,23 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
 
         return readers(getattr(self, "services", None) or ())
 
+    @staticmethod
+    def _shown_choice(key: str, value: str) -> str:
+        """An answer as the confirmation shows it: never a password or a key."""
+        if key == guidance.ADMIN_KEY:
+            return "(the password you typed, not shown)"
+        if key == guidance.DLUX_KEY:
+            return "(not shown here)"
+        return value
+
+    def _dlux_key_carriers(self) -> set:
+        """The services whose resolved environment carries DLUX_KEY."""
+        model = self.compose_config_json()
+        services = model.get("services") if isinstance(model, dict) else None
+        return {
+            name for name, body in (services or {}).items() if dlux_key_env.KEY in dlux_key_env._environment(body)
+        }
+
     def _policy_carriers(self, added) -> set:
         """The services whose resolved environment carries DLUX_UPDATE_POLICY once ``added`` gain it."""
         from .update_policy_env import KEY, _environment
@@ -1951,6 +1969,58 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if not isinstance(services, dict):
             return self._shared_environment_services() | {"composer-agent", "composer-executor"} | set(added)
         return {name for name, body in services.items() if KEY in _environment(body)} | set(added)
+
+    def _dlux_key_value(self) -> str:
+        return str(self._compose_env_with_secrets().get(dlux_key_env.KEY, "") or "").strip().strip("'\"").strip()
+
+    def _dlux_key_state(self) -> Dict[str, Any]:
+        """What DjangoLux says locks its stored secrets, from the runtime volume; {} when it says nothing."""
+        if "_dlux_key_state_cache" not in self.__dict__:
+            self._dlux_key_state_cache = self.runtime_state(self.runtime_volume()).get("secrets_key") or {}
+        return self._dlux_key_state_cache
+
+    def _check_dlux_key(self) -> Optional[Dict[str, Any]]:
+        """Is there a ``DLUX_KEY``, is it the one the stored secrets need, and do their readers get it?"""
+        if not self._stack_on_dlux(dlux_key_env.FLOOR):
+            return None
+        name, value, state = "dlux-key", self._dlux_key_value(), self._dlux_key_state()
+        if state.get("locked"):
+            problem = ""
+            if not value:
+                problem = "DLUX_KEY is not set, and the stored secrets are locked with it"
+            elif state.get("fingerprint") and state["fingerprint"] != dlux_key_env.fingerprint(value):
+                problem = "DLUX_KEY is not the key the stored secrets were locked with"
+            if problem:
+                put_back = "put the DLUX_KEY this stack had back in the secrets file, then run './start.sh'"
+                return _result(
+                    FAIL, name,
+                    f"{problem}: two-factor sign-in, mail and the server-key backups cannot be opened.",
+                    fix=f"{put_back[0].upper()}{put_back[1:]}. A new key does not open them, so Composer creates none.",
+                    manual=put_back,
+                )
+        missing = dlux_key_env.missing_services(self.compose_config_json() or {})
+        if missing:
+            return _result(
+                WARN, name,
+                f"The stack does not pass DLUX_KEY to {stack_lifecycle.join(missing)}, so "
+                f"{'it' if len(missing) == 1 else 'they'} cannot open what the key locks.",
+                fix="Run './start.sh check --fix': it adds the line beside DJANGO_SECRET_KEY.",
+            )
+        if not value:
+            return _result(
+                WARN, name,
+                "DLUX_KEY is not set, so DjangoLux locks its stored secrets with DJANGO_SECRET_KEY and loses them "
+                "when that changes.",
+                fix="Run './start.sh check --fix' at a terminal: it creates a key and shows it once, or takes the one "
+                "you have.",
+                manual="set DLUX_KEY in the secrets file to at least 32 random characters, and keep a copy elsewhere",
+            )
+        if len(value) < dlux_key_env.MIN_LENGTH:
+            return _result(
+                WARN, name, f"DLUX_KEY has {len(value)} characters; DjangoLux wants at least {dlux_key_env.MIN_LENGTH}.",
+                fix="Set a longer random DLUX_KEY in the secrets file, then run './start.sh'.",
+            )
+        return _result(OK, name, "DLUX_KEY is set and reaches the services that open stored secrets.")
 
     def _check_relay_env(self) -> Dict[str, Any]:
         """Can DjangoLux's Email step see the SMTP relay's settings (all but the password)?"""
@@ -2724,6 +2794,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(registry_check)
             results.append(self._check_update_policy())
             for credential in (
+                self._check_dlux_key(),
                 self._check_admin_pass(), self._check_admin_pass_default(), self._check_postgres_password()
             ):
                 if credential is not None:
@@ -2822,6 +2893,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         refreshed = {
             "front-proxy": self._check_front_proxy,
             "update-policy": self._check_update_policy,
+            "dlux-key": self._check_dlux_key,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
@@ -2936,6 +3008,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 skipped.append({"name": "admin-pass", "command": guidance.ASK_AGAIN})
             else:
                 choices[guidance.ADMIN_KEY] = password
+        if values is not None and found.get("dlux-key") == WARN and not self._dlux_key_value():
+            key, created = guidance.ask_dlux_key(
+                reader=reader, **({"secret_reader": secret_reader} if secret_reader else {}), stream=stream,
+            )
+            if key is None:
+                skipped.append({"name": "dlux-key", "command": guidance.ASK_AGAIN})
+            else:
+                choices[guidance.DLUX_KEY] = key
+                self._created_dlux_key = created
         if found.get("redis-persistence") == WARN and found.get("redis-aof-corrupt") != FAIL:
             if not guidance.ask_redis(reader=reader, stream=stream):
                 choices["redis"] = "keep"
@@ -2978,6 +3059,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "it, mode 0600, same owner; the file is not copied"
             + ("; ADMIN_PASS's value is not shown)" if guidance.ADMIN_KEY in values else ")")
         )
+        if guidance.DLUX_KEY in values and getattr(self, "_created_dlux_key", False):
+            if not guidance.show_new_dlux_key(values[guidance.DLUX_KEY]):
+                how += " Copy the new DLUX_KEY from that file to a safe place outside this server"
         return _result(OK, "fix:secrets", f"Wrote {', '.join(values)} to {shown} {how}.")
 
     def _fix_plan(self, args, results: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -3223,9 +3307,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             celery_env_state = celery_env.inspect(".", self._maintenance_compose_files())
         except (OSError, ValueError):
             celery_env_state = {"files": [], "services": []}
+        try:
+            dlux_key_state = dlux_key_env.preview(".", self._maintenance_compose_files())
+        except (OSError, ValueError):
+            dlux_key_state = {"files": [], "services": []}
+        # The version asks Docker, so only when there is a line to add.
+        if dlux_key_state["files"] and not self._stack_on_dlux(dlux_key_env.FLOOR):
+            dlux_key_state = {"files": [], "services": []}
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
-            key: choices[key] for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY) if key in choices
+            key: choices[key]
+            for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY, guidance.DLUX_KEY) if key in choices
         }
         redis_files: List[str] = []
         if redis_persistence.SERVICE in set(self.services) and choices.get("redis") != "keep":
@@ -3298,6 +3390,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             relay_env_files=relay_env_files,
             update_policy_files=update_policy_state["files"],
             update_policy_services=update_policy_state.get("services") or [],
+            dlux_key_files=dlux_key_state["files"],
+            dlux_key_services=dlux_key_state["services"],
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             celery_env_files=celery_env_state["files"],
@@ -3334,7 +3428,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
-            or admin_pass_state["files"] or celery_env_state["files"]
+            or dlux_key_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
         )
@@ -3347,6 +3441,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
         "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "dlux_key_files",
         "celery_env_files",
         "redis_files",
     )
@@ -3415,8 +3510,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             one = len(secret_writes) == 1
             consequences.append(
                 "Write " + ", ".join(
-                    f"{key}=(the password you typed, not shown)" if key == guidance.ADMIN_KEY else f"{key}={value}"
-                    for key, value in secret_writes.items()
+                    f"{key}={self._shown_choice(key, value)}" for key, value in secret_writes.items()
                 )
                 + f" to the secrets file: only {'that line changes' if one else 'those lines change'} "
                 "(added at the end when missing), through a new file renamed over it (mode 0600, same owner); "
@@ -3485,6 +3579,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "deployment update policy; services that share x-environment with them, such as db, are not "
                 "changed. The original is archived under .xclude/composer-check/; run './start.sh' afterwards to "
                 f"recreate {stack_lifecycle.join(update_policy_services)}."
+            )
+        if plan.get("dlux_key_files"):
+            readers = stack_lifecycle.join(plan["dlux_key_services"])
+            consequences.append(
+                f"Pass DLUX_KEY from the secrets file to {readers} ({', '.join(plan['dlux_key_files'])}), beside "
+                "DJANGO_SECRET_KEY, so they can open what DjangoLux locks with it. No other service changes. The "
+                "original is archived under .xclude/composer-check/."
             )
         if admin_pass_files:
             consequences.append(
@@ -3850,6 +3951,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     ))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:update-policy", str(exc)))
+
+        if plan.get("dlux_key_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                outcome = dlux_key_env.migrate(".", self._maintenance_compose_files())
+                if outcome["applied"]:
+                    fixes.append(_result(
+                        OK, "fix:dlux-key",
+                        f"{stack_lifecycle.join(outcome['services'])} receive DLUX_KEY: "
+                        + ", ".join(outcome["files"]) + ". Backup: " + outcome["backup_root"],
+                    ))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:dlux-key", str(exc)))
 
         if admin_pass_files:
             from . import admin_pass_env
@@ -4845,6 +4960,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate |= set(self._policy_reader_list() if added is None else added)
         if "DLUX_UPDATE_POLICY" in choices:
             recreate |= self._policy_carriers(get("update_policy_services") if get("update_policy_files") else ())
+        if get("dlux_key_files") or guidance.DLUX_KEY in choices:
+            recreate |= set(get("dlux_key_services") or []) | self._dlux_key_carriers()
         if get("admin_pass_files") and (
             self.resolve_compose_value("${ADMIN_PASS:-admin}") != self.resolve_compose_value("${ADMIN_PASS:-}")
         ):

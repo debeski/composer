@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`DLUX_KEY` (pairs with DjangoLux 1.19.0)**: new check `dlux-key`. `check --fix` passes the key to the services that receive `DJANGO_SECRET_KEY` (`composer/dlux_key_env.py`) and, at a terminal only, creates a random one or takes one the operator types. A created key is shown once on that terminal and is in no message, report or log; an existing key is never replaced, and none is created while the stored secrets are locked with a key that is gone. Nothing is said on a DjangoLux older than 1.19.0.
+- **No Way Back Into Locked Secrets**: while DjangoLux's stored secrets are locked with `DLUX_KEY` (`state/secrets-key.json` on the runtime volume), `dlux rollback` below 1.19.0b1 and a deploy of an image with an older DjangoLux are refused with the command that unlocks them. `--force` overrides.
+
 ## v1.12.7
 
 - **Stable 1.12.7**: Promote the published and accepted 1.12.7b1: a plain `./start.sh` warns, before `up` and again after "Environment ready", when the image it starts needs a newer stack schema than the stack files have, as `./start.sh update` already did. It never refuses the start. To update: `./start.sh update self`, then `./start.sh agent update`. Accepted on testbed-dlux through the beta channel.

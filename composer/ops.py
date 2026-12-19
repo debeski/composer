@@ -220,6 +220,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_front_proxy_repair(launcher))
     repairs.extend(_relay_env_repair(launcher))
     repairs.extend(_update_policy_repair(launcher))
+    repairs.extend(_dlux_key_repair(launcher))
     repairs.extend(_admin_pass_repair(launcher))
     repairs.extend(_celery_env_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
@@ -319,6 +320,29 @@ def _update_policy_repair(launcher):
         "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
     }]
 
+
+
+def _dlux_key_repair(launcher):
+    """DLUX_KEY passed beside DJANGO_SECRET_KEY, which `check --fix` does. A key is only created at a terminal."""
+    from . import dlux_key_env
+
+    try:
+        outcome = dlux_key_env.preview(".", launcher._maintenance_compose_files())
+        # The version asks Docker, so only when there is a line to add.
+        if not outcome["files"] or not launcher._stack_on_dlux(dlux_key_env.FLOOR):
+            return []
+    except Exception as exc:
+        return [{"name": "dlux-key", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "dlux-key",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "DLUX_KEY is passed beside DJANGO_SECRET_KEY. The key itself is created only by './start.sh check "
+                "--fix' at a terminal on the server, which shows it once.",
+    }]
 
 
 def _admin_pass_repair(launcher):

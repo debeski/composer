@@ -115,7 +115,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `dlux-key`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
@@ -197,6 +197,7 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | How do users reach this server? | [`front-proxy`](#front-proxy) is a WARN because `DLUX_FRONT_PROXY` is unset, and the stack is generated (or `--fix` makes it so) | `1` a front proxy: its addresses or CIDR ranges, space-separated, checked as Caddy would; `2` directly: empty (Caddy trusts no proxy); `3` (default) keep trusting every private network: `private_ranges` |
 | Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.19.0+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name (a list in any order, case or spacing); the default is the policy in force (`all` when unset) |
 | A password for the first admin account? | [`admin-pass`](#admin-pass) is a WARN (`ADMIN_PASS` empty or `admin`) | the password, typed twice and not shown, at least 8 characters; Enter skips. It is written to the secrets file through a new `0600` file renamed over it, and never shown in the plan, the fixes or the summary |
+| This stack has no `DLUX_KEY` yet. Create one? | [`dlux-key`](#dlux-key) is a WARN because the key is missing, on DjangoLux 1.19.0 or later | `1` (default) creates a random key, writes it to the secrets file and shows it once; `2` takes a key you have (this stack's own, or that of the server whose backup you will restore), typed and not shown; `s` skips. Never asked when the stored secrets are already locked with a key that is gone |
 | Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
 An answer that sets a value adds it to the plan: the confirmation lists the line, and
@@ -665,6 +666,28 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   asks for the policy when the secrets file does not set one
   ([questions](#questions-at-a-terminal)). Details:
   [what the application may request](updates.md#what-the-application-may-request).
+
+#### `dlux-key`
+
+- **Checks:** on DjangoLux 1.19.0 or later, whether the secrets file or the environment
+  sets `DLUX_KEY`, whether it is the key the stored secrets were locked with, and
+  whether every service that receives `DJANGO_SECRET_KEY` (`web`, `worker`,
+  `smtp-relay`) receives it. DjangoLux locks its stored secrets and the server-key
+  backups with it. What locks them is read from `state/secrets-key.json` on the runtime
+  volume, which holds a one-way fingerprint, never the key. No finding on an older
+  DjangoLux.
+- **OK** set and passed on. **WARN** missing, shorter than 32 characters, or not passed
+  to a service. **FAIL** the stored secrets are locked with a `DLUX_KEY` that is missing
+  or another one: two-factor sign-in, mail and those backups cannot be opened.
+- **Fix:** after a FAIL, put the key this stack had back in the secrets file and run
+  `./start.sh`. A new key does not open them, so Composer creates none.
+- **`--fix`:** adds `DLUX_KEY: ${DLUX_KEY:-}` beside `DJANGO_SECRET_KEY` in the services
+  that lack it, archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and
+  recreates those services. At a terminal it also asks for the key
+  ([questions](#questions-at-a-terminal)). A created key is shown once, on that terminal
+  only: it is in no message, report or log. An Operations panel apply creates none.
+- A new key changes nothing by itself: DjangoLux keeps locking with the earlier key
+  until `./start.sh run -m web dlux_key relock` has run.
 
 #### `admin-pass`
 
