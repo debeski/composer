@@ -394,3 +394,96 @@ class StackGateDeployPathTests(unittest.TestCase):
         self.assertEqual(launcher.preflight_stack_gate(), (True, ""))
         self.assertIsNone(launcher.gate_stack_schema)
         self.assertFalse(getattr(launcher, "deploy_warnings", None))
+
+
+class PlainStartStackGateTests(unittest.TestCase):
+    """A plain ``./start.sh`` gives the warning `update` gives (1.12.7).
+
+    A pipeline's deploy, and a server whose new image is set by hand, start the
+    new image without `update`; nothing said the stack files were too old for it.
+    """
+
+    setUp = StackGateDeployPathTests.setUp
+
+    def _start(self, argv, *, env=None, labels=_SCHEMA_5_IMAGE, guard=(True, "")):
+        import os
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest import mock
+
+        from composer.launcher import DockerComposeLauncher
+
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("COMPOSER_")}
+        order = []
+        with mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
+                mock.patch("sys.argv", ["composer", *argv]), \
+                mock.patch("composer.launcher.install_hangup_guard"), \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
+            launcher = DockerComposeLauncher()
+            launcher.services = ["web"]
+
+            def discover_services(silent=False):
+                launcher.service_state = {"web": "healthy"}
+                return True
+
+            def run(name, result):
+                def stub(*args, **kwargs):
+                    order.append(name)
+                    return result
+                return stub
+
+            launcher.discover_services = discover_services
+            launcher.compose_config_images = lambda: ["registry.example/app:latest"]
+            launcher.image_labels = lambda image: dict(labels)
+            launcher.downgrade_guard = run("guard", guard)
+            launcher.launch_containers = run("up", (True, "", ""))
+            for name, result in {
+                "extract_config": None, "update_service_states": True, "resolve_secrets": (True, ""),
+                "render": None, "write_status": None, "prepare_app_data": (True, ""),
+                "record_deployed_release": None, "ensure_edge_proxy": ([], ""), "confirm_stable": (True, ""),
+                "hold_unpinned_resident_pair": [], "hold_older_resident_tag": [], "pull_images": (True, "", ""),
+                "monitor_health": (True, ""), "run_post_start_hooks": (True, ""), "ask_first_admin": None,
+                "no_admin_notice": [],
+            }.items():
+                setattr(launcher, name, lambda *args, _result=result, **kwargs: _result)
+            code = 0
+            try:
+                launcher.run()
+            except SystemExit as exc:
+                code = exc.code
+        found = [w for w in getattr(launcher, "deploy_warnings", None) or [] if "Stack gate" in w]
+        return code, found, order, out.getvalue()
+
+    def test_a_plain_start_warns_and_proceeds(self):
+        code, found, order, out = self._start([])
+        self.assertEqual((code, order), (0, ["guard", "up"]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("This image needs stack schema 5; this deployment's stack files are schema 3.", found[0])
+        self.assertLess(out.index("Stack gate"), out.index("Environment ready"),
+                        "said before `up` too, so a start that then fails still names it")
+
+    def test_a_plain_start_is_never_refused(self):
+        # A host whose secrets file wires the version gate was not stopped before.
+        code, found, order, _out = self._start([], env=_RESIDENT_ENV)
+        self.assertEqual((code, len(found), order), (0, 1, ["guard", "up"]))
+
+    def test_update_says_it_once(self):
+        code, found, _order, _out = self._start(["update"])
+        self.assertEqual((code, len(found)), (0, 1))
+
+    def test_a_current_stack_and_force_stay_silent(self):
+        self.assertEqual(self._start([], labels={"org.dlux.stack-schema": "3"})[:2], (0, []))
+        code, found, _order, out = self._start(["--force"])
+        self.assertEqual((code, found), (0, []))
+        self.assertNotIn("Stack gate", out)
+
+    def test_development_and_build_runs_are_not_judged(self):
+        # As for the downgrade guard: the image is about to be built from the source.
+        with open("compose.dev.yml", "w", encoding="utf-8") as handle:
+            handle.write("services:\n  web:\n    build: .\n")
+        for argv in (["-b"], ["-d"]):
+            self.assertEqual(self._start(argv)[1], [], argv)
+
+    def test_a_refused_downgrade_says_only_that(self):
+        code, found, order, _out = self._start([], guard=(False, "older"))
+        self.assertEqual((code, found, order), (1, [], ["guard"]))

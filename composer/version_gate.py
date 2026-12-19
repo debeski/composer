@@ -230,37 +230,58 @@ class VersionGateMixin:
         proceeds: on an old stack the operator's way out is often to deploy the
         new image first and run ``check --fix`` after it, since the file steps
         need a newer running DjangoLux (E3b). ``agent update`` moves only the
-        resident pair and is never gated. An unstamped stack is unknown, not
-        old, and is not gated. ``--force`` silences it.
+        resident pair and is never gated. ``--force`` silences it.
+        """
+        message = self.stack_gate_finding()
+        if not message:
+            return True, ""
+        if getattr(self, "force", False):
+            return True, f"{message} --force was given — proceeding."
+        if not self.gate_enabled():
+            warnings = getattr(self, "deploy_warnings", None)
+            if warnings is None:
+                warnings = self.deploy_warnings = []
+            warnings.append(message)
+            return True, message
+        return False, f"{message}\n   Re-run with --force to update anyway."
+
+    def warn_stack_gate(self) -> None:
+        """The stack gate of a plain ``./start.sh``, which pulls nothing: a warning, never a refusal.
+
+        Runs after the downgrade guard, which fetched a missing app image to read
+        its labels. Development and build runs are skipped as they are there: the
+        image they start is built from the source.
+        """
+        if any(getattr(self, name, False) for name in ("dev_mode", "build_images", "force")):
+            return
+        message = self.stack_gate_finding()
+        if message:
+            self.warn_operator(message)
+
+    def stack_gate_finding(self) -> str:
+        """The sentence for an image that needs newer stack files than this deployment has, or "".
+
+        An unstamped stack is unknown, not old, and gets none.
         """
         from .stack_schema import deployment_schema
 
         self.gate_stack_schema = None
         if getattr(self, "pin_resident", None) is not None:
-            return True, ""
+            return ""
         deployed = deployment_schema(".")
         if not deployed:
-            return True, ""
+            return ""
         for image in self.compose_config_images():
             needed = self.image_stack_schema(image)
             if not needed or needed <= deployed:
                 continue
             self.gate_stack_schema = {"image": image, "required": needed, "deployed": deployed}
-            message = (
+            return (
                 f"Stack gate ('{image}'): This image needs stack schema {needed}; this "
                 f"deployment's stack files are schema {deployed}. Run ./start.sh check --fix "
                 f"on the server first, then update."
             )
-            if getattr(self, "force", False):
-                return True, f"{message} --force was given — proceeding."
-            if not self.gate_enabled():
-                warnings = getattr(self, "deploy_warnings", None)
-                if warnings is None:
-                    warnings = self.deploy_warnings = []
-                warnings.append(message)
-                return True, message
-            return False, f"{message}\n   Re-run with --force to update anyway."
-        return True, ""
+        return ""
 
     def preflight_version_gate(self) -> Tuple[bool, str]:
         """Returns (ok, message). ``ok`` False means block the recreate.

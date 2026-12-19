@@ -1587,6 +1587,9 @@ class DockerComposeLauncher(
                 sys.exit(1)
             if guard_msg:
                 print(f"⚠ {guard_msg}")
+            # `update` ran the stack gate after its pull.
+            if not self.update_images:
+                self.warn_stack_gate()
 
             # A stack's first start creates the admin account only with ADMIN_PASS.
             self.ask_first_admin()
