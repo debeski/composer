@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.7
+
+- **Stable 1.12.7**: Promote the published and accepted 1.12.7b1: a plain `./start.sh` warns, before `up` and again after "Environment ready", when the image it starts needs a newer stack schema than the stack files have, as `./start.sh update` already did. It never refuses the start. To update: `./start.sh update self`, then `./start.sh agent update`. Accepted on testbed-dlux through the beta channel.
+
 ## v1.12.7b1
 
 - **A Plain `./start.sh` Warns About Old Stack Files Too**: the stack gate ("This image needs stack schema N; this deployment's stack files are schema M") ran only where images are pulled (`update`), so a deploy that puts a new image in place and runs plain `./start.sh` (a pipeline, or `WEB_IMAGE` set by hand) never said it, though `docs/updates.md` did. `DockerComposeLauncher._run` now calls `warn_stack_gate()` after the downgrade guard, which has fetched a missing app image to read its labels, and before anything is recreated. It is the same sentence as a deploy warning, printed before `up` and again after "Environment ready", and it never refuses a plain start, even where `COMPOSER_ACTIVE_VERSION_FILE` is set. `-d`, `-b` and `--force` runs are not judged. `update`, the Updates card and the Operations card behave as before.
