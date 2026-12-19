@@ -212,6 +212,12 @@ Both plugins are the newest upstream releases (checked 2026-12-15). buildx's mai
 branch already carries the fixed `moby/go-archive`, so its next release drops the
 first entry; Compose's main branch has not bumped `golang.org/x/net`.
 
+**Known findings in 1.12.6 (2026-12-19).** 1.12.6 was released while the scan failed on
+CVE-2026-97044, -97047, -97048, -97049, -97050 and -97053 (HIGH, Go 1.27.4 and
+`golang.org/x/net`) in both plugins, which are still the newest upstream releases; 1.12.5
+has the same findings. This was the owner's decision. They were not assessed, so they are
+not in `.trivyignore` and the scan keeps failing until Docker ships rebuilt plugins.
+
 ## Versioning note
 
 Versions `v0.1.0`–`v0.1.13` are the pre-CI history (the old `Decrypter`/manual

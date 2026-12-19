@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.6
+
+- **Stable 1.12.6**: Promote the published and accepted 1.12.6b2, which carries 1.12.6b1: a DjangoLux update check no longer leaves the downloaded wheel in `composer-agent`'s `/tmp` (about 0.4 GB a day at the default 15 minutes, Composer 1.3.7 to 1.12.5); `check` reports what older releases left (`agent-temp-files`) and `check --fix` clears it; scheduled checks download an unchanged release once, while a manual check and every install always download and verify; `check --fix` offers the image-only update policies only from DjangoLux 1.19.0; its report names the release the recreated pair runs. On an affected server: `./start.sh update self`, then `./start.sh check --fix` (`docs/advisories/agent-temp-files.md`). Accepted on testbed-dlux through the beta channel with DjangoLux 1.18.9b3 and 1.18.9b5.
+
 ## v1.12.6b2
 
 - **`check --fix` Reports The Release The Pair Now Runs (1.12.6b1 acceptance, F1)**: after `update self`, `check --fix` recreated `composer-agent` and `composer-executor` on the pinned release, but its report still said they ran the old one (`composer-channel`, `versions`) and sent the operator to `./start.sh`. `_recheck_after_fix` now reads both again after the repairs.

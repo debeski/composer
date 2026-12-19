@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.12.6b2",
+  "version": "1.12.6",
   "summary": "Composer 1.12.6, a fix release on 1.12. Every DjangoLux update check left the downloaded wheel in composer-agent's container, about 0.4 GB a day at the default 15 minutes (Composer 1.3.7 to 1.12.5). Checks now remove it, ./start.sh check --fix clears what is already there, and a scheduled check no longer downloads an unchanged release again.",
   "highlights": [
     "Update checks leave nothing behind in composer-agent's container, whether they succeed or fail.",
@@ -12,5 +12,5 @@
     "Works with DjangoLux 1.17.0 and later; no DjangoLux update is needed.",
     "No wrapper change (wrapper 8)."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.6b2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.12.6"
 }
