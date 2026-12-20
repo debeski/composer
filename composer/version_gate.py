@@ -22,6 +22,21 @@ STACK_SCHEMA_LABEL = "org.dlux.stack-schema"
 PROJECT_MANIFEST_LABEL = "org.dlux.project.release-manifest"
 STACK_SCHEMA_FLOORS = (((1, 16, 0), 5),)
 
+# The oldest Composer an application image's DjangoLux works with, from the release
+# manifest inside its package. An image without DjangoLux prints an empty object.
+COMPOSER_FLOOR_SCRIPT = "\n".join((
+    "import importlib.util, json, pathlib",
+    "found = {}",
+    "spec = importlib.util.find_spec('dlux')",
+    "if spec and spec.origin:",
+    "    try:",
+    "        manifest = json.loads(pathlib.Path(spec.origin).with_name('release-manifest.json').read_text('utf-8'))",
+    "        found = {'version': manifest.get('version'), 'requires': manifest['requires']['services']['composer']}",
+    "    except (OSError, ValueError, KeyError, TypeError):",
+    "        pass",
+    "print(json.dumps(found))",
+))
+
 # A DjangoLux deployment can answer what an older target image actually does to
 # the release it is running. Opt-in: without the command the gate is unchanged.
 DEFAULT_RUNTIME_GATE_SERVICE = "web"
@@ -232,7 +247,7 @@ class VersionGateMixin:
         need a newer running DjangoLux (E3b). ``agent update`` moves only the
         resident pair and is never gated. ``--force`` silences it.
         """
-        message = self.stack_gate_finding()
+        message = self.stack_gate_finding() or self.composer_floor_finding()
         if not message:
             return True, ""
         if getattr(self, "force", False):
@@ -254,9 +269,46 @@ class VersionGateMixin:
         """
         if any(getattr(self, name, False) for name in ("dev_mode", "build_images", "force")):
             return
-        message = self.stack_gate_finding()
-        if message:
-            self.warn_operator(message)
+        for message in (self.stack_gate_finding(), self.composer_floor_finding()):
+            if message:
+                self.warn_operator(message)
+
+    def composer_floor_finding(self) -> str:
+        """The sentence for an app image whose DjangoLux needs a newer Composer than this one, or "".
+
+        An inline update is refused below the same floor (``dlux_release_source``). The
+        image is asked in a throwaway container without network or mounts; one that does
+        not answer needs nothing.
+        """
+        from .dlux_release_source import _version_at_least
+        from .version import read_composer_version
+
+        self.gate_composer_floor = None
+        target = getattr(self, "app_image_target", None)
+        if target is None or getattr(self, "pin_resident", None) is not None:
+            return ""
+        image, _services = target()
+        if not image:
+            return ""
+        ok, out, _ = self.run_command(
+            ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL",
+             "--security-opt", "no-new-privileges:true", "--entrypoint", "python", image, "-c", COMPOSER_FLOOR_SCRIPT],
+            timeout=60,
+        )
+        lines = [line.strip() for line in (out or "").splitlines() if line.strip()] if ok else []
+        try:
+            found = json.loads(lines[-1]) if lines else {}
+        except ValueError:
+            found = {}
+        requires = str(found.get("requires") or "") if isinstance(found, dict) else ""
+        mine = read_composer_version()
+        if not requires or _version_at_least(mine, requires):
+            return ""
+        self.gate_composer_floor = {"image": image, "required": requires, "running": mine}
+        return (
+            f"Composer gate ('{image}'): its DjangoLux {found.get('version') or ''} requires Composer {requires}; this is "
+            f"Composer {mine}. Run ./start.sh update self and ./start.sh agent update on the server first, then update."
+        )
 
     def stack_gate_finding(self) -> str:
         """The sentence for an image that needs newer stack files than this deployment has, or "".

@@ -147,6 +147,12 @@ not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schem
 N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
 server first, then update."
 
+The same gate reads the oldest Composer the image's DjangoLux works with
+(`requires.services.composer` in the release manifest inside its package), in a
+throwaway container without network or mounts. The finding reads "Composer gate
+('IMAGE'): its DjangoLux X requires Composer >=Y; this is Composer Z." and names
+`./start.sh update self` and `./start.sh agent update`.
+
 - Where the version gate is configured (`COMPOSER_ACTIVE_VERSION_FILE`, set for the
   resident pair), it refuses the deploy: the Updates card's image update and the
   Operations panel's recovery deploy, whichever DjangoLux asked for them.
