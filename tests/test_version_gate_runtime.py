@@ -396,6 +396,83 @@ class StackGateDeployPathTests(unittest.TestCase):
         self.assertFalse(getattr(launcher, "deploy_warnings", None))
 
 
+class ComposerFloorTests(unittest.TestCase):
+    """An app image whose DjangoLux needs a newer Composer, as inline updates already check."""
+
+    setUp = StackGateDeployPathTests.setUp
+
+    def _gate(self, answer, env=_RESIDENT_ENV, argv=(), running="1.12.7"):
+        from unittest import mock
+
+        launcher = StackGateDeployPathTests._launcher(self, env, lambda l: l.configure_update(list(argv)))
+        launcher.image_labels = lambda image: {}
+        launcher.read_active_version = lambda: None
+        launcher.app_image_target = lambda: ("registry.example/app:latest", ["web"])
+        launcher.asked = []
+
+        def run(command, timeout=None, **_kwargs):
+            launcher.asked.append(command)
+            return answer
+
+        launcher.run_command = run
+        with mock.patch("composer.version.read_composer_version", return_value=running):
+            return launcher, launcher.preflight_stack_gate()
+
+    NEEDS = (True, 'noise\n{"version": "1.19.0", "composer": ">=1.13.0"}\n', "")
+
+    def test_the_card_is_refused_below_the_floor(self):
+        launcher, (ok, message) = self._gate(self.NEEDS)
+        self.assertFalse(ok)
+        self.assertIn("its DjangoLux 1.19.0 requires Composer >=1.13.0; this is Composer 1.12.7", message)
+        self.assertEqual(launcher.gate_composer_floor["required"], ">=1.13.0")
+        command = launcher.asked[-1]
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertEqual(command[command.index("--pull") + 1], "never")
+        self.assertNotIn("-v", command)
+
+    def test_a_start_on_the_server_warns(self):
+        launcher, (ok, _message) = self._gate(self.NEEDS, env={})
+        self.assertTrue(ok)
+        self.assertIn("./start.sh update self", launcher.deploy_warnings[0])
+
+    def test_force_and_agent_update_pass(self):
+        self.assertTrue(self._gate(self.NEEDS, argv=["--force"])[1][0])
+        launcher = StackGateDeployPathTests._launcher(self, _RESIDENT_ENV, lambda l: l.configure_agent_update([]))
+        self.assertEqual(launcher.composer_floor_finding(), "")
+
+    def test_the_floor_met_or_not_said(self):
+        for answer, running in ((self.NEEDS, "1.13.0"), (self.NEEDS, "1.14.2"), ((True, "{}", ""), "1.0.0"),
+                                ((False, "", "no python"), "1.0.0"), ((True, "not json", ""), "1.0.0"), ((True, "[]", ""), "1.0.0")):
+            with self.subTest(answer=answer, running=running):
+                self.assertEqual(self._gate(answer, running=running)[1], (True, ""))
+
+    def test_a_beta_does_not_meet_the_floor_of_its_release(self):
+        self.assertFalse(self._gate(self.NEEDS, running="1.13.0b2")[1][0])
+
+    def test_the_script_answers_with_and_without_djangolux(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        from composer.version_gate import IMAGE_REQUIREMENTS_SCRIPT
+
+        with tempfile.TemporaryDirectory() as folder:
+            def ask():
+                out = subprocess.run([sys.executable, "-c", IMAGE_REQUIREMENTS_SCRIPT], cwd=folder, capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                return json.loads(out.stdout)
+
+            package = Path(folder) / "dlux"
+            package.mkdir()
+            (package / "__init__.py").write_text("raise RuntimeError('never imported')\n", encoding="utf-8")
+            self.assertEqual(ask(), {})
+            (package / "release-manifest.json").write_text(
+                '{"version": "1.19.0", "requires": {"services": {"composer": ">=1.13.0"}}}', encoding="utf-8")
+            self.assertEqual(ask(), {"version": "1.19.0", "composer": ">=1.13.0", "stack_schema": None})
+
+
 class PlainStartStackGateTests(unittest.TestCase):
     """A plain ``./start.sh`` gives the warning `update` gives (1.12.7).
 

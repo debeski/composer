@@ -138,23 +138,28 @@ exception; an abort, unavailable service, missing command or invalid response st
 blocks. `--force` bypasses the check explicitly.
 
 Before the version check, the stack gate looks for an image that needs newer stack
-files than the deployment has. What an image needs is the higher of its
-`org.dlux.stack-schema` label and the stack floor of the DjangoLux its
-`org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16 needs
-schema 5); an image with neither, such as the database, needs nothing. What the
+files than the deployment has. What an image needs is what the DjangoLux inside it
+states (`requires.stack_schema` in its release manifest). One that does not say is
+judged by the higher of its `org.dlux.stack-schema` label and the stack floor of the
+DjangoLux its `org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16
+needs schema 5); an image with neither, such as the database, needs nothing. What the
 deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an unstamped stack is
 not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
 N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
 server first, then update."
 
+The same gate reads the oldest Composer the image's DjangoLux works with
+(`requires.services.composer` in the release manifest inside its package), in a
+throwaway container without network or mounts. The finding reads "Composer gate
+('IMAGE'): its DjangoLux X requires Composer >=Y; this is Composer Z." and names
+`./start.sh update self` and `./start.sh agent update`.
+
 - Where the version gate is configured (`COMPOSER_ACTIVE_VERSION_FILE`, set for the
   resident pair), it refuses the deploy: the Updates card's image update and the
   Operations panel's recovery deploy, whichever DjangoLux asked for them.
-- A deploy from the host shell (`./start.sh`, `./start.sh update`) shows it as a
-  deploy warning and proceeds, whatever the version gate's settings on a plain
-  `./start.sh`. Runs with `-d` or `-b` are not judged there. On an old stack the way forward is often to deploy
-  the new image first and run `./start.sh check --fix` after it, because the file
-  steps need a newer running DjangoLux.
+- A deploy from the host shell (`./start.sh`, `./start.sh update`) goes through
+  [the check before a start](deploying.md#the-check-before-a-start), which repairs the
+  stack files first where it can, and stops when they are still too old.
 - `agent update` replaces only the resident pair and is never stack-gated.
 - `--force` silences it.
 
@@ -324,8 +329,9 @@ image whose release cannot be read, or a pinned image whose version is not the o
 its tag names, `./start.sh` and every other `up` leave `composer-agent` and
 `composer-executor` as they are, warn and exit 0: move the pair with `agent
 update`, which verifies, or switch on purpose with `check --beta` / `check
---stable`. A newer or equal release, a stopped pair and an explicit
-`COMPOSER_SELF_IMAGE` are started as the block says. A pair left on an older
+--stable`. A newer or equal release and a stopped pair are started as the block
+says. `COMPOSER_SELF_IMAGE` in front of the command chooses the Composer that runs
+the deploy, not the pair's image. A pair left on an older
 Composer than the deployer is named in the deploy's warnings, with `agent update` as
 the way on.
 

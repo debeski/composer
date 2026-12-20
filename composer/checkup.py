@@ -16,7 +16,9 @@ from .secrets_manager import SecretsMixin
 from . import (
     agent_temp,
     app_permissions,
+    django_advisories,
     dlux_key_env,
+    edge,
     fetch_metadata,
     front_proxy,
     guidance,
@@ -26,7 +28,9 @@ from . import (
     orphan_containers,
     redis_persistence,
     relay_env,
+    send_files,
     signin_env,
+    stack_files,
     stack_layout,
     stack_lifecycle,
     stack_owner,
@@ -79,6 +83,22 @@ PREDATES_PIN_RECOVERY = (
     "release, rewrites the lock and the block, and recreates the pair. "
     "Stay on beta until Composer 1.11.0 stable is published. See docs/updates.md, 'Releases before signing'."
 )
+
+
+def _proxy_complaint(text: str) -> str:
+    """What a proxy says about its file, without the JSON Caddy logs it in and its warnings."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    errors = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            errors.append(line)
+            continue
+        if isinstance(entry, dict) and entry.get("level") not in ("warn", "info", "debug"):
+            errors.append(str(entry.get("msg") or line))
+    said = " ".join((errors or lines)[-2:])[:500]
+    return said if said.endswith(".") else said + "."
 
 
 class CheckupMixin(ConfigMixin, SecretsMixin):
@@ -1090,6 +1110,39 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps), manual=by_hand)
 
+    def _check_send_files(self) -> Optional[Dict[str, Any]]:
+        """Does the proxy send approved files, or does each download hold one of the app's threads? None before
+        DjangoLux 1.19, and without a proxy file."""
+        state = send_files.inspect(Path("."))
+        ready, custom = state[send_files.READY], state[send_files.CUSTOM]
+        if not any(state.values()) or not self._stack_on_dlux(send_files.FLOOR):
+            return None
+        if not ready and not custom:
+            return _result(OK, "send-files", "The proxy sends the stored files DjangoLux approves (stack schema 6).")
+        files = ", ".join(sorted(ready + custom))
+        message = (
+            f"The app sends every download itself ({files}), and each one holds one of its few threads until it "
+            "ends: a handful of slow downloads can stop the site."
+        )
+        if not custom:
+            return _result(
+                WARN, "send-files", message,
+                fix="Run './start.sh check --fix' to let the proxy send them (stack schema 6; the proxy is recreated).",
+            )
+        named = ", ".join(sorted(custom))
+        restart = " or ".join(
+            service for service, name in (("caddy", "Caddyfile"), ("nginx", "default.conf.template"))
+            if any(entry.endswith(name) for entry in custom)
+        )
+        return _result(
+            WARN, "send-files", message,
+            fix=f"Composer does not recognize the route to the app in {named}. Copy it from a fresh 'python -m dlux "
+            f"startproject' ({send_files.HEADER} and {send_files.ROUTE}), run './start.sh restart {restart}', then "
+            "'./start.sh check --fix' to bring the schema stamps to 6.",
+            manual=f"add the {send_files.HEADER} route to {named} by hand (docs/check.md, send-files), "
+            f"then ./start.sh restart {restart}",
+        )
+
     def _check_fetch_metadata(self) -> Dict[str, Any]:
         """Does the proxy refuse what other sites' pages make a browser load in the background?"""
         name = "fetch-metadata"
@@ -1135,9 +1188,61 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "The proxy refuses requests other sites make in the background (Fetch Metadata, cross_site_request).",
         )
 
+    def _check_https(self) -> Optional[Dict[str, Any]]:
+        """Does the stack serve what ``CADDY_HTTPS`` and ``CADDY_BIND`` ask for? None while neither is set."""
+        name = "https"
+        environment = self._compose_env_with_secrets()
+        choice = edge.read(environment)
+        if not choice["wanted"] and not choice["problems"]:
+            return None
+        if choice["problems"]:
+            return _result(
+                FAIL, name, "The secrets file has a value Caddy or Compose cannot use: " + "; ".join(choice["problems"]) + ".",
+                fix="Correct it in the secrets file, then run './start.sh check --fix'.",
+                manual="correct " + " and ".join(sorted({problem.split("=")[0].split(" ")[0] for problem in choice["problems"]}))
+                + " in the secrets file",
+            )
+        state = edge.inspect(Path("."), self._maintenance_compose_files(), environment)
+        asked = []
+        if choice["secure"]:
+            asked.append(f"HTTPS ended by Caddy ({edge.HTTPS}={choice['https']})")
+        if choice["bind"]:
+            asked.append(f"ports on {choice['bind']} only ({edge.BIND})")
+        what = " and ".join(asked)
+        if state["blocked"]:
+            return _result(
+                WARN, name, f"The secrets file asks for {what}, and this stack does not do it: {state['blocked']}",
+                fix="Copy the caddy service and the global block of .proxy/Caddyfile from a fresh 'python -m dlux "
+                "startproject', then run './start.sh'.",
+                manual="set up Caddy for " + what + " by hand (docs/check.md, https)",
+            )
+        if state["files"]:
+            return _result(
+                WARN, name, f"The secrets file asks for {what}, and {', '.join(state['files'])} "
+                f"do{'es' if len(state['files']) == 1 else ''} not do it yet.",
+                fix="Run './start.sh check --fix'"
+                + (": port 443 of this server must be free." if choice["secure"] else "."),
+            )
+        base = str(environment.get("BASE_URL") or "").strip().strip("'\"")
+        if choice["secure"] and not base.startswith("https://"):
+            return _result(
+                WARN, name, f"Caddy serves https, and BASE_URL is {base or 'not set'}: links in emails and sign-ins lead "
+                "to the wrong address.",
+                fix="Set BASE_URL to the https address in the secrets file, add it to ALLOWED_URLS and its hostname to "
+                "ALLOWED_HOSTS, then run './start.sh'.",
+                manual="set BASE_URL, ALLOWED_URLS and ALLOWED_HOSTS to the https address",
+            )
+        return _result(OK, name, f"The stack has {what}.")
+
     def _check_front_proxy(self) -> Dict[str, Any]:
         """Which front proxies may Caddy take a client address from (``DLUX_FRONT_PROXY``)?"""
         name = "front-proxy"
+        choice = edge.read(self._compose_env_with_secrets())
+        if choice["secure"] and not choice["problems"]:
+            switched = front_proxy.CADDYFILE.is_file() and edge.classify_caddyfile(
+                front_proxy.CADDYFILE.read_text(encoding="utf-8")) == "switch"
+            if switched and not front_proxy.read_setting(Path("."), self.build_compose_env())["value"]:
+                return _result(OK, name, "HTTPS ends in this Caddy, so it takes no client address from another proxy.")
         try:
             state = front_proxy.inspect(Path("."), self._maintenance_compose_files(), self.build_compose_env())
         except OSError as exc:
@@ -1278,6 +1383,31 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             manual=f"deploy an image on DjangoLux {floor} or later, or restore the stack files that match this image",
         )
 
+    def _check_django_advisories(self) -> Optional[Dict[str, Any]]:
+        """Is the image's Django missing published security fixes? None when its version cannot be read."""
+        out = self._python_in_image("web" if "web" in set(self.services) else None, ["-c", django_advisories.VERSION_SCRIPT])
+        lines = [line.strip() for line in str(out or "").splitlines() if line.strip()]
+        version = lines[-1] if lines else ""
+        verdict = django_advisories.assess(version)
+        if verdict is None:
+            return None
+        state, target = verdict
+        known = f"as published up to {django_advisories.AS_OF}"
+        if state == django_advisories.CURRENT:
+            return _result(OK, "django-security", f"The project image has Django {version}: no missing security fix, {known}.")
+        missing = (
+            f"lacks security fixes ({known})" if state == django_advisories.BEHIND
+            else "is of a series that no longer gets security fixes"
+        )
+        return _result(
+            WARN,
+            "django-security",
+            f"The project image has Django {version}, which {missing}. An inline DjangoLux update does not change Django.",
+            fix=f"Rebuild the project image with Django {target} or later (allow it in requirements.txt, build without "
+            "the cache), then deploy it.",
+            manual=f"rebuild the project image with Django {target} or later, then deploy it",
+        )
+
     _PROXY_SERVICES = ("caddy", "nginx")
 
     def _check_proxy_config(self) -> Optional[Dict[str, Any]]:
@@ -1350,10 +1480,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if any(marker in text for marker in ("No such image", "Unable to find image")) or not text:
                 skipped.append(label)
                 continue
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
             return _result(
                 FAIL, name,
-                f"{proxy} rejects {label}: " + " ".join(lines[-2:])[:500] + " The next deploy would bring "
+                f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
                 f"{proxy} down, and the site with it.",
                 fix=f"Fix {label} (the originals Composer replaced are under .xclude/composer-check/), then run "
                 f"'./start.sh restart {proxy}'.",
@@ -2601,6 +2730,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         lock = read_lock(".")
         if lock is None or os.environ.get("COMPOSER_SELF_IMAGE", "").strip():
             return []
+        if stack_files.in_repository("."):
+            # The next start points the block at the pin (restore_resident_pin).
+            return []
         if predates_signing(lock.version):
             return [_result(
                 WARN, "fix:composer-pin",
@@ -2824,7 +2956,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(proxy_files)
             results.append(self._check_maintenance_page())
             results.append(self._check_media_privacy())
+            sending = self._check_send_files()
+            if sending is not None:
+                results.append(sending)
             results.append(self._check_fetch_metadata())
+            https = self._check_https()
+            if https is not None:
+                results.append(https)
             results.append(self._check_front_proxy())
             results.append(self._check_relay_env())
             relay_version = self._check_relay_version()
@@ -2852,6 +2990,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             floor = self._check_image_floor()
             if floor is not None:
                 results.append(floor)
+            django = self._check_django_advisories()
+            if django is not None:
+                results.append(django)
             drift = self._check_scaffold_drift()
             if drift is not None:
                 results.append(drift)
@@ -2872,7 +3013,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(self._run_deep(args.deep_service, args.deep_command))
 
         before = {result.get("name"): result.get("level") for result in results}
-        if args.fix and guidance.interactive(args, resident=self._resident_apply(args)):
+        owner, problem = stack_files.read(".")
+        if problem:
+            results.append(_result(
+                WARN, "stack-files", f"{problem}. Composer takes the server as the owner of the stack files.",
+                fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
+                manual=f"correct {stack_files.FILENAME}",
+            ))
+        elif owner == stack_files.REPOSITORY:
+            results.append(_result(
+                OK, "stack-files",
+                f"The repository owns the stack files ({stack_files.FILENAME}): 'check --fix' repairs the server only.",
+            ))
+        # The secrets come with the deploy too, so no answer is asked for where it could not last.
+        if args.fix and owner != stack_files.REPOSITORY and guidance.interactive(args, resident=self._resident_apply(args)):
             self._ask_operator_questions(results)
         fixed = switched + (self._maybe_fix(args, results) if args.fix else [])
         if args.fix:
@@ -2895,6 +3049,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self.discover_services(silent=True)
         if args.fix:
             self._recheck_after_fix(results)
+        if owner == stack_files.REPOSITORY:
+            stack_files.redirect(results)
+        if args.fix:
             declined = any(
                 entry.get("level") == WARN and str(entry.get("message", "")).endswith("declined.") for entry in fixed
             )
@@ -2920,6 +3077,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             # A successful fix:stored-files must not leave the stale SECURITY
             # FAIL behind, or `check --fix` exits 1 after fixing it.
             "stored-files": self._check_media_privacy,
+            "send-files": self._check_send_files,
             "app-permissions": lambda: self._check_app_permissions(deep=True),
             "stack-schema": self._check_stack_schema,
             "task-worker": self._check_task_worker,
@@ -2936,6 +3094,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "update-policy": self._check_update_policy,
             "dlux-key": self._check_dlux_key,
             "signin-env": self._check_signin_env,
+            "https": self._check_https,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
@@ -2987,7 +3146,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.insert(at, pending)
 
     def run_checkup(self, args) -> int:
-        results, fixed = self.collect_checkup(args)
+        if getattr(args, "files", None) is not None:
+            from . import file_check
+
+            if args.fix or args.deep or args.beta or args.stable:
+                print("✖ check --files only reads files; run --fix, --deep, --beta and --stable without it.", file=sys.stderr)
+                return 2
+            results, fixed = file_check.inspect(args.files, args.dlux), []
+        else:
+            results, fixed = self.collect_checkup(args)
 
         if args.json:
             import json
@@ -3362,6 +3529,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             signin_state = {"files": [], "services": []}
         if signin_state["files"] and not self._stack_on_dlux(signin_env.FLOOR):
             signin_state = {"files": [], "services": []}
+        try:
+            https_files = edge.inspect(".", self._maintenance_compose_files(), self._compose_env_with_secrets())["files"]
+        except (OSError, ValueError):
+            https_files = []
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
             key: choices[key]
@@ -3408,6 +3579,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "schema number (see stack-schema); nothing was added or restamped.",
             ))
             needs_worker, stamp_repair = "", dict(stamp_repair, files=[])
+        try:
+            sending = (
+                [] if getattr(self, "_invalid_compose_stamp", None)
+                else send_files.preview(".", self._maintenance_compose_files())["files"]
+            )
+            # Asked last: reading the release can take a throwaway container.
+            if sending and not self._stack_on_dlux(send_files.FLOOR):
+                sending = []
+        except (OSError, ValueError, StackCleanupError) as exc:
+            sending = []
+            fixes.append(_result(WARN, "send-files", f"Cannot plan the proxy's file route: {exc}"))
         plan: Dict[str, Any] = dict(
             fixes=fixes,
             refused=False,
@@ -3434,6 +3616,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             proxy_routes=proxy_routes,
             media_exposed=media_exposed,
             media_headers=media_headers,
+            send_files=sending,
             front_proxy_files=front_proxy_files,
             relay_env_files=relay_env_files,
             update_policy_files=update_policy_state["files"],
@@ -3442,6 +3625,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             dlux_key_services=dlux_key_state["services"],
             signin_env_files=signin_state["files"],
             signin_env_services=signin_state["services"],
+            https_files=https_files,
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             celery_env_files=celery_env_state["files"],
@@ -3457,14 +3641,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             ),
         )
         mixed = getattr(self, "_mixed_endings", None) or []
-        if mixed:
-            # Only the repairs that change no stack file still run.
-            held = [key for key in self._FILE_REPAIRS if plan.get(key)]
-            for key in held:
-                plan[key] = type(plan[key])()
-            if stamp_repair["files"]:
-                held.append("stamp_repair")
-                plan["stamp_repair"] = dict(stamp_repair, files=[])
+        if stack_files.in_repository("."):
+            held = self._hold_file_repairs(plan)
+            if held:
+                fixes.append(_result(
+                    WARN, "stack-files",
+                    f"Not changed here, because the repository owns the stack files ({stack_files.FILENAME}): "
+                    + stack_files.describe(held) + ".",
+                    fix=stack_files.IN_THE_REPOSITORY,
+                    manual="make these changes in the repository, then deploy: " + stack_files.describe(held),
+                ))
+            # The deploy brings the secrets too: an answer written here would be lost with the next one.
+            plan["secret_writes"] = {}
+        elif mixed:
+            held = self._hold_file_repairs(plan)
             if held:
                 fixes.append(_result(
                     WARN, "line-endings",
@@ -3473,16 +3663,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     manual=f"convert {' '.join(mixed)} to one line-ending style by hand, then ./start.sh check --fix",
                 ))
         plan["pending"] = bool(
-            legacy or obsolete or proxy_routes or needs_hardening or needs_agent_block_migration
-            or needs_updater_migration or needs_post_start_migration or stale_wrappers
-            or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
-            or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
-            or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
-            or dlux_key_state["files"] or signin_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
-            or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
-            or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
+            any(plan.get(key) for key in (*self._FILE_REPAIRS, *self._SERVER_REPAIRS)) or plan["stamp_repair"]["files"]
         )
         return plan
+
+    def _hold_file_repairs(self, plan: Dict[str, Any]) -> List[str]:
+        """Take every repair that writes a stack file out of the plan; the keys of those that were in it."""
+        held = [key for key in self._FILE_REPAIRS if plan.get(key)]
+        for key in held:
+            plan[key] = type(plan[key])()
+        if plan["stamp_repair"]["files"]:
+            held.append("stamp_repair")
+            plan["stamp_repair"] = dict(plan["stamp_repair"], files=[])
+        return held
 
     #: Plan keys whose repair writes a stack file (everything but the grant, the
     #: page publish, the redis recovery and the secrets answers).
@@ -3490,10 +3683,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "legacy", "needs_hardening", "needs_agent_block_migration", "needs_updater_migration", "needs_install",
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
-        "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
-        "dlux_key_files", "signin_env_files",
+        "media_exposed", "media_headers", "send_files", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "dlux_key_files", "signin_env_files", "https_files",
         "celery_env_files",
         "redis_files",
+    )
+    #: Repairs of the server itself: they write no stack file.
+    _SERVER_REPAIRS = (
+        "maintenance_unpublished", "grant_access", "redis_corrupt", "secret_writes", "owner_heal", "orphans", "agent_temp",
     )
 
     def _read_only_stack_files(self, extra=()) -> List[Path]:
@@ -3641,8 +3838,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             consequences.append(
                 f"Pass the Google and Apple sign-in values to {stack_lifecycle.join(plan['signin_env_services'])} "
                 f"({', '.join(plan['signin_env_files'])}), and mount Apple's key file there when it is in "
-                f"{signin_env.HOST_FOLDER}/. No other service changes. The original is archived under "
+                f"{signin_env.HOST_FOLDER}/, readable by the app's user. No other service changes. The original is archived under "
                 ".xclude/composer-check/."
+            )
+        if plan.get("https_files"):
+            consequences.append(
+                f"Set up Caddy for CADDY_HTTPS and CADDY_BIND as the secrets file says ({', '.join(plan['https_files'])}): "
+                "its ports, and with HTTPS port 443, the certificate switch and .proxy/sites/. The Compose and Caddy "
+                "configuration is validated, the originals archived under .xclude/composer-check/ and a running caddy "
+                "recreated; that fails when another program holds the port."
             )
         if admin_pass_files:
             consequences.append(
@@ -3751,6 +3955,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "its container is stopped and removed, and volumes are kept. The configuration is validated "
                 "first and the originals archived under .xclude/composer-check/; restoring them brings celery back."
             )
+        if plan.get("send_files"):
+            consequences.append(
+                f"Let the proxy send the stored files DjangoLux approves ({', '.join(plan['send_files'])}; stack "
+                "schema 6), so a slow download no longer holds one of the app's few threads. Who may open a file does "
+                "not change. The proxy config is validated, archived under .xclude/composer-check/ and the proxy "
+                "recreated."
+            )
         if stamp_repair["files"]:
             consequences.append(
                 f"Restamp {', '.join(stamp_repair['files'])} to stack schema {stamp_repair['schema']}, the schema "
@@ -3782,7 +3993,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "service, composer-agent's DOCKER_HOST and depends_on entry), which would let "
                 "composer-agent read every container's environment; pass the private-registry login "
                 "(COMPOSER_REGISTRY_USERNAME, COMPOSER_REGISTRY_PASSWORD, COMPOSER_REGISTRY_HOST) "
-                "to composer-agent and composer-executor."
+                "to composer-agent and composer-executor; hide .secrets/ from composer-agent, which never "
+                "needs it."
             )
         if needs_updater_migration:
             consequences.append(
@@ -4317,6 +4529,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 fixes.append(_result(FAIL, "fix:restart-labels", f"Restart-label repair failed: {exc}"))
         if grant_access:
             fixes.append(self._fix_app_permissions(grant_access))
+        elif any(entry["name"] == "fix:signin-env" and entry["level"] == OK for entry in fixes):
+            # The plan was made before Apple's key file was mounted; the app must be able to read it.
+            self._check_app_permissions(deep=True)
+            state = self._app_permissions_state or {}
+            if state.get("wrong") or state.get("missing"):
+                fixes.append(self._fix_app_permissions(state))
         # Last: it builds on what the steps above made of an older layout.
         worker_entry = None
         if needs_worker:
@@ -4361,6 +4579,36 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     fixes.extend(self._finish_schema_after_celery())
             except (OSError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:celery", str(exc)))
+        if plan.get("https_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                # After front-proxy, which brings the global block to the form this step knows.
+                outcome = edge.migrate(".", self._maintenance_compose_files(), self._compose_env_with_secrets())
+                if outcome["applied"]:
+                    detail = f"Caddy follows CADDY_HTTPS and CADDY_BIND: {', '.join(outcome['files'])}"
+                    if outcome["recreated"]:
+                        detail += f"; recreated {', '.join(outcome['recreated'])}"
+                        self._note_recreated(outcome["recreated"])
+                    fixes.append(_result(OK, "fix:https", f"{detail}. Backup: {outcome['backup_root']}"))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:https", str(exc)))
+        if plan.get("send_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                # Last schema step: it reads the layout the steps above left.
+                outcome = send_files.migrate(
+                    ".", self._maintenance_compose_files(), environment=self.build_compose_env()
+                )
+                if outcome["applied"]:
+                    detail = f"The proxy sends the stored files DjangoLux approves: {', '.join(outcome['files'])}"
+                    if outcome["recreated"]:
+                        detail += f"; recreated {', '.join(outcome['recreated'])}"
+                        self._note_recreated(outcome["recreated"])
+                    fixes.append(_result(OK, "fix:send-files", f"{detail}. Backup: {outcome['backup_root']}"))
+            except (OSError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:send-files", str(exc)))
         # After every step that restamps: it re-reads the files they left.
         if stamp_repair["files"]:
             from .stack_cleanup import StackCleanupError
@@ -5011,18 +5259,18 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         remove &= services
         recreate: set = set()
         if any((
-            get("maintenance_legacy"), get("media_exposed"), get("relay_env_files"),
+            get("maintenance_legacy"), get("media_exposed"), get("send_files"), get("relay_env_files"),
             (get("stamp_repair") or {}).get("files"), get("needs_worker"),
         )):
             # Services that merge x-environment, where the schema stamp and shared settings live.
             shared = self._shared_environment_services()
         else:
             shared = set()
-        if get("maintenance_legacy") or get("media_exposed"):
+        if get("maintenance_legacy") or get("media_exposed") or get("send_files"):
             recreate |= set(self._EDGE_PROXIES) | shared
         if get("media_headers"):
             recreate |= set(self._EDGE_PROXIES)
-        if get("front_proxy_files") or "DLUX_FRONT_PROXY" in choices:
+        if get("front_proxy_files") or get("https_files") or "DLUX_FRONT_PROXY" in choices:
             recreate.add("caddy")
         if get("relay_env_files") or (get("stamp_repair") or {}).get("files"):
             recreate |= shared

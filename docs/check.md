@@ -18,6 +18,7 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them ([after the repairs](#after-the-repairs)) |
 | `--deep` | also relay the app-level doctor ([`deep`](#deep)), and walk every entry for [`app-permissions`](#app-permissions) |
 | `--deep-service`, `--deep-command` | where and what `--deep` runs (default `web`, `python manage.py dlux_doctor`) |
+| `--files [FOLDER]`, `--dlux VERSION` | judge the files in FOLDER by their text alone ([below](#judging-files-alone)) |
 | `--json` | print `{"results": [...], "fixes": [...]}` |
 | `--beta`, `--stable` | switch Composer's own channel before checking ([channels](updates.md#channels)) |
 | `-f FILE`, `-d` | select the Compose files, as for every command |
@@ -25,6 +26,29 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 Each finding's advice names the commands as the wrapper runs them (`./start.sh check --fix`,
 `./start.sh agent update`); on Windows run them with `.\start.ps1`, and natively with
 `python -m composer`.
+
+## Judging files alone
+
+```bash
+python -m composer check --files deploy
+```
+
+`--files` reads the stack files in a folder (default: the current one) and nothing else: no
+Docker, no secrets file, no running stack. It is for a pipeline that ships those files, as
+a job on the merge request. The job needs Composer's image or its source; nothing else is
+fetched.
+
+| Finding | FAIL | WARN |
+| --- | --- | --- |
+| `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
+| `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
+| `stored-files` | `/media/` is served to everyone | a protective header is missing |
+| `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
+| `wrapper:*`, `line-endings`, `stack-files` | | as in `check` |
+
+The project's DjangoLux is read from `requirements.txt` or `pyproject.toml` in the folder
+or the one above it; `--dlux 1.19.0` names it otherwise. Without one, the schema is named
+and not compared. `--fix`, `--deep` and the channel flags are refused with it, exit `2`.
 
 ## Output and exit code
 
@@ -583,6 +607,29 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   [stored files](proxy.md#stored-files) and
   [how stored files are served](proxy.md#how-stored-files-are-served).
 
+#### `send-files`
+
+- **Checks:** that the proxy sends the stored files DjangoLux approves (documents,
+  backups, finished reports). Otherwise the app sends them itself, and each download
+  holds one of its few threads until it ends. Not shown before DjangoLux 1.19, or
+  without a proxy file.
+- **OK** both proxy files carry the route. **WARN** one does not; the message names it.
+- **Fix:** `check --fix`. For a proxy file with its own route to the app, copy the route
+  from a fresh `python -m dlux startproject`, run `./start.sh restart caddy` (or
+  `nginx`), then `check --fix` for the stamps.
+- **`--fix`:** rewrites the generated route, recreates the proxy and brings a schema 5
+  stack to 6. Waits for DjangoLux 1.19. Details:
+  [downloads](proxy.md#downloads-sent-by-the-proxy).
+
+#### `stack-files`
+
+- **Checks:** who owns the stack files, from `.composer-files`. No finding without the
+  file: the server owns them.
+- **OK** it says `repository`. **WARN** it says something else (the server then counts as
+  the owner), or, with `--fix`, the repairs left for the repository.
+- **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
+  Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
+
 #### `fetch-metadata`
 
 - **Checks:** that each proxy file present carries DjangoLux's `cross_site_request`
@@ -592,6 +639,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Fix:** copy the block from DjangoLux's `docs/deployment-configuration.md`, then
   `./start.sh restart caddy` (or `nginx`).
 - **`--fix`:** nothing. Details: [Fetch Metadata](proxy.md#cross-site-requests-fetch-metadata).
+
+#### `https`
+
+- **Checks:** that Caddy does what `CADDY_HTTPS` (`on`, `internal`) and `CADDY_BIND` in the
+  secrets file ask for. No finding while neither is set.
+- **OK** it does. **WARN** the Compose file or Caddyfile lacks the lines, Composer does not
+  recognise them, or `BASE_URL` is not an https address. **FAIL** a value Caddy or Compose
+  cannot use: a wrong word, quotes, or HTTPS without a hostname in `CADDY_SITE_ADDRESS`.
+- **Fix:** `check --fix`, or correct the value the message names.
+- **`--fix`:** adds the bind address to Caddy's ports, and with HTTPS port 443, the three
+  variables, `.proxy/sites/` and the certificate switch, then recreates `caddy`. It fails,
+  with the originals archived, when another program holds the port. Only the generated
+  caddy service and global block are rewritten. Details:
+  [HTTPS ended by Caddy](proxy.md#https-ended-by-caddy).
 
 #### `front-proxy`
 
@@ -702,7 +763,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   It mounts only a file that is there, because Docker makes a folder in the place of a
   missing one. The original is archived under
   `.xclude/composer-check/<UTC>/signin-env/`, and only those two services are recreated.
-  No value is shown.
+  The app's user gets read access to the key file in the same run
+  ([`app-permissions`](#app-permissions)). No value is shown.
 
 #### `admin-pass`
 
@@ -823,6 +885,18 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   unmet need.
 - **Fix:** deploy a project image on the DjangoLux named, or put back the stack files
   that match this image (the originals are under `.xclude/composer-check/`).
+- **`--fix`:** nothing.
+
+#### `django-security`
+
+- **Checks:** the Django in the project image against a list built into Composer: the
+  first patch release of each supported series with every security fix published up to
+  the date the message names. No outbound call. Nothing is said when the version cannot
+  be read, and a series newer than the list is taken as current.
+- **OK** every known fix. **WARN** the image lacks some, or its series no longer gets
+  security fixes.
+- **Fix:** rebuild the project image with the Django named, then deploy it. An inline
+  DjangoLux update does not change Django.
 - **`--fix`:** nothing.
 
 #### `scaffold-drift`
