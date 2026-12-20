@@ -63,6 +63,12 @@ default capability set. The project mount is `:ro`, so it grants no write there.
 network-facing agent never deploys and keeps no file capabilities. Dropping that
 `cap_add` breaks every inline deploy, and the stack tests assert it.
 
+The agent does not see the secrets file either. Root can read a file root owns without
+any capability, so the generated block covers `.secrets/` in `composer-agent` with an
+empty `tmpfs`. `composer check --fix` adds it (resident-block repair) when the project
+has the folder: Docker cannot create a mount point inside the read-only project mount,
+so without the folder the agent would not start.
+
 Never `DAC_READ_SEARCH`, which stacks generated through 1.5.3 carried. Docker leaves
 it out of the default set because it also unlocks `open_by_handle_at`, which can
 reach any file on the host filesystem behind a bind mount (the "Shocker" escape; the

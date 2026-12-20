@@ -460,6 +460,44 @@ def _ensure_registry_login(contents: str) -> str:
     return contents[:start] + block + contents[end:]
 
 
+#: The network-facing agent asks composer-executor for every deploy, so it has no use for the secrets file.
+AGENT_SECRETS_MASK = """      # The agent never needs the secrets file: an empty folder hides it.
+      - type: tmpfs
+        target: "${PWD}/.secrets"
+        tmpfs:
+          size: 65536
+"""
+
+
+def _hide_agent_secrets(contents: str) -> str:
+    """Cover ``.secrets/`` in composer-agent's read-only view of the project.
+
+    Only in the executor topology, where the agent deploys nothing itself, and only
+    when its volumes are the generated list with the project bind mount first.
+    """
+    span = _generated_block_span(contents)
+    if span is None:
+        return contents
+    start, end = span
+    block = contents[start:end]
+    bodies = _block_bodies(block)
+    body = bodies.get("composer-agent", "")
+    if "composer-executor" not in bodies or re.search(r"(?m)^(?![ \t]*#).*\.secrets", body):
+        return contents
+    anchor = re.search(r"(?m)^    volumes:[ \t]*\n      - [\"']?\$\{PWD\}:\$\{PWD\}:ro[\"']?[ \t]*\n", body)
+    if not anchor:
+        return contents
+    return contents[:start] + block.replace(body, body[:anchor.end()] + AGENT_SECRETS_MASK + body[anchor.end():], 1) + contents[end:]
+
+
+def _with_agent_secrets_hidden(transform, project_root: Path):
+    """``transform``, then the mask where the project has the folder: Docker cannot
+    create a mount point inside a read-only mount, so without it the agent would not start."""
+    if not (project_root / ".secrets").is_dir():
+        return transform
+    return lambda contents, project_slug: _hide_agent_secrets(transform(contents, project_slug))
+
+
 def _transform_compose(contents: str, project_slug: str) -> str:
     if COMPOSER_AGENT_START in contents:
         if (
@@ -1124,6 +1162,8 @@ def _apply_stack_migration(
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
     if not name_match:
         raise AgentInstallError("Could not determine the generated Compose project name.")
+    if transform in (_transform_compose, _transform_to_hardened, _transform_to_installed):
+        transform = _with_agent_secrets_hidden(transform, project_root)
     updated = transform(contents, name_match.group(1))
     changed = [str(compose_path.relative_to(project_root))] if updated != contents else []
     warning, blocking = _dlux_readiness_warning(project_root) if changed else ("", False)

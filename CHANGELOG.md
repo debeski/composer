@@ -12,6 +12,7 @@
 - **Apple's Key File In One Run**: `check --fix` mounted the key file and then reported that it could not give the app access to it, because the access had been planned before the mount. It now grants it in the same run, so Sign in with Apple also works in an image that runs without root.
 - **Vulnerable Django In The Project Image**: new check `django-security` (`composer/django_advisories.py`) compares the image's Django with the security releases published up to 2 December 2026 and warns when it lacks fixes or its series has ended. The list is built in; the check makes no outbound call.
 - **`COMPOSER_SELF_IMAGE` Advice Corrected**: the deploy warning for an older resident block and `updates.md` said to set it to run that image on purpose. The wrapper does not pass it into the container, so it changed nothing. The warning names `agent update` and `check --beta` / `--stable` only.
+- **The Agent Does Not See The Secrets File (security hardening)**: the resident block covers `.secrets/` with an empty folder in `composer-agent`, the one service of the pair with internet access. It reads nothing there: `composer-executor` deploys. `check --fix` adds it to a generated block in the executor topology, when the project has the folder.
 
 ## v1.13.0b1
 
