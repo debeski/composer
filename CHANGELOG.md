@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Vulnerable Django In The Project Image**: new check `django-security` (`composer/django_advisories.py`) compares the image's Django with the security releases published up to 2 December 2026 and warns when it lacks fixes or its series has ended. The list is built in; the check makes no outbound call.
+- **`COMPOSER_SELF_IMAGE` Advice Corrected**: the deploy warning for an older resident block and `updates.md` said to set it to run that image on purpose. The wrapper does not pass it into the container, so it changed nothing. The warning names `agent update` and `check --beta` / `--stable` only.
+
 ## v1.13.0b1
 
 - **`DLUX_KEY` (pairs with DjangoLux 1.19.0)**: new check `dlux-key`. `check --fix` passes the key to the services that receive `DJANGO_SECRET_KEY` (`composer/dlux_key_env.py`) and, at a terminal only, creates a random one or takes one the operator types. A created key is shown once on that terminal and is in no message, report or log; an existing key is never replaced, and none is created while the stored secrets are locked with a key that is gone. Nothing is said on a DjangoLux older than 1.19.0.

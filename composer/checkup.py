@@ -16,6 +16,7 @@ from .secrets_manager import SecretsMixin
 from . import (
     agent_temp,
     app_permissions,
+    django_advisories,
     dlux_key_env,
     fetch_metadata,
     front_proxy,
@@ -1276,6 +1277,31 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             fix=f"Deploy a project image on DjangoLux {floor} or later, or put back the stack files that match this "
             "image (the originals Composer replaced are under .xclude/composer-check/).",
             manual=f"deploy an image on DjangoLux {floor} or later, or restore the stack files that match this image",
+        )
+
+    def _check_django_advisories(self) -> Optional[Dict[str, Any]]:
+        """Is the image's Django missing published security fixes? None when its version cannot be read."""
+        out = self._python_in_image("web" if "web" in set(self.services) else None, ["-c", django_advisories.VERSION_SCRIPT])
+        lines = [line.strip() for line in str(out or "").splitlines() if line.strip()]
+        version = lines[-1] if lines else ""
+        verdict = django_advisories.assess(version)
+        if verdict is None:
+            return None
+        state, target = verdict
+        known = f"as published up to {django_advisories.AS_OF}"
+        if state == django_advisories.CURRENT:
+            return _result(OK, "django-security", f"The project image has Django {version}: no missing security fix, {known}.")
+        missing = (
+            f"lacks security fixes ({known})" if state == django_advisories.BEHIND
+            else "is of a series that no longer gets security fixes"
+        )
+        return _result(
+            WARN,
+            "django-security",
+            f"The project image has Django {version}, which {missing}. An inline DjangoLux update does not change Django.",
+            fix=f"Rebuild the project image with Django {target} or later (allow it in requirements.txt, build without "
+            "the cache), then deploy it.",
+            manual=f"rebuild the project image with Django {target} or later, then deploy it",
         )
 
     _PROXY_SERVICES = ("caddy", "nginx")
@@ -2852,6 +2878,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             floor = self._check_image_floor()
             if floor is not None:
                 results.append(floor)
+            django = self._check_django_advisories()
+            if django is not None:
+                results.append(django)
             drift = self._check_scaffold_drift()
             if drift is not None:
                 results.append(drift)

@@ -801,8 +801,7 @@ class DockerComposeLauncher(
             self._leave_out(held, (
                 f"{join(held)} {'was' if one else 'were'} left as {'it is' if one else 'they are'}: "
                 f"{defined[held[0]]} {detail}. Run './start.sh agent update', which verifies the channel's "
-                "release, or 'check --beta' / 'check --stable' to switch on purpose. To run that image on "
-                "purpose, set COMPOSER_SELF_IMAGE to it."
+                "release, or 'check --beta' / 'check --stable' to switch on purpose."
             ))
         self.warn_pair_behind_deployer([name for name in candidates if name not in held], seen, containers)
         return held

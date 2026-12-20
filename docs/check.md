@@ -825,6 +825,18 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   that match this image (the originals are under `.xclude/composer-check/`).
 - **`--fix`:** nothing.
 
+#### `django-security`
+
+- **Checks:** the Django in the project image against a list built into Composer: the
+  first patch release of each supported series with every security fix published up to
+  the date the message names. No outbound call. Nothing is said when the version cannot
+  be read, and a series newer than the list is taken as current.
+- **OK** every known fix. **WARN** the image lacks some, or its series no longer gets
+  security fixes.
+- **Fix:** rebuild the project image with the Django named, then deploy it. An inline
+  DjangoLux update does not change Django.
+- **`--fix`:** nothing.
+
 #### `scaffold-drift`
 
 - **Checks:** what a stack walked forward by `check --fix` still lacks from the current

@@ -183,6 +183,15 @@ refuse the exact Composer the pair was tested against — which may not exist ye
 smoke-tests the CLI, builds the Docker image (no push) to catch `Dockerfile`
 breakage before a release, and runs `scripts/smoke-test.sh` against that image.
 
+## Django security releases
+
+`composer/django_advisories.py` holds the patch release of each supported Django series
+that has every published security fix, and the date it was read (`AS_OF`). Before a
+release, compare it with
+[Django's list](https://docs.djangoproject.com/en/dev/releases/security/) and the
+supported versions on its download page, and update both. Drop a series when its support
+ends: `check` then tells its users to move on.
+
 ## Image vulnerability scan
 
 Before a release, scan the built image with the same gate the Composer image has

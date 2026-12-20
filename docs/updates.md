@@ -324,8 +324,9 @@ image whose release cannot be read, or a pinned image whose version is not the o
 its tag names, `./start.sh` and every other `up` leave `composer-agent` and
 `composer-executor` as they are, warn and exit 0: move the pair with `agent
 update`, which verifies, or switch on purpose with `check --beta` / `check
---stable`. A newer or equal release, a stopped pair and an explicit
-`COMPOSER_SELF_IMAGE` are started as the block says. A pair left on an older
+--stable`. A newer or equal release and a stopped pair are started as the block
+says. `COMPOSER_SELF_IMAGE` in front of the command chooses the Composer that runs
+the deploy, not the pair's image. A pair left on an older
 Composer than the deployer is named in the deploy's warnings, with `agent update` as
 the way on.
 
