@@ -26,6 +26,7 @@ from . import (
     orphan_containers,
     redis_persistence,
     relay_env,
+    send_files,
     signin_env,
     stack_layout,
     stack_lifecycle,
@@ -1089,6 +1090,39 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"then ./start.sh restart {restart}"
             )
         return _result(FAIL if media else WARN, "stored-files", message, fix=" ".join(steps), manual=by_hand)
+
+    def _check_send_files(self) -> Optional[Dict[str, Any]]:
+        """Does the proxy send approved files, or does each download hold one of the app's threads? None before
+        DjangoLux 1.19, and without a proxy file."""
+        state = send_files.inspect(Path("."))
+        ready, custom = state[send_files.READY], state[send_files.CUSTOM]
+        if not any(state.values()) or not self._stack_on_dlux(send_files.FLOOR):
+            return None
+        if not ready and not custom:
+            return _result(OK, "send-files", "The proxy sends the stored files DjangoLux approves (stack schema 6).")
+        files = ", ".join(sorted(ready + custom))
+        message = (
+            f"The app sends every download itself ({files}), and each one holds one of its few threads until it "
+            "ends: a handful of slow downloads can stop the site."
+        )
+        if not custom:
+            return _result(
+                WARN, "send-files", message,
+                fix="Run './start.sh check --fix' to let the proxy send them (stack schema 6; the proxy is recreated).",
+            )
+        named = ", ".join(sorted(custom))
+        restart = " or ".join(
+            service for service, name in (("caddy", "Caddyfile"), ("nginx", "default.conf.template"))
+            if any(entry.endswith(name) for entry in custom)
+        )
+        return _result(
+            WARN, "send-files", message,
+            fix=f"Composer does not recognize the route to the app in {named}. Copy it from a fresh 'python -m dlux "
+            f"startproject' ({send_files.HEADER} and {send_files.ROUTE}), run './start.sh restart {restart}', then "
+            "'./start.sh check --fix' to bring the schema stamps to 6.",
+            manual=f"add the {send_files.HEADER} route to {named} by hand (docs/check.md, send-files), "
+            f"then ./start.sh restart {restart}",
+        )
 
     def _check_fetch_metadata(self) -> Dict[str, Any]:
         """Does the proxy refuse what other sites' pages make a browser load in the background?"""
@@ -2824,6 +2858,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(proxy_files)
             results.append(self._check_maintenance_page())
             results.append(self._check_media_privacy())
+            sending = self._check_send_files()
+            if sending is not None:
+                results.append(sending)
             results.append(self._check_fetch_metadata())
             results.append(self._check_front_proxy())
             results.append(self._check_relay_env())
@@ -2920,6 +2957,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             # A successful fix:stored-files must not leave the stale SECURITY
             # FAIL behind, or `check --fix` exits 1 after fixing it.
             "stored-files": self._check_media_privacy,
+            "send-files": self._check_send_files,
             "app-permissions": lambda: self._check_app_permissions(deep=True),
             "stack-schema": self._check_stack_schema,
             "task-worker": self._check_task_worker,
@@ -3408,6 +3446,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "schema number (see stack-schema); nothing was added or restamped.",
             ))
             needs_worker, stamp_repair = "", dict(stamp_repair, files=[])
+        try:
+            sending = (
+                [] if getattr(self, "_invalid_compose_stamp", None)
+                else send_files.preview(".", self._maintenance_compose_files())["files"]
+            )
+            # Asked last: reading the release can take a throwaway container.
+            if sending and not self._stack_on_dlux(send_files.FLOOR):
+                sending = []
+        except (OSError, ValueError, StackCleanupError) as exc:
+            sending = []
+            fixes.append(_result(WARN, "send-files", f"Cannot plan the proxy's file route: {exc}"))
         plan: Dict[str, Any] = dict(
             fixes=fixes,
             refused=False,
@@ -3434,6 +3483,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             proxy_routes=proxy_routes,
             media_exposed=media_exposed,
             media_headers=media_headers,
+            send_files=sending,
             front_proxy_files=front_proxy_files,
             relay_env_files=relay_env_files,
             update_policy_files=update_policy_state["files"],
@@ -3479,7 +3529,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or dlux_key_state["files"] or signin_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
-            or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
+            or sending or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
         )
         return plan
@@ -3490,7 +3540,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "legacy", "needs_hardening", "needs_agent_block_migration", "needs_updater_migration", "needs_install",
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
-        "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "media_exposed", "send_files", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
         "dlux_key_files", "signin_env_files",
         "celery_env_files",
         "redis_files",
@@ -3750,6 +3800,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "(and a compose.dev.yml override) leaves the Compose files and COMPOSER_AGENT_RESTART_SERVICES, "
                 "its container is stopped and removed, and volumes are kept. The configuration is validated "
                 "first and the originals archived under .xclude/composer-check/; restoring them brings celery back."
+            )
+        if plan.get("send_files"):
+            consequences.append(
+                f"Let the proxy send the stored files DjangoLux approves ({', '.join(plan['send_files'])}; stack "
+                "schema 6), so a slow download no longer holds one of the app's few threads. Who may open a file does "
+                "not change. The proxy config is validated, archived under .xclude/composer-check/ and the proxy "
+                "recreated."
             )
         if stamp_repair["files"]:
             consequences.append(
@@ -4361,6 +4418,22 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     fixes.extend(self._finish_schema_after_celery())
             except (OSError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:celery", str(exc)))
+        if plan.get("send_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                # Last schema step: it reads the layout the steps above left.
+                outcome = send_files.migrate(
+                    ".", self._maintenance_compose_files(), environment=self.build_compose_env()
+                )
+                if outcome["applied"]:
+                    detail = f"The proxy sends the stored files DjangoLux approves: {', '.join(outcome['files'])}"
+                    if outcome["recreated"]:
+                        detail += f"; recreated {', '.join(outcome['recreated'])}"
+                        self._note_recreated(outcome["recreated"])
+                    fixes.append(_result(OK, "fix:send-files", f"{detail}. Backup: {outcome['backup_root']}"))
+            except (OSError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:send-files", str(exc)))
         # After every step that restamps: it re-reads the files they left.
         if stamp_repair["files"]:
             from .stack_cleanup import StackCleanupError
@@ -5011,14 +5084,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         remove &= services
         recreate: set = set()
         if any((
-            get("maintenance_legacy"), get("media_exposed"), get("relay_env_files"),
+            get("maintenance_legacy"), get("media_exposed"), get("send_files"), get("relay_env_files"),
             (get("stamp_repair") or {}).get("files"), get("needs_worker"),
         )):
             # Services that merge x-environment, where the schema stamp and shared settings live.
             shared = self._shared_environment_services()
         else:
             shared = set()
-        if get("maintenance_legacy") or get("media_exposed"):
+        if get("maintenance_legacy") or get("media_exposed") or get("send_files"):
             recreate |= set(self._EDGE_PROXIES) | shared
         if get("media_headers"):
             recreate |= set(self._EDGE_PROXIES)

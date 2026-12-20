@@ -69,6 +69,24 @@ originals under `.xclude/composer-check/` and recreates the proxy. A route that 
 some of these headers itself is left for a human; the finding says what to copy
 from a fresh `python -m dlux startproject`.
 
+## Downloads sent by the proxy
+
+A document, a backup or a finished report is a DjangoLux view: the app checks who asks.
+From stack schema 6 the proxy sends the bytes. On every request to the app it sets
+`X-Dlux-Send-From: /app/media`, the media folder it has mounted. DjangoLux 1.19 or later
+answers with an empty response whose `X-Accel-Redirect` is `/_dlux_send/<file>`, and the
+proxy sends that file with the app's own headers, ranges included.
+
+- The agreement is in the proxy file alone. An older DjangoLux ignores the header and
+  sends the file itself; so does a newer one behind a proxy that does not set it. Nobody
+  gets an empty download, whichever side is updated first.
+- The proxy overwrites a value a client sends. `/_dlux_send/` answers 404 from outside:
+  in Caddy only the app's response leads there, in nginx the location is `internal`.
+- `composer check --fix` adds it to the generated shape: the one bare `reverse_proxy`
+  line to the app in `.proxy/Caddyfile`, and `location / {` with its own
+  `proxy_set_header` lines in `.proxy/default.conf.template`. Anything else is `custom`:
+  reported by [`send-files`](check.md#send-files), never rewritten.
+
 ## Cross-site requests (Fetch Metadata)
 
 DjangoLux's generated proxy refuses with 403 what another site's page makes a

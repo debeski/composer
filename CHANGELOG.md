@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The Proxy Sends Stored Files, Stack Schema 6 (pairs with DjangoLux 1.19.0)**: new check `send-files` and its repair (`composer/send_files.py`). On DjangoLux 1.19 or later, `check --fix` adds `X-Dlux-Send-From` and the `/_dlux_send/` route to a generated Caddyfile and nginx template, validates them in the proxy's own image, archives the originals, recreates the proxy and brings the schema stamps from 5 to 6. A slow download then no longer holds one of the app's few threads. A route to the app Composer does not recognise is reported and left alone, and the stack stays at schema 5.
+
 ## v1.13.0b1
 
 - **`DLUX_KEY` (pairs with DjangoLux 1.19.0)**: new check `dlux-key`. `check --fix` passes the key to the services that receive `DJANGO_SECRET_KEY` (`composer/dlux_key_env.py`) and, at a terminal only, creates a random one or takes one the operator types. A created key is shown once on that terminal and is in no message, report or log; an existing key is never replaced, and none is created while the stored secrets are locked with a key that is gone. Nothing is said on a DjangoLux older than 1.19.0.

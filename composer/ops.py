@@ -227,6 +227,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_redis_repairs(launcher, results))
     repairs.extend(_worker_repair(launcher))
     repairs.extend(_celery_repair(launcher))
+    repairs.extend(_send_files_repair(launcher))
     repairs.extend(_stamp_repair(launcher))
     repairs.extend(_composer_pin_repair(launcher))
     repairs.extend(_stack_owner_repair(launcher))
@@ -259,6 +260,27 @@ def _maintenance_repair(launcher):
         return []
     return [{
         "name": "maintenance-page",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
+    }]
+
+
+def _send_files_repair(launcher):
+    """The stack schema 6 proxy route, which `check --fix` adds once the stack is on DjangoLux 1.19."""
+    from . import send_files
+
+    on_dlux = getattr(launcher, "_stack_on_dlux", None)
+    try:
+        outcome = send_files.preview(".", launcher._maintenance_compose_files())
+        if outcome["files"] and (on_dlux is None or not on_dlux(send_files.FLOOR)):
+            return []
+    except Exception as exc:
+        return [{"name": "send-files", "files": [], "diff": "", "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "send-files",
         "files": outcome["files"],
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],

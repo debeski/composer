@@ -59,8 +59,8 @@ class ScaffoldAlignmentTests(unittest.TestCase):
     def test_a_scaffold_that_drifts_from_composer_is_caught(self):
         compose = self.project / "compose.yml"
         text = compose.read_text(encoding="utf-8")
-        self.assertIn('DLUX_STACK_SCHEMA: "5"', text)
-        compose.write_text(text.replace('DLUX_STACK_SCHEMA: "5"', 'DLUX_STACK_SCHEMA: "3"'), encoding="utf-8")
+        self.assertIn('DLUX_STACK_SCHEMA: "6"', text)
+        compose.write_text(text.replace('DLUX_STACK_SCHEMA: "6"', 'DLUX_STACK_SCHEMA: "3"'), encoding="utf-8")
 
         problems = self.gate.verdict(self.gate.inspect(self.project))
 

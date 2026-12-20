@@ -69,6 +69,7 @@ lowest stamp, so a half-restamped stack is never taken for further along than it
 | 2 → 3 | the maintenance page moves from a bind-mounted `.proxy/maintenance.html` to the page Composer publishes | [maintenance page](maintenance-page.md#migrating-a-stack-from-before-schema-3) |
 | 3 → 4 | the proxy stops serving private `/media/` files without DjangoLux's check | [stored files](proxy.md#stored-files) |
 | 4 → 5 | DjangoLux's tasks move from `celery` to a `worker` service | below |
+| 5 → 6 | the proxy sends the stored files DjangoLux approves, instead of the app | [downloads](proxy.md#downloads-sent-by-the-proxy) |
 
 ### Schema 4 to 5: `worker`
 
@@ -150,7 +151,8 @@ A development stack runs `./start.sh -d check --fix` after bumping the pin, then
 ## The way out of an old stack
 
 Each schema step of `check --fix` needs a DjangoLux that can run the new layout
-(schema 4, private stored files: 1.15.3; schema 5, `worker`: 1.16.0), and an inline
+(schema 4, private stored files: 1.15.3; schema 5, `worker`: 1.16.0; schema 6, downloads
+sent by the proxy: 1.19.0), and an inline
 update needs a stack schema at least its release's `requires.stack_schema` (1.16
 releases need 5). On an old stack each refusal used to point at the other: the
 stored-files fix asked for a newer DjangoLux, and `dlux update` refused the newest

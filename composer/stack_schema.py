@@ -123,7 +123,7 @@ def deployment_schema(root: str = ".") -> Optional[int]:
     its most behind stamp says, and ``check`` reports the disagreement. Composer
     runs from the project root, on the host and in its resident services alike.
     """
-    from .worker_migration import TARGET_SCHEMA
+    from .stack_layout import NEWEST_KNOWN
 
     for name in ("compose.yml", "docker-compose.yml"):
         path = Path(root) / name
@@ -135,7 +135,7 @@ def deployment_schema(root: str = ".") -> Optional[int]:
             stamps = read_stamps(text)
             # A value DjangoLux cannot read as a known schema is no schema: it
             # must not pass a floor ("99"), nor read as the digits in it ("5x").
-            if invalid_env_stamps(text, TARGET_SCHEMA) or any(not 1 <= stamp <= TARGET_SCHEMA for stamp in stamps):
+            if invalid_env_stamps(text, NEWEST_KNOWN) or any(not 1 <= stamp <= NEWEST_KNOWN for stamp in stamps):
                 return None
             return min(stamps) if stamps else None
     return None

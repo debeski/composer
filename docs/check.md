@@ -583,6 +583,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   [stored files](proxy.md#stored-files) and
   [how stored files are served](proxy.md#how-stored-files-are-served).
 
+#### `send-files`
+
+- **Checks:** that the proxy sends the stored files DjangoLux approves (documents,
+  backups, finished reports). Otherwise the app sends them itself, and each download
+  holds one of its few threads until it ends. Not shown before DjangoLux 1.19, or
+  without a proxy file.
+- **OK** both proxy files carry the route. **WARN** one does not; the message names it.
+- **Fix:** `check --fix`. For a proxy file with its own route to the app, copy the route
+  from a fresh `python -m dlux startproject`, run `./start.sh restart caddy` (or
+  `nginx`), then `check --fix` for the stamps.
+- **`--fix`:** rewrites the generated route, recreates the proxy and brings a schema 5
+  stack to 6. Waits for DjangoLux 1.19. Details:
+  [downloads](proxy.md#downloads-sent-by-the-proxy).
+
 #### `fetch-metadata`
 
 - **Checks:** that each proxy file present carries DjangoLux's `cross_site_request`
