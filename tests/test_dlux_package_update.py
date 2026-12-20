@@ -304,6 +304,27 @@ class RollbackTests(_Base):
                         self.assertEqual((ops.restart_calls, backups), (0, []))
                         self.assertEqual(self.runtime.read_active()["version"], staged[-1])
 
+    def test_an_update_to_an_older_release_waits_for_the_secrets_too(self):
+        """`dlux update --version 1.18.10` activated it while DLUX_KEY locked the stored secrets."""
+        class NeverAsked:
+            @staticmethod
+            def obtain(*_args, **_kwargs):
+                raise AssertionError("nothing is fetched for a refused release")
+
+        self._stage("1.19.0")
+        self.runtime.activate("1.19.0")
+        self._lock_secrets()
+        ops = _Ops()
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version="1.18.10", source=NeverAsked)
+        self.assertFalse(result.ok)
+        self.assertIn("dlux_key revert", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.read_active()["version"]), (0, "1.19.0"))
+        self._lock_secrets(False)
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version="1.18.10", source=NeverAsked)
+        self.assertIn("nothing is fetched", result.message, "unlocked, it goes on to fetch the release")
+
     def test_force_rolls_back_over_locked_secrets(self):
         self._stage("1.18.10")
         self._stage("1.19.0")

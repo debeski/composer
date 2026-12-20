@@ -251,8 +251,18 @@ def apply_package_update(
         steps.append("quarantined")
         return PackageUpdateResult(ok=False, version=str(version), message=message, steps=steps)
 
+    def refused_locked(version) -> Optional[PackageUpdateResult]:
+        # `dlux update --version` can name an older release, as a rollback does.
+        if not dlux_key_env.unopenable(_secrets_key_state(runtime), str(version)):
+            return None
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, version=str(version), steps=steps,
+            message=f"{dlux_key_env.refusal(str(version))} Nothing was changed.",
+        )
+
     if target_version:
-        refused = refused_quarantine(target_version)
+        refused = refused_locked(target_version) or refused_quarantine(target_version)
         if refused:
             return refused
 
@@ -291,7 +301,9 @@ def apply_package_update(
     except Exception as exc:
         return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
 
-    early = refused_quarantine(candidate.version) or already_active(candidate.version)
+    early = (
+        refused_locked(candidate.version) or refused_quarantine(candidate.version) or already_active(candidate.version)
+    )
     if early:
         _discard(unpacked)
         return early

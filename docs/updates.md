@@ -77,11 +77,12 @@ reader receives it ([`update-policy`](check.md#update-policy)).
 
 DjangoLux 1.19 can lock its stored secrets with `DLUX_KEY`, which an older release
 cannot open: two-factor sign-in and mail would stop. While they are locked,
-`./start.sh dlux rollback` to an older release and a deploy of an image with an older
+`./start.sh dlux rollback` or `dlux update --version` to an older release and a deploy of an image with an older
 DjangoLux are refused, also when a newer release is active on the runtime volume,
 because `smtp-relay` runs the image's DjangoLux. Run
 `./start.sh run -m web dlux_key revert`, wait a few seconds, then go back. `--force`
-goes back anyway; the secrets then have to be entered again.
+on the rollback or the deploy goes back anyway; the secrets then have to be entered
+again.
 
 ## Image updates
 
