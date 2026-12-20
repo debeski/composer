@@ -33,6 +33,28 @@ def _add_post_check_options(parser):
     )
 
 
+def _add_pre_check_option(parser):
+    parser.add_argument(
+        "--no-pre-check",
+        dest="no_pre_check",
+        action="store_true",
+        help="Start without the check that comes before every start (COMPOSER_PRE_CHECK=on|report|off)",
+    )
+
+
+def parse_pre_check_args(argv):
+    """Parse arguments for the `pre-check` subcommand."""
+    parser = argparse.ArgumentParser(
+        prog="composer pre-check",
+        description=(
+            "Say what the next start would repair first, warn about or refuse, and change nothing. "
+            "Exit 2 when a start would be refused: for a pipeline's step before the start."
+        ),
+    )
+    parser.add_argument("-f", "--file", help="Specify an alternate compose file")
+    return parser.parse_args(argv)
+
+
 def parse_args():
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
@@ -56,6 +78,9 @@ def parse_args():
             "      Name services to update only those; the deployer is left as is.\n"
             "      --post-check runs 'check' once the deploy is healthy (exit 3 on a\n"
             "      FAIL); --post-check-fix runs 'check --fix -y' (COMPOSER_POST_CHECK).\n"
+            "  pre-check [-f FILE]\n"
+            "      Say what the next start would repair, warn about or refuse, and\n"
+            "      change nothing (exit 2 when it would be refused).\n"
             "  pull [-f FILE] [-d] [service...]\n"
             "      Pull images without recreating containers.\n"
             "  update self\n"
@@ -161,6 +186,7 @@ def parse_args():
         help="Write a JSON deploy-status file to PATH (overrides COMPOSER_STATUS_FILE)",
     )
     _add_post_check_options(parser)
+    _add_pre_check_option(parser)
     parser.add_argument(
         "--down",
         action="store_true",
@@ -251,6 +277,7 @@ def parse_update_args(argv):
         help="Write a JSON deploy-status file to PATH (overrides COMPOSER_STATUS_FILE)",
     )
     _add_post_check_options(parser)
+    _add_pre_check_option(parser)
     parser.add_argument(
         "service",
         nargs="*",

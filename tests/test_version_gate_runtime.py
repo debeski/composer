@@ -418,7 +418,7 @@ class ComposerFloorTests(unittest.TestCase):
         with mock.patch("composer.version.read_composer_version", return_value=running):
             return launcher, launcher.preflight_stack_gate()
 
-    NEEDS = (True, 'noise\n{"version": "1.19.0", "requires": ">=1.13.0"}\n', "")
+    NEEDS = (True, 'noise\n{"version": "1.19.0", "composer": ">=1.13.0"}\n', "")
 
     def test_the_card_is_refused_below_the_floor(self):
         launcher, (ok, message) = self._gate(self.NEEDS)
@@ -456,11 +456,11 @@ class ComposerFloorTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from composer.version_gate import COMPOSER_FLOOR_SCRIPT
+        from composer.version_gate import IMAGE_REQUIREMENTS_SCRIPT
 
         with tempfile.TemporaryDirectory() as folder:
             def ask():
-                out = subprocess.run([sys.executable, "-c", COMPOSER_FLOOR_SCRIPT], cwd=folder, capture_output=True, text=True)
+                out = subprocess.run([sys.executable, "-c", IMAGE_REQUIREMENTS_SCRIPT], cwd=folder, capture_output=True, text=True)
                 self.assertEqual(out.returncode, 0, out.stderr)
                 return json.loads(out.stdout)
 
@@ -470,7 +470,7 @@ class ComposerFloorTests(unittest.TestCase):
             self.assertEqual(ask(), {})
             (package / "release-manifest.json").write_text(
                 '{"version": "1.19.0", "requires": {"services": {"composer": ">=1.13.0"}}}', encoding="utf-8")
-            self.assertEqual(ask(), {"version": "1.19.0", "requires": ">=1.13.0"})
+            self.assertEqual(ask(), {"version": "1.19.0", "composer": ">=1.13.0", "stack_schema": None})
 
 
 class PlainStartStackGateTests(unittest.TestCase):

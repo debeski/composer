@@ -314,6 +314,47 @@ runtime supervisor serves an image's baked package when the image is below that
 floor; an older image runs its own supervisor, which never checks, so this
 pre-`up` refusal is the only defence there.
 
+### The check before a start
+
+`./start.sh` and `./start.sh update` judge the stack files against the image that is
+about to run, after the pull and the downgrade guard and before anything is recreated:
+
+| Found | What happens |
+| --- | --- |
+| Something certain to fail: the proxy refuses its file, the stack files are older than the DjangoLux in the image can run on, the image needs a newer Composer | the run stops, exit `2`, and what runs now is left as it is |
+| A safe repair of the server's own files | it is made, and the stack starts once |
+| The same, where [the repository owns the files](stack-migrations.md#who-owns-the-stack-files) | it is named, nothing is changed |
+| Anything else | a warning at most; nothing is asked |
+
+- **A repair comes before a stop.** An old stack whose missing `worker` can be added is
+  repaired, not refused.
+- **Safe repairs** change only generated, unedited parts that `check --fix` repairs without
+  a question, validated and archived as there: the `worker` service, the headers of stored
+  files, downloads sent by the proxy, the lines that pass `DLUX_KEY`, the mail relay's
+  settings, the sign-in values, `CADDY_HTTPS` and `CADDY_BIND`, and stamps that disagree.
+  Removing a service, making public stored files private, and everything about Redis and
+  passwords stay with `check --fix`.
+- **What the image needs** is what the DjangoLux inside it states
+  (`requires` in its release manifest). An image labelled for newer project files still
+  starts when its DjangoLux runs on this stack.
+- **Below stack schema 4** an image that needs more is a warning: there the way on is to
+  deploy the image first ([the way out](stack-migrations.md#the-way-out-of-an-old-stack)).
+- The Updates card and the agent see the project read-only. They repair nothing, and a
+  stop shows its reason on the card.
+- Not judged: `-d` and `-b` (the image is built from the source), `restart`, `pull`,
+  `agent update`. A start of named services repairs nothing. Containers Docker restarts
+  after a reboot do not pass here.
+
+| Way past it | Effect |
+| --- | --- |
+| `--no-pre-check` | this run skips the check |
+| `--force` | nothing is repaired and nothing is stopped; what would have stopped it is printed |
+| `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found. Any other value is refused before anything is deployed. |
+
+`./start.sh pre-check` gives the same answer without starting anything, exit `2` when a
+start would be refused. Use it as the step before the start in a pipeline that can put the
+old files back. It may fetch the app image, when that is not on the host yet.
+
 ### One operation at a time
 
 A deploy (`./start.sh`, `update`, `restart`, `stop`, `agent update`, and the
@@ -460,7 +501,7 @@ not pass unchecked uses the flag.
 | --- | --- |
 | `0` | Deployed and healthy; the post-deploy check, when asked for, found no FAIL (its WARNs are printed). |
 | `1` | The deploy failed (pull, `up`, health check, post-start tasks, or another run holds the operation lock). No check ran. |
-| `2` | Refused before anything was deployed: a usage error, an unknown `COMPOSER_POST_CHECK` value, or another refusal this page describes. |
+| `2` | Refused before anything was deployed: the [check before a start](#the-check-before-a-start), a usage error, an unknown `COMPOSER_POST_CHECK` value, or another refusal this page describes. |
 | `3` | Deployed and healthy, but the post-deploy check reported a FAIL, or could not start. With `--post-check-fix`: a FAIL remains after its repairs. The check's results are printed above. Retrying the deploy does not clear it: fix the finding, then run `./start.sh check`. |
 | `130` | Interrupted with Ctrl+C, during the deploy or the check. |
 

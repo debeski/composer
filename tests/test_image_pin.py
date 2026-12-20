@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer.version_gate import COMPOSER_FLOOR_SCRIPT
+from composer.version_gate import IMAGE_REQUIREMENTS_SCRIPT
 from composer import agent_installer, channel_config, image_pin
 from composer.agent_installer import COMPOSER_AGENT_END, COMPOSER_AGENT_START
 
@@ -1062,7 +1062,7 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
         orphan_read = ["--profile", "*", "config", "--format", "json"]
         self.assertEqual(
             [argv for argv in commands if argv[:3] != ["docker", "ps", "-a"] and argv[-5:] != orphan_read
-             and argv[-1] != COMPOSER_FLOOR_SCRIPT], []
+             and argv[-1] != IMAGE_REQUIREMENTS_SCRIPT], []
         )
 
     def test_a_start_on_the_image_the_pair_already_runs_reads_no_versions(self):
@@ -1070,7 +1070,7 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
         self.assertEqual(calls, [["up", "-d"]])
         runs = [argv for argv in commands if argv[:2] == ["docker", "run"]]
         # One: what Composer the app image needs.
-        self.assertEqual([argv[-1] for argv in runs], [COMPOSER_FLOOR_SCRIPT])
+        self.assertEqual([argv[-1] for argv in runs], [IMAGE_REQUIREMENTS_SCRIPT])
 
     def test_a_start_leaves_the_pair_off_an_older_pinned_block(self):
         """R2-023: a b1-pinned compose.yml restored over a b2 pair moved it back to b1."""
