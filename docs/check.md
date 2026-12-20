@@ -607,6 +607,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   `./start.sh restart caddy` (or `nginx`).
 - **`--fix`:** nothing. Details: [Fetch Metadata](proxy.md#cross-site-requests-fetch-metadata).
 
+#### `https`
+
+- **Checks:** that Caddy does what `CADDY_HTTPS` (`on`, `internal`) and `CADDY_BIND` in the
+  secrets file ask for. No finding while neither is set.
+- **OK** it does. **WARN** the Compose file or Caddyfile lacks the lines, Composer does not
+  recognise them, or `BASE_URL` is not an https address. **FAIL** a value Caddy or Compose
+  cannot use: a wrong word, quotes, or HTTPS without a hostname in `CADDY_SITE_ADDRESS`.
+- **Fix:** `check --fix`, or correct the value the message names.
+- **`--fix`:** adds the bind address to Caddy's ports, and with HTTPS port 443, the three
+  variables, `.proxy/sites/` and the certificate switch, then recreates `caddy`. It fails,
+  with the originals archived, when another program holds the port. Only the generated
+  caddy service and global block are rewritten. Details:
+  [HTTPS ended by Caddy](proxy.md#https-ended-by-caddy).
+
 #### `front-proxy`
 
 - **Checks:** which front proxies Caddy takes client addresses from

@@ -61,7 +61,7 @@ PASSED, ABSENT, NO_SERVICE = "passed", "absent", "no-service"
 _DIRECTIVE = re.compile(r"^[ \t]*trusted_proxies(?:[ \t]|$)")
 _LEGACY_LINE = re.compile(r"^([ \t]*)trusted_proxies[ \t]+static[ \t]+private_ranges((?:[ \t]+#.*)?[ \t]*)$")
 _MANAGED_LINE = re.compile(
-    r"^[ \t]*trusted_proxies[ \t]+static[ \t]+\{\$DLUX_FRONT_PROXY:private_ranges\}(?:[ \t]+#.*)?[ \t]*$"
+    r"^[ \t]*trusted_proxies[ \t]+static[ \t]+\{\$DLUX_FRONT_PROXY(?::private_ranges|_HTTPS)\}(?:[ \t]+#.*)?[ \t]*$"
 )
 _ENV_ENTRY = re.compile(
     r"""^[ \t]+(?:-[ \t]+)?["']?DLUX_FRONT_PROXY(?:["']?[ \t]*:(?:[ \t]+|$)|=|["']?[ \t]*$)(.*)$"""

@@ -69,6 +69,20 @@ originals under `.xclude/composer-check/` and recreates the proxy. A route that 
 some of these headers itself is left for a human; the finding says what to copy
 from a fresh `python -m dlux startproject`.
 
+## HTTPS ended by Caddy
+
+DjangoLux 1.19's scaffold can end HTTPS in the stack's own Caddy (its
+`deployment-configuration.md`, *HTTPS ended by Caddy*). `CADDY_HTTPS` picks one of three
+snippets in `.proxy/Caddyfile`: `dlux_https_off`, `dlux_https_on` and
+`dlux_https_internal`. The two that serve https trust no forwarded header unless
+`DLUX_FRONT_PROXY` is set: visitors reach Caddy directly, and the private ranges trusted
+behind a front proxy would let a client choose its own address.
+
+Composer adds the lines only to a stack whose secrets file asks for them
+([`https`](check.md#https)). The old global block must be the generated one
+(`auto_https off` and one `trusted_proxies` line); one with the project's own options,
+such as an `email`, is the project's and is left alone.
+
 ## Downloads sent by the proxy
 
 A document, a backup or a finished report is a DjangoLux view: the app checks who asks.

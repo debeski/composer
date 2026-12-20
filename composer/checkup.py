@@ -17,6 +17,7 @@ from . import (
     agent_temp,
     app_permissions,
     dlux_key_env,
+    edge,
     fetch_metadata,
     front_proxy,
     guidance,
@@ -1169,9 +1170,61 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "The proxy refuses requests other sites make in the background (Fetch Metadata, cross_site_request).",
         )
 
+    def _check_https(self) -> Optional[Dict[str, Any]]:
+        """Does the stack serve what ``CADDY_HTTPS`` and ``CADDY_BIND`` ask for? None while neither is set."""
+        name = "https"
+        environment = self._compose_env_with_secrets()
+        choice = edge.read(environment)
+        if not choice["wanted"] and not choice["problems"]:
+            return None
+        if choice["problems"]:
+            return _result(
+                FAIL, name, "The secrets file has a value Caddy or Compose cannot use: " + "; ".join(choice["problems"]) + ".",
+                fix="Correct it in the secrets file, then run './start.sh check --fix'.",
+                manual="correct " + " and ".join(sorted({problem.split("=")[0].split(" ")[0] for problem in choice["problems"]}))
+                + " in the secrets file",
+            )
+        state = edge.inspect(Path("."), self._maintenance_compose_files(), environment)
+        asked = []
+        if choice["secure"]:
+            asked.append(f"HTTPS ended by Caddy ({edge.HTTPS}={choice['https']})")
+        if choice["bind"]:
+            asked.append(f"ports on {choice['bind']} only ({edge.BIND})")
+        what = " and ".join(asked)
+        if state["blocked"]:
+            return _result(
+                WARN, name, f"The secrets file asks for {what}, and this stack does not do it: {state['blocked']}",
+                fix="Copy the caddy service and the global block of .proxy/Caddyfile from a fresh 'python -m dlux "
+                "startproject', then run './start.sh'.",
+                manual="set up Caddy for " + what + " by hand (docs/check.md, https)",
+            )
+        if state["files"]:
+            return _result(
+                WARN, name, f"The secrets file asks for {what}, and {', '.join(state['files'])} "
+                f"do{'es' if len(state['files']) == 1 else ''} not do it yet.",
+                fix="Run './start.sh check --fix'"
+                + (": port 443 of this server must be free." if choice["secure"] else "."),
+            )
+        base = str(environment.get("BASE_URL") or "").strip().strip("'\"")
+        if choice["secure"] and not base.startswith("https://"):
+            return _result(
+                WARN, name, f"Caddy serves https, and BASE_URL is {base or 'not set'}: links in emails and sign-ins lead "
+                "to the wrong address.",
+                fix="Set BASE_URL to the https address in the secrets file, add it to ALLOWED_URLS and its hostname to "
+                "ALLOWED_HOSTS, then run './start.sh'.",
+                manual="set BASE_URL, ALLOWED_URLS and ALLOWED_HOSTS to the https address",
+            )
+        return _result(OK, name, f"The stack has {what}.")
+
     def _check_front_proxy(self) -> Dict[str, Any]:
         """Which front proxies may Caddy take a client address from (``DLUX_FRONT_PROXY``)?"""
         name = "front-proxy"
+        choice = edge.read(self._compose_env_with_secrets())
+        if choice["secure"] and not choice["problems"]:
+            switched = front_proxy.CADDYFILE.is_file() and edge.classify_caddyfile(
+                front_proxy.CADDYFILE.read_text(encoding="utf-8")) == "switch"
+            if switched and not front_proxy.read_setting(Path("."), self.build_compose_env())["value"]:
+                return _result(OK, name, "HTTPS ends in this Caddy, so it takes no client address from another proxy.")
         try:
             state = front_proxy.inspect(Path("."), self._maintenance_compose_files(), self.build_compose_env())
         except OSError as exc:
@@ -2862,6 +2915,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if sending is not None:
                 results.append(sending)
             results.append(self._check_fetch_metadata())
+            https = self._check_https()
+            if https is not None:
+                results.append(https)
             results.append(self._check_front_proxy())
             results.append(self._check_relay_env())
             relay_version = self._check_relay_version()
@@ -2974,6 +3030,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "update-policy": self._check_update_policy,
             "dlux-key": self._check_dlux_key,
             "signin-env": self._check_signin_env,
+            "https": self._check_https,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
@@ -3400,6 +3457,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             signin_state = {"files": [], "services": []}
         if signin_state["files"] and not self._stack_on_dlux(signin_env.FLOOR):
             signin_state = {"files": [], "services": []}
+        try:
+            https_files = edge.inspect(".", self._maintenance_compose_files(), self._compose_env_with_secrets())["files"]
+        except (OSError, ValueError):
+            https_files = []
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
             key: choices[key]
@@ -3492,6 +3553,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             dlux_key_services=dlux_key_state["services"],
             signin_env_files=signin_state["files"],
             signin_env_services=signin_state["services"],
+            https_files=https_files,
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             celery_env_files=celery_env_state["files"],
@@ -3529,7 +3591,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
             or dlux_key_state["files"] or signin_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
-            or sending or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
+            or sending or https_files or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
         )
         return plan
@@ -3541,7 +3603,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
         "media_exposed", "send_files", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
-        "dlux_key_files", "signin_env_files",
+        "dlux_key_files", "signin_env_files", "https_files",
         "celery_env_files",
         "redis_files",
     )
@@ -3693,6 +3755,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"({', '.join(plan['signin_env_files'])}), and mount Apple's key file there when it is in "
                 f"{signin_env.HOST_FOLDER}/. No other service changes. The original is archived under "
                 ".xclude/composer-check/."
+            )
+        if plan.get("https_files"):
+            consequences.append(
+                f"Set up Caddy for CADDY_HTTPS and CADDY_BIND as the secrets file says ({', '.join(plan['https_files'])}): "
+                "its ports, and with HTTPS port 443, the certificate switch and .proxy/sites/. The Compose and Caddy "
+                "configuration is validated, the originals archived under .xclude/composer-check/ and a running caddy "
+                "recreated; that fails when another program holds the port."
             )
         if admin_pass_files:
             consequences.append(
@@ -4418,6 +4487,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     fixes.extend(self._finish_schema_after_celery())
             except (OSError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:celery", str(exc)))
+        if plan.get("https_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                # After front-proxy, which brings the global block to the form this step knows.
+                outcome = edge.migrate(".", self._maintenance_compose_files(), self._compose_env_with_secrets())
+                if outcome["applied"]:
+                    detail = f"Caddy follows CADDY_HTTPS and CADDY_BIND: {', '.join(outcome['files'])}"
+                    if outcome["recreated"]:
+                        detail += f"; recreated {', '.join(outcome['recreated'])}"
+                        self._note_recreated(outcome["recreated"])
+                    fixes.append(_result(OK, "fix:https", f"{detail}. Backup: {outcome['backup_root']}"))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:https", str(exc)))
         if plan.get("send_files"):
             from .stack_cleanup import StackCleanupError
 
@@ -5095,7 +5178,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate |= set(self._EDGE_PROXIES) | shared
         if get("media_headers"):
             recreate |= set(self._EDGE_PROXIES)
-        if get("front_proxy_files") or "DLUX_FRONT_PROXY" in choices:
+        if get("front_proxy_files") or get("https_files") or "DLUX_FRONT_PROXY" in choices:
             recreate.add("caddy")
         if get("relay_env_files") or (get("stamp_repair") or {}).get("files"):
             recreate |= shared

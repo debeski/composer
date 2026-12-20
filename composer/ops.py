@@ -222,6 +222,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_update_policy_repair(launcher))
     repairs.extend(_dlux_key_repair(launcher))
     repairs.extend(_signin_env_repair(launcher))
+    repairs.extend(_https_repair(launcher))
     repairs.extend(_admin_pass_repair(launcher))
     repairs.extend(_celery_env_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
@@ -385,6 +386,24 @@ def _signin_env_repair(launcher):
         "files": outcome["files"],
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": "The sign-in values in the secrets file are passed to web and worker.",
+    }]
+
+
+def _https_repair(launcher):
+    """Caddy set up for CADDY_HTTPS and CADDY_BIND, which `check --fix` does."""
+    from . import edge
+
+    try:
+        outcome = edge.inspect(".", launcher._maintenance_compose_files(), launcher._compose_env_with_secrets())
+    except Exception as exc:
+        return [{"name": "https", "files": [], "diff": "", "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "https",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "Caddy serves what CADDY_HTTPS and CADDY_BIND in the secrets file ask for.",
     }]
 
 
