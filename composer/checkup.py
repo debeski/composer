@@ -3782,7 +3782,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "service, composer-agent's DOCKER_HOST and depends_on entry), which would let "
                 "composer-agent read every container's environment; pass the private-registry login "
                 "(COMPOSER_REGISTRY_USERNAME, COMPOSER_REGISTRY_PASSWORD, COMPOSER_REGISTRY_HOST) "
-                "to composer-agent and composer-executor."
+                "to composer-agent and composer-executor; hide .secrets/ from composer-agent, which never "
+                "needs it."
             )
         if needs_updater_migration:
             consequences.append(

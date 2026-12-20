@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The Agent Does Not See The Secrets File (security hardening)**: the resident block covers `.secrets/` with an empty folder in `composer-agent`, the one service of the pair with internet access. It reads nothing there: `composer-executor` deploys. `check --fix` adds it to a generated block in the executor topology, when the project has the folder.
+
 ## v1.13.0b1
 
 - **`DLUX_KEY` (pairs with DjangoLux 1.19.0)**: new check `dlux-key`. `check --fix` passes the key to the services that receive `DJANGO_SECRET_KEY` (`composer/dlux_key_env.py`) and, at a terminal only, creates a random one or takes one the operator types. A created key is shown once on that terminal and is in no message, report or log; an existing key is never replaced, and none is created while the stored secrets are locked with a key that is gone. Nothing is said on a DjangoLux older than 1.19.0.
