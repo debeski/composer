@@ -1,0 +1,160 @@
+"""``DLUX_SIGNIN_*``: passed to web and worker only, Apple's key mounted only when it is there."""
+
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from composer import dlux_key_env, signin_env
+from composer import worker_migration as wm
+from composer.checkup import OK, WARN
+from tests.test_check_round2 import SCHEMA_4, _in, _Project
+
+COMPOSE = dlux_key_env.transform(wm.migrate_compose((SCHEMA_4 / "compose.yml").read_text(encoding="utf-8")))
+MOUNT = "- ./.secrets/signin-apple.p8:/etc/dlux/signin-apple.p8:ro"
+GOOGLE = {"DLUX_SIGNIN_GOOGLE_CLIENT_ID": "id", "DLUX_SIGNIN_GOOGLE_CLIENT_SECRET": "GOCSPX-secret"}
+APPLE = {signin_env.KEY_FILE: signin_env.EXAMPLE}
+
+
+class TransformTests(unittest.TestCase):
+    def test_only_web_and_worker_gain_the_six_lines(self):
+        text, changed = signin_env._apply(COMPOSE)
+        self.assertEqual(changed, ["web", "worker"])
+        added = [line for line in text.splitlines() if "DLUX_SIGNIN_" in line]
+        self.assertEqual(len(added), 12)
+        self.assertEqual("\n".join(line for line in text.splitlines() if "DLUX_SIGNIN_" not in line) + "\n", COMPOSE)
+        self.assertIn("DLUX_KEY: ${DLUX_KEY:-}\n      DLUX_SIGNIN_GOOGLE_CLIENT_ID: ${DLUX_SIGNIN_GOOGLE_CLIENT_ID:-}", text)
+        self.assertEqual(signin_env._apply(text), (text, []))
+
+    def test_the_key_is_mounted_once_after_the_last_entry(self):
+        text, _ = signin_env._apply(COMPOSE, ".secrets/signin-apple.p8", signin_env.EXAMPLE)
+        self.assertEqual(text.count(MOUNT), 2)
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if MOUNT in line:
+                self.assertIn("dlux-runtime", lines[index - 1])
+                self.assertEqual(line.index("-"), lines[index - 1].index("-"))
+        self.assertEqual(signin_env._apply(text, ".secrets/signin-apple.p8", signin_env.EXAMPLE), (text, []))
+
+    def test_the_scaffolds_commented_line_is_uncommented(self):
+        text = ("services:\n  web:\n    volumes:\n      - a:/a\n      # Sign in with Apple\n"
+                f"      # {MOUNT}\n    environment:\n      DLUX_KEY: x\n")
+        result, _ = signin_env._apply(text, ".secrets/signin-apple.p8", signin_env.EXAMPLE)
+        self.assertIn(f"      - a:/a\n      # Sign in with Apple\n      {MOUNT}\n    environment:\n", result)
+
+    def test_long_entries_lists_at_the_keys_own_indent_and_overrides(self):
+        def mounted(volumes, environment="    environment:\n    - DLUX_KEY=x\n"):
+            return signin_env._apply(f"services:\n  web:\n{volumes}{environment}", ".secrets/k.p8", "/etc/dlux/k.p8")[0]
+
+        entry = "- ./.secrets/k.p8:/etc/dlux/k.p8:ro\n"
+        self.assertIn("        target: /b\n      " + entry + "    environment:", mounted(
+            "    volumes:\n      - type: bind\n        source: b\n        target: /b\n"))
+        self.assertIn("    - a:/a\n    " + entry + "    environment:", mounted("    volumes:\n    - a:/a\n"))
+        # An override file: a list that replaces the base one needs the line, one that adds to it does not.
+        self.assertIn(entry, mounted("    volumes: !override\n      - a:/a\n", ""))
+        self.assertNotIn(entry, mounted("    volumes:\n      - a:/a\n", ""))
+        already = "    volumes:\n      - ./other.p8:/etc/dlux/k.p8:ro\n"
+        self.assertNotIn(entry, mounted(already))
+
+    def test_only_a_plain_name_in_the_one_folder_is_mounted(self):
+        self.assertEqual(signin_env.host_file(signin_env.EXAMPLE), ".secrets/signin-apple.p8")
+        for path in ("", "/etc/dlux/../shadow", "/etc/dlux/a/b.p8", "/app/key.p8", "/etc/dlux/.env", "/etc/dlux/a b"):
+            self.assertEqual(signin_env.host_file(path), "", path)
+
+
+class StackTests(_Project):
+    def setUp(self):
+        super().setUp()
+        clean = patch.dict(os.environ, {}, clear=False)
+        clean.start()
+        self.addCleanup(clean.stop)
+        for key in signin_env.KEYS:
+            os.environ.pop(key, None)
+        self.write("compose.yml", COMPOSE)
+        self.on_1_19 = True
+        self.passed, self.mounts = set(), []
+        for name, value in (
+            ("_stack_on_dlux", lambda floor: self.on_1_19),
+            ("compose_config_json", lambda *a, **k: {"services": {
+                name: {"environment": {key: "" for key in self.passed}, "volumes": self.mounts}
+                for name in signin_env.READERS}}),
+        ):
+            patcher = patch.object(self.launcher, name, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def secrets(self, values):
+        self.write(".secrets/.env", "".join(f"{key}={value}\n" for key, value in values.items()))
+
+    def check_with(self, values):
+        self.secrets(values)
+        with _in(self.root):
+            return self.launcher._check_signin_env()
+
+    def test_nothing_is_said_or_changed_while_none_is_set(self):
+        self.assertIsNone(self.check_with({"DLUX_SIGNIN_GOOGLE_CLIENT_ID": ""}))
+        self.assertEqual(signin_env.preview(self.root, ["compose.yml"], {})["files"], [])
+        self.on_1_19 = False
+        self.assertIsNone(self.check_with(GOOGLE))
+
+    def test_a_value_that_does_not_arrive_is_named_without_its_content(self):
+        result = self.check_with(GOOGLE)
+        self.assertEqual(result["level"], WARN)
+        self.assertIn("to web and worker", result["message"])
+        self.assertNotIn("GOCSPX", json.dumps(result))
+        self.passed = set(GOOGLE)
+        self.assertEqual(self.check_with(GOOGLE)["level"], OK)
+
+    def test_apples_key_file_must_be_there_and_mounted(self):
+        self.passed = set(APPLE)
+        result = self.check_with(APPLE)
+        self.assertIn("no such file", result["message"])
+        self.assertEqual(signin_env._plan(self.root, ["compose.yml"], APPLE, True)[0][self.root / "compose.yml"].count(MOUNT), 0)
+        self.write(".secrets/signin-apple.p8", "key")
+        result = self.check_with(APPLE)
+        self.assertIn("not mounted in web and worker", result["message"])
+        self.assertIn("check --fix", result["fix"])
+        self.mounts = [{"type": "bind", "source": "/srv/.secrets/signin-apple.p8", "target": signin_env.EXAMPLE}]
+        self.assertEqual(self.check_with(APPLE)["level"], OK)
+        self.mounts = []
+        result = self.check_with({signin_env.KEY_FILE: "/app/key.p8"})
+        self.assertIn(signin_env.EXAMPLE, result["fix"])
+        # A folder Docker made in the place of a missing file is not the key.
+        (self.root / ".secrets/signin-apple.p8").rename(self.root / "moved.p8")
+        (self.root / ".secrets/signin-apple.p8").mkdir()
+        self.assertIn("no such file", self.check_with(APPLE)["message"])
+
+    def test_the_repair_archives_the_original_and_copies_no_value(self):
+        self.write(".secrets/signin-apple.p8", "key")
+        values = {**GOOGLE, **APPLE}
+        outcome = signin_env.migrate(self.root, ["compose.yml"], values)
+        self.assertEqual((outcome["applied"], outcome["services"]), (True, ["web", "worker"]))
+        text = (self.root / "compose.yml").read_text(encoding="utf-8")
+        self.assertEqual(text.count(MOUNT), 2)
+        self.assertNotIn("GOCSPX", text)
+        archived = Path(outcome["backup_root"]) / "signin-env/compose.yml"
+        self.assertEqual(archived.read_text(encoding="utf-8"), COMPOSE)
+        self.assertFalse(signin_env.migrate(self.root, ["compose.yml"], values)["applied"])
+
+    def test_only_the_two_readers_are_recreated(self):
+        self.launcher.services = ["web", "worker", "smtp-relay", "db"]
+        with _in(self.root):
+            life = self.launcher._lifecycle_expectation(
+                {"signin_env_files": ["compose.yml"], "signin_env_services": ["web", "worker"]})
+        self.assertEqual(life["recreate"], ["web", "worker"])
+
+    def test_the_operations_panel_previews_it(self):
+        from composer.ops import _signin_env_repair
+
+        self.secrets(GOOGLE)
+        with _in(self.root):
+            (repair,) = _signin_env_repair(self.launcher)
+            self.assertEqual(repair["files"], ["compose.yml"])
+            self.assertNotIn("GOCSPX", json.dumps(repair))
+            self.on_1_19 = False
+            self.assertEqual(_signin_env_repair(self.launcher), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

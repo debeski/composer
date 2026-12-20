@@ -30,10 +30,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # The two dependencies composer does not reimplement.
 #
-# `pypi-attestations` mirrors django-lux[updater]'s trust decisions, including
-# its refusal to install a wheel it cannot verify — without this the whole
-# inline update path fails closed, on every release, in every deployment. Same
-# floor as the extra.
+# `pypi-attestations` is what verifies a DjangoLux release before it is installed.
+# Without it the whole inline update path fails closed, on every release, in every
+# deployment.
 #
 # `packaging` is the reference PEP 440 implementation. Composer must order
 # `1.9.0b2 < 1.9.0b10 < 1.9.0rc1 < 1.9.0` and must not let `1.4.0b1` satisfy

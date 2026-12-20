@@ -72,7 +72,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from . import safe_files, versions
+from . import dlux_key_env, safe_files, versions
 from .service_selection import scoped_service_list
 
 RECORD = Path(".xclude") / "composer-deploy" / "deployed.json"
@@ -114,6 +114,10 @@ try:
         requires = manifest.get("requires") or {}
         floor = str(requires.get("baked_image") or manifest.get("image_baseline") or "")
         out["floor"] = floor.strip().lstrip(">=").strip()
+except Exception:
+    pass
+try:
+    out["secrets_key"] = json.loads((root / "state" / "secrets-key.json").read_text(encoding="utf-8"))
 except Exception:
     pass
 manifests = {}
@@ -810,6 +814,9 @@ class DowngradeGuardMixin:
             state["record_database"] = record_database({DATABASE_KEY: payload.get("record_database")})
             if isinstance(payload.get("record_image"), dict):
                 state["record_image"] = {key: str(value) for key, value in payload["record_image"].items()}
+        secrets_key = dlux_key_env.read_state(payload.get("secrets_key"))
+        if secrets_key:
+            state["secrets_key"] = secrets_key
         manifests = payload.get("manifests")
         if isinstance(manifests, dict):
             state["manifests"] = {
@@ -1004,6 +1011,13 @@ class DowngradeGuardMixin:
             records.append(recorded)
         self.guard_records = newest(*records)
         self.guard_target = (image, target)
+        baked = target.get("dlux", "")
+        if dlux_key_env.unopenable(runtime.get("secrets_key") or {}, baked):
+            # Whatever release the volume runs: smtp-relay runs the image's DjangoLux.
+            if getattr(self, "force", False):
+                return True, f"--force: Deploying {image}: {dlux_key_env.refusal(baked)}"
+            self.stop_started_database()
+            return False, f"Refusing to deploy {image}: {dlux_key_env.refusal(baked)}"
         floor = newest(self.guard_records, self.deployed_app_versions(services))
         runtime_reason = below_runtime_floor(target, runtime) if target.get("dlux") else None
         running = effective_target(target, runtime)

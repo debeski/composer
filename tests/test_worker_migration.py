@@ -10,6 +10,7 @@ schema 5, and pin when `check --fix` may do it.
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,7 @@ from unittest.mock import patch
 
 import yaml
 
-from composer import admin_pass_env, agent_installer, maintenance_migration, media_migration
+from composer import admin_pass_env, agent_installer, dlux_key_env, maintenance_migration, media_migration, signin_env
 from composer import worker_migration as wm
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
@@ -491,16 +492,24 @@ class DjangoLuxScaffoldTests(unittest.TestCase):
         if self.scaffold is None:
             self.skipTest("no DjangoLux checkout with the stack schema 5 scaffold alongside")
 
+    @staticmethod
+    def _without_key_mount(block):
+        """The scaffold's commented mount of Apple's key: `check --fix` adds the line itself, once the file is there."""
+        lines = block.splitlines(keepends=True)
+        return "".join(line for line in lines if not re.match(
+            r" *# (Sign in with Apple: |in web and worker\. |- \./\.secrets/signin-apple\.p8:)", line))
+
     def test_the_worker_block_matches_the_scaffold(self):
-        """One `check --fix` run adds the worker and drops the `admin` default it copies from celery."""
+        """`check --fix` adds the worker, drops the `admin` default it copies from celery, and passes what 1.19 reads."""
         expected = _render((self.scaffold / "compose.yml.tmpl").read_text(encoding="utf-8"), 5)
         migrated = admin_pass_env.transform(wm.migrate_compose(SCHEMA_4_COMPOSE))
-        self.assertEqual(_service_text(migrated, "worker"), _service_text(expected, "worker"))
+        migrated, _services = signin_env._apply(dlux_key_env.transform(migrated))
+        self.assertEqual(_service_text(migrated, "worker"), self._without_key_mount(_service_text(expected, "worker")))
 
     def test_the_dev_override_matches_the_scaffold(self):
         expected = _render((self.scaffold / "compose.dev.yml.tmpl").read_text(encoding="utf-8"), 5)
         migrated = wm.migrate_dev_override((SCHEMA_4 / "compose.dev.yml").read_text(encoding="utf-8"))
-        self.assertEqual(_service_text(migrated, "worker"), _service_text(expected, "worker"))
+        self.assertEqual(_service_text(migrated, "worker"), self._without_key_mount(_service_text(expected, "worker")))
 
 
 def _fix_args(dev=False):
