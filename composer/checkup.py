@@ -85,6 +85,22 @@ PREDATES_PIN_RECOVERY = (
 )
 
 
+def _proxy_complaint(text: str) -> str:
+    """What a proxy says about its file, without the JSON Caddy logs it in and its warnings."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    errors = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            errors.append(line)
+            continue
+        if isinstance(entry, dict) and entry.get("level") not in ("warn", "info", "debug"):
+            errors.append(str(entry.get("msg") or line))
+    said = " ".join((errors or lines)[-2:])[:500]
+    return said if said.endswith(".") else said + "."
+
+
 class CheckupMixin(ConfigMixin, SecretsMixin):
     """`composer check` — a doctor for the *outside* of a DLUX stack.
 
@@ -1464,10 +1480,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if any(marker in text for marker in ("No such image", "Unable to find image")) or not text:
                 skipped.append(label)
                 continue
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
             return _result(
                 FAIL, name,
-                f"{proxy} rejects {label}: " + " ".join(lines[-2:])[:500] + " The next deploy would bring "
+                f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
                 f"{proxy} down, and the site with it.",
                 fix=f"Fix {label} (the originals Composer replaced are under .xclude/composer-check/), then run "
                 f"'./start.sh restart {proxy}'.",

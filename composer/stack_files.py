@@ -105,6 +105,7 @@ def redirect(results: List[Dict[str, Any]]) -> None:
             continue
         if "check --fix" in str(result.get("fix") or ""):
             result["fix"] = IN_THE_REPOSITORY
+            result["manual"] = "in the repository, then deploy"
 
 
 def for_the_repository(repair: Mapping[str, Any]) -> Dict[str, Any]:

@@ -67,6 +67,7 @@ class StageTests(unittest.TestCase):
     def stage(self, *, requires=None, dlux=(1, 19, 0), label="6", proxy="ok", **state):
         """Run the stage for an app image that states ``requires``; ``send_files`` writes for real, Docker is stood in for."""
         launcher = DockerComposeLauncher()
+        state_restarts = state.pop("restarts_database", None)
         launcher.services = ["web", "worker", "caddy"]
         launcher.active_compose_files = ["compose.yml"]
         launcher.pre_check_mode = state.pop("mode", "on")
@@ -83,6 +84,10 @@ class StageTests(unittest.TestCase):
         launcher.discover_services = lambda silent=False: True
         launcher._check_proxy_config = lambda: {"level": proxy, "message": "caddy rejects it.", "fix": "Fix it."}
         launcher.run_command = lambda command, **_kwargs: (_ for _ in ()).throw(AssertionError(command))
+        launcher.compose_config_json = lambda: {"services": {"db": {"environment": {"POSTGRES_DB": "x"}}}}
+        restarts = state_restarts
+        if restarts is not None:
+            launcher.restamp_restarts_database = lambda: restarts
 
         def write(root, sources, updates, **_kwargs):
             from composer.stack_schema import write_updates
@@ -169,6 +174,15 @@ class StageTests(unittest.TestCase):
                 self.assertIn("caddy rejects it", " ".join(self.launcher.deploy_warnings))
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_plain_start_never_restarts_the_database(self):
+        before = self.snapshot()
+        self.assertEqual(self.stage(restarts_database=True), (True, ""))
+        self.assertEqual(self.snapshot(), before)
+        self.assertIn("would restart the database: downloads sent by the proxy", " ".join(self.launcher.deploy_warnings))
+        # A repair left for later is no reason to refuse the image that runs now.
+        needs_7 = {"version": "1.30.0", "stack_schema": ">=7", "composer": ">=1.0.0"}
+        self.assertEqual(self.stage(restarts_database=True, requires=needs_7), (True, ""))
+
     def test_off_does_nothing(self):
         before = self.snapshot()
         self.assertEqual(self.stage(mode="off", proxy="fail"), (True, ""))
@@ -209,6 +223,38 @@ class StageTests(unittest.TestCase):
         code, text = self.command(_check_proxy_config=lambda: {"level": "fail", "message": "caddy rejects it.", "fix": ""})
         self.assertEqual(code, 2)
         self.assertIn("A start would be refused", text)
+
+
+class ComplaintTests(unittest.TestCase):
+    def test_caddy_s_json_is_read_and_its_warnings_dropped(self):
+        from composer.checkup import _proxy_complaint
+
+        said = ('{"level":"warn","ts":1,"msg":"No files matching import glob pattern","pattern":"sites/*.caddy"}\n'
+                '{"level":"error","ts":2,"msg":"adapting config using caddyfile: /etc/caddy/Caddyfile:85: unrecognized directive: encoode"}\n')
+        self.assertEqual(_proxy_complaint(said),
+                         "adapting config using caddyfile: /etc/caddy/Caddyfile:85: unrecognized directive: encoode.")
+        self.assertEqual(_proxy_complaint("nginx: [emerg] unknown directive\nnginx: configuration file test failed\n"),
+                         "nginx: [emerg] unknown directive nginx: configuration file test failed.")
+        self.assertTrue(_proxy_complaint('{"level":"warn","msg":"only this"}').endswith("."))
+
+
+class DatabaseTests(unittest.TestCase):
+    """Does a new stamp recreate Postgres? Only where it shares the app's block, runs, and would stay as it is."""
+
+    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n"):
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}}
+        launcher.run_docker_compose = lambda args, timeout=None: (True, containers if args[0] == "ps" else wanted, "")
+        launcher.run_command = lambda command, timeout=None: (True, runs, "")
+        return launcher.restamp_restarts_database()
+
+    def test_the_cases(self):
+        shared = {"DLUX_STACK_SCHEMA": "5"}
+        self.assertFalse(self.judge({"POSTGRES_DB": "x"}))
+        self.assertTrue(self.judge(shared))
+        self.assertFalse(self.judge(shared, containers=""), "nothing runs yet")
+        self.assertFalse(self.judge(shared, wanted="db def\n"), "this start recreates it anyway")
+        self.assertTrue(self.judge(shared, wanted=""), "unreadable counts as yes")
 
 
 if __name__ == "__main__":

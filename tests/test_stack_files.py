@@ -93,6 +93,8 @@ class RepairTests(unittest.TestCase):
         ]
         stack_files.redirect(results)
         self.assertEqual([entry["fix"] == stack_files.IN_THE_REPOSITORY for entry in results], [True, True, False, False])
+        self.assertEqual(results[0]["manual"], "in the repository, then deploy")
+        self.assertNotIn("manual", results[2])
 
     def test_the_card_keeps_the_diff_and_writes_no_file(self):
         entry = stack_files.for_the_repository({"name": "send-files", "files": ["compose.yml"], "diff": "+x", "note": "n"})

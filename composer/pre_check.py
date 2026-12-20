@@ -120,6 +120,10 @@ _STEPS: Tuple[Step, ...] = (
          lambda l: stack_layout.repair(".", _compose(l), environment=l.build_compose_env())),
 )
 _REFUSALS = (OSError, ValueError, KeyError, StackCleanupError)
+#: Steps that can change a schema stamp. On a stack whose database shares the app's
+#: ``x-environment`` block (DjangoLux before 1.15.4), that recreates Postgres.
+_RESTAMPING = frozenset({"needs_worker", "send_files", "stamp_repair"})
+DATABASE = "db"
 
 
 class PreCheckMixin:
@@ -142,6 +146,29 @@ class PreCheckMixin:
     def _pre_check_resident(self) -> bool:
         return self.gate_enabled() or any(os.environ.get(marker) for marker in RESIDENT_MARKERS)
 
+    def restamp_restarts_database(self) -> bool:
+        """Would a new schema stamp recreate a database this start otherwise leaves running?
+
+        Not when the start recreates it anyway (a new ``WEB_IMAGE`` is in the same
+        block), nor when it does not run yet. Unreadable counts as yes.
+        """
+        services = (self.compose_config_json() or {}).get("services") or {}
+        shared = (services.get(DATABASE) or {}).get("environment") or {}
+        if "DLUX_STACK_SCHEMA" not in shared:
+            return False
+        ok, out, _ = self.run_docker_compose(["ps", "-q", DATABASE], timeout=15)
+        containers = (out or "").split() if ok else []
+        if not containers:
+            return not ok
+        ok, out, _ = self.run_docker_compose(["config", "--hash", DATABASE], timeout=15)
+        wanted = (out or "").split()[-1] if ok and (out or "").split() else ""
+        ok, out, _ = self.run_command(
+            ["docker", "inspect", "--format", '{{ index .Config.Labels "com.docker.compose.config-hash" }}', containers[0]],
+            timeout=15,
+        )
+        runs = (out or "").strip() if ok else ""
+        return not wanted or not runs or wanted == runs
+
     def safe_repairs(self) -> Dict[str, List[str]]:
         """``{step: files}``: what the safe repairs would change now. Writes nothing."""
         wanted: Dict[str, List[str]] = {}
@@ -155,21 +182,32 @@ class PreCheckMixin:
                 wanted[step.key] = list(files)
         return wanted
 
-    def apply_safe_repairs(self) -> Tuple[Dict[str, List[str]], List[str]]:
-        """``(done, refused)``, one step after the other, because each reads the files the one before it left."""
+    def apply_safe_repairs(self) -> Tuple[Dict[str, List[str]], List[str], List[str]]:
+        """``(done, refused, held)``, one step after the other, because each reads the files the one before it left.
+
+        ``held``: the steps left out because they would restart the database.
+        """
         done: Dict[str, List[str]] = {}
         refused: List[str] = []
+        held: List[str] = []
+        keep_database: Optional[bool] = None
         for step in _STEPS:
             try:
                 if not step.files(self):
                     continue
+                if step.key in _RESTAMPING:
+                    if keep_database is None:
+                        keep_database = self.restamp_restarts_database()
+                    if keep_database:
+                        held.append(step.key)
+                        continue
                 outcome = step.apply(self)
             except _REFUSALS as exc:
                 refused.append(f"{stack_files.describe([step.key])}: {exc}")
                 continue
             if outcome.get("applied"):
                 done[step.key] = list(outcome.get("files") or [])
-        return done, refused
+        return done, refused, held
 
     def certain_failures(self) -> Tuple[List[str], List[str]]:
         """``(stops, warnings)`` for the files as they are and the image that is about to run."""
@@ -198,14 +236,20 @@ class PreCheckMixin:
         resident = self._pre_check_resident()
         repository = stack_files.in_repository(".")
         edits = mode == ON and not forced and not resident and not repository
+        held: List[str] = []
         if edits and not scoped_service_list(self.up_service):
-            done, refused = self.apply_safe_repairs()
+            done, refused, held = self.apply_safe_repairs()
             for key, files in done.items():
                 line = f"Brought {stack_files.describe([key])} up to date before the start: {', '.join(files)}."
                 print(f"🔧 {line} The originals are under .xclude/composer-check/.")
                 self.append_console(line)
             for why in refused:
                 self.warn_operator(f"Not repaired before the start: {why}")
+            if held:
+                self.warn_operator(
+                    f"Left for later, because it would restart the database: {stack_files.describe(held)}. It comes with "
+                    "the next new image, or now with './start.sh check --fix'."
+                )
             if done:
                 self.discover_services(silent=True)
         elif repository and not resident:
@@ -216,6 +260,10 @@ class PreCheckMixin:
                     f"{stack_files.IN_THE_REPOSITORY}"
                 )
         stops, warnings = self.certain_failures()
+        if held:
+            # The running image on the files it runs on now: no reason to refuse it.
+            warnings += [stop for stop in stops if stop.startswith("Stack gate")]
+            stops = [stop for stop in stops if not stop.startswith("Stack gate")]
         for warning in warnings:
             self.warn_operator(warning)
         if not stops:
@@ -250,12 +298,19 @@ class PreCheckMixin:
                 print(f"Fetching {image}, which is not here yet...")
                 self.run_docker_compose(["pull", "--quiet", services[0]], timeout=900)
             pending = self.safe_repairs()
+            keep_database = bool(_RESTAMPING & set(pending)) and self.restamp_restarts_database()
             stops, warnings = self.certain_failures()
         repository = stack_files.in_repository(".")
         if pending and repository:
             print(f"⚠ The repository lacks {stack_files.describe(pending)}. {stack_files.IN_THE_REPOSITORY}")
         elif pending:
-            print(f"🔧 The start brings these up to date first: {stack_files.describe(pending)}.")
+            later = [key for key in pending if key in _RESTAMPING and keep_database]
+            now = [key for key in pending if key not in later]
+            if now:
+                print(f"🔧 The start brings these up to date first: {stack_files.describe(now)}.")
+            if later:
+                print(f"⚠ Left for later, because it would restart the database: {stack_files.describe(later)}. It comes "
+                      "with the next new image, or now with './start.sh check --fix'.")
         for warning in warnings:
             print(f"⚠ {warning}")
         fixable = bool(pending) and not repository
