@@ -446,6 +446,14 @@ class DockerComposeLauncher(
         )
         sys.exit(code)
 
+    @staticmethod
+    def note_repository_pin() -> None:
+        """After a pin moved on a server whose stack files come from the repository."""
+        from . import stack_files
+
+        if stack_files.in_repository("."):
+            print(f"⚠ This lasts until the next deploy: {stack_files.NEXT_DEPLOY}.")
+
     def handle_update_self(self, argv):
         from . import image_pin
         from .agent_installer import AgentInstallError
@@ -464,6 +472,8 @@ class DockerComposeLauncher(
                 print(f"✖ Composer was not updated: {exc}", file=sys.stderr)
                 sys.exit(1)
             self.report_pin(resolution, outcome)
+            if self.pin_moved(resolution, outcome):
+                self.note_repository_pin()
             if not self.pin_moved(resolution, outcome):
                 # Before the first pin the deployer image is the channel tag, and
                 # pulling it could move the deployer backwards.
@@ -547,6 +557,7 @@ class DockerComposeLauncher(
             )
         self.report_pin(resolution, outcome)
         if self.pin_moved(resolution, outcome):
+            self.note_repository_pin()
             return True, True, ""
         if self.resident_pair_behind(resolution.pin):
             return True, True, ""

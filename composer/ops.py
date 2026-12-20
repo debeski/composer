@@ -231,6 +231,10 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_send_files_repair(launcher))
     repairs.extend(_stamp_repair(launcher))
     repairs.extend(_composer_pin_repair(launcher))
+    from . import stack_files
+
+    if stack_files.in_repository("."):
+        repairs = [stack_files.for_the_repository(repair) for repair in repairs]
     repairs.extend(_stack_owner_repair(launcher))
     repairs.extend(_lifecycle_repairs(launcher, args, results))
     return repairs, compose_digest(launcher)

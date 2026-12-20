@@ -597,6 +597,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   stack to 6. Waits for DjangoLux 1.19. Details:
   [downloads](proxy.md#downloads-sent-by-the-proxy).
 
+#### `stack-files`
+
+- **Checks:** who owns the stack files, from `.composer-files`. No finding without the
+  file: the server owns them.
+- **OK** it says `repository`. **WARN** it says something else (the server then counts as
+  the owner), or, with `--fix`, the repairs left for the repository.
+- **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
+  Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
+
 #### `fetch-metadata`
 
 - **Checks:** that each proxy file present carries DjangoLux's `cross_site_request`

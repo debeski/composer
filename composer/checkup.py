@@ -29,6 +29,7 @@ from . import (
     relay_env,
     send_files,
     signin_env,
+    stack_files,
     stack_layout,
     stack_lifecycle,
     stack_owner,
@@ -2688,6 +2689,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         lock = read_lock(".")
         if lock is None or os.environ.get("COMPOSER_SELF_IMAGE", "").strip():
             return []
+        if stack_files.in_repository("."):
+            # The next start points the block at the pin (restore_resident_pin).
+            return []
         if predates_signing(lock.version):
             return [_result(
                 WARN, "fix:composer-pin",
@@ -2965,7 +2969,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(self._run_deep(args.deep_service, args.deep_command))
 
         before = {result.get("name"): result.get("level") for result in results}
-        if args.fix and guidance.interactive(args, resident=self._resident_apply(args)):
+        owner, problem = stack_files.read(".")
+        if problem:
+            results.append(_result(
+                WARN, "stack-files", f"{problem}. Composer takes the server as the owner of the stack files.",
+                fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
+                manual=f"correct {stack_files.FILENAME}",
+            ))
+        elif owner == stack_files.REPOSITORY:
+            results.append(_result(
+                OK, "stack-files",
+                f"The repository owns the stack files ({stack_files.FILENAME}): 'check --fix' repairs the server only.",
+            ))
+        # The secrets come with the deploy too, so no answer is asked for where it could not last.
+        if args.fix and owner != stack_files.REPOSITORY and guidance.interactive(args, resident=self._resident_apply(args)):
             self._ask_operator_questions(results)
         fixed = switched + (self._maybe_fix(args, results) if args.fix else [])
         if args.fix:
@@ -2988,6 +3005,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self.discover_services(silent=True)
         if args.fix:
             self._recheck_after_fix(results)
+        if owner == stack_files.REPOSITORY:
+            stack_files.redirect(results)
+        if args.fix:
             declined = any(
                 entry.get("level") == WARN and str(entry.get("message", "")).endswith("declined.") for entry in fixed
             )
@@ -3569,14 +3589,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             ),
         )
         mixed = getattr(self, "_mixed_endings", None) or []
-        if mixed:
-            # Only the repairs that change no stack file still run.
-            held = [key for key in self._FILE_REPAIRS if plan.get(key)]
-            for key in held:
-                plan[key] = type(plan[key])()
-            if stamp_repair["files"]:
-                held.append("stamp_repair")
-                plan["stamp_repair"] = dict(stamp_repair, files=[])
+        if stack_files.in_repository("."):
+            held = self._hold_file_repairs(plan)
+            if held:
+                fixes.append(_result(
+                    WARN, "stack-files",
+                    f"Not changed here, because the repository owns the stack files ({stack_files.FILENAME}): "
+                    + stack_files.describe(held) + ".",
+                    fix=stack_files.IN_THE_REPOSITORY,
+                    manual="make these changes in the repository, then deploy: " + stack_files.describe(held),
+                ))
+            # The deploy brings the secrets too: an answer written here would be lost with the next one.
+            plan["secret_writes"] = {}
+        elif mixed:
+            held = self._hold_file_repairs(plan)
             if held:
                 fixes.append(_result(
                     WARN, "line-endings",
@@ -3585,16 +3611,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     manual=f"convert {' '.join(mixed)} to one line-ending style by hand, then ./start.sh check --fix",
                 ))
         plan["pending"] = bool(
-            legacy or obsolete or proxy_routes or needs_hardening or needs_agent_block_migration
-            or needs_updater_migration or needs_post_start_migration or stale_wrappers
-            or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
-            or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
-            or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
-            or dlux_key_state["files"] or signin_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
-            or sending or https_files or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
-            or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
+            any(plan.get(key) for key in (*self._FILE_REPAIRS, *self._SERVER_REPAIRS)) or plan["stamp_repair"]["files"]
         )
         return plan
+
+    def _hold_file_repairs(self, plan: Dict[str, Any]) -> List[str]:
+        """Take every repair that writes a stack file out of the plan; the keys of those that were in it."""
+        held = [key for key in self._FILE_REPAIRS if plan.get(key)]
+        for key in held:
+            plan[key] = type(plan[key])()
+        if plan["stamp_repair"]["files"]:
+            held.append("stamp_repair")
+            plan["stamp_repair"] = dict(plan["stamp_repair"], files=[])
+        return held
 
     #: Plan keys whose repair writes a stack file (everything but the grant, the
     #: page publish, the redis recovery and the secrets answers).
@@ -3602,10 +3631,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "legacy", "needs_hardening", "needs_agent_block_migration", "needs_updater_migration", "needs_install",
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
-        "media_exposed", "send_files", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
+        "media_exposed", "media_headers", "send_files", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
         "dlux_key_files", "signin_env_files", "https_files",
         "celery_env_files",
         "redis_files",
+    )
+    #: Repairs of the server itself: they write no stack file.
+    _SERVER_REPAIRS = (
+        "maintenance_unpublished", "grant_access", "redis_corrupt", "secret_writes", "owner_heal", "orphans", "agent_temp",
     )
 
     def _read_only_stack_files(self, extra=()) -> List[Path]:

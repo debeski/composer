@@ -6,6 +6,7 @@
 
 - **HTTPS In The Stack's Own Caddy, And Its Listening Address**: new check `https` and its repair (`composer/edge.py`). When the secrets file sets `CADDY_HTTPS` (`on` or `internal`) or `CADDY_BIND`, `check --fix` gives a generated stack the lines of DjangoLux 1.19's scaffold: port 443, the certificate switch, `.proxy/sites/` and the bind address, validated and archived as usual. It names a missing hostname, a wrong value and a `BASE_URL` that is not https, and leaves a Caddyfile with its own global options alone. A stack that sets neither is never touched.
 
+- **Who Owns The Stack Files**: a deployment whose files a pipeline writes on each deploy says so with one line, `repository`, in `.composer-files` (shipped in its deploy folder). There `check --fix` and the Operations card repair the server only, and name each file change to make in the repository instead; nothing is asked or written into the secrets file, and `update self` / `agent update` say that the next deploy brings the repository's Composer version back. Without the file nothing changes.
 - **Apple's Key File In One Run**: `check --fix` mounted the key file and then reported that it could not give the app access to it, because the access had been planned before the mount. It now grants it in the same run, so Sign in with Apple also works in an image that runs without root.
 
 ## v1.13.0b1

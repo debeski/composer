@@ -148,6 +148,35 @@ for a project image on 1.16, so the order is:
 A development stack runs `./start.sh -d check --fix` after bumping the pin, then
 `./start.sh -d -b`.
 
+## Who owns the stack files
+
+| Owner | Where | File repairs |
+| --- | --- | --- |
+| `server` (default) | servers run by hand, or updated from the Updates card | on the server, by `check --fix` |
+| `repository` | any pipeline that writes the project's files on each deploy | in the repository; the server reports them |
+
+On a pipeline deploy, a file repaired on the server lasts until the next deploy, which
+writes the repository's files back. So such a deployment ships `.composer-files` with the
+one word `repository`, beside `compose.yml` in the folder it deploys (for example
+`deploy/`). It does not belong in the project root: in a developer's checkout
+`check --fix` then still repairs the files, and the developer commits them.
+
+With `repository`:
+
+- `check` gives the same findings. Where the repair is a file, it says to change it in
+  the repository.
+- `check --fix` and the Operations card make every repair of the server itself: file
+  owners, the app's access to its data, leftover containers, Redis recovery, the published
+  maintenance page. They name the file repairs and change none. The card still shows each
+  diff.
+- Nothing is asked and nothing is written into the secrets file, because the deploy brings
+  that too. A `DLUX_KEY` created here would be gone with the next deploy, and the secrets
+  locked with it could no longer be read.
+- A start still points the resident block at `.composer-image` before `up`. Ship
+  `.composer-image` with the deploy folder: the server's own copy is written over.
+- `update self` and `agent update` work, and say that the next deploy brings the
+  repository's Composer version back.
+
 ## The way out of an old stack
 
 Each schema step of `check --fix` needs a DjangoLux that can run the new layout
