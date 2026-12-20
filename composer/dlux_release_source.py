@@ -385,8 +385,7 @@ def verify_attestation(candidate: ReleaseCandidate, wheel=None, *, runner=subpro
     link that may be slow. Without it the verifier downloads ``candidate.url``.
     A check that could not run is tried again; an invalid attestation is final.
 
-    Fails closed: a missing verifier is a refusal, never a pass. Mirrors
-    ``dlux.updater.manifest.verify_pypi_attestation``.
+    Fails closed: a missing verifier is a refusal, never a pass.
     """
     if importlib.util.find_spec("pypi_attestations") is None:
         raise ReleaseSourceError(

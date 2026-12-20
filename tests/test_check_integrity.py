@@ -29,7 +29,9 @@ from composer.launcher import DockerComposeLauncher
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCHEMA_4 = FIXTURES / "schema-4"
-DLUX_MAIN = Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
+DLUX_MAIN = Path(
+    os.environ.get("DLUX_CHECKOUT") or Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
+)
 
 
 class _Lazy:
