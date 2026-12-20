@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.13.0b2
 
 - **The Proxy Sends Stored Files, Stack Schema 6 (pairs with DjangoLux 1.19.0)**: new check `send-files` and its repair (`composer/send_files.py`). On DjangoLux 1.19 or later, `check --fix` adds `X-Dlux-Send-From` and the `/_dlux_send/` route to a generated Caddyfile and nginx template, validates them in the proxy's own image, archives the originals, recreates the proxy and brings the schema stamps from 5 to 6. A slow download then no longer holds one of the app's few threads. A route to the app Composer does not recognise is reported and left alone, and the stack stays at schema 5.
 - **HTTPS In The Stack's Own Caddy, And Its Listening Address**: new check `https` and its repair (`composer/edge.py`). When the secrets file sets `CADDY_HTTPS` (`on` or `internal`) or `CADDY_BIND`, `check --fix` gives a generated stack the lines of DjangoLux 1.19's scaffold: port 443, the certificate switch, `.proxy/sites/` and the bind address, validated and archived as usual. It names a missing hostname, a wrong value and a `BASE_URL` that is not https, and leaves a Caddyfile with its own global options alone. A stack that sets neither is never touched.

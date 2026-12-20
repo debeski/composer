@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
-  "version": "1.13.0b1",
-  "summary": "Composer 1.13.0b1, the first beta for DjangoLux 1.19. ./start.sh check and check --fix look after the new deployment key and pass the Google and Apple sign-in values from the secrets file to the app.",
+  "version": "1.13.0b2",
+  "summary": "Composer 1.13.0b2, the second beta for DjangoLux 1.19. Every ./start.sh and ./start.sh update first checks the stack against the new image: it brings generated stack files up to date, and stops, with the site still running, when the start is certain to fail.",
   "highlights": [
-    "New check dlux-key: DLUX_KEY is set, reaches the services that need it, and is the key the stored secrets were locked with.",
-    "check --fix adds the missing line and, at a terminal, creates a key or takes one you have. A new key is shown once.",
-    "New check signin-env: Google and Apple values in the secrets file reach web and worker; check --fix adds what is missing.",
-    "A rollback or an older image that could not open the locked secrets is refused; --force overrides.",
-    "On DjangoLux 1.18 nothing changes: the new checks stay silent.",
+    "./start.sh pre-check gives that answer without starting anything; --no-pre-check or COMPOSER_PRE_CHECK=off skips it.",
+    "The proxy sends downloads itself (stack schema 6), so slow downloads no longer hold the app. Needs DjangoLux 1.19.",
+    "HTTPS in the stack's own Caddy: set CADDY_HTTPS in the secrets file. CADDY_BIND limits the address its ports listen on.",
+    "A pipeline that writes the stack files says so in .composer-files; check --fix then repairs the server only.",
+    "check --files judges a folder of stack files without Docker, for a merge request.",
+    "New check django-security: the project image's Django lacks published security fixes.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server.",
     "No wrapper change (wrapper 8)."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.0b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.0b2"
 }
