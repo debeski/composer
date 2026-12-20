@@ -26,6 +26,7 @@ from . import (
     orphan_containers,
     redis_persistence,
     relay_env,
+    signin_env,
     stack_layout,
     stack_lifecycle,
     stack_owner,
@@ -2022,6 +2023,46 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         return _result(OK, name, "DLUX_KEY is set and reaches the services that open stored secrets.")
 
+    def _check_signin_env(self) -> Optional[Dict[str, Any]]:
+        """Do the Google and Apple sign-in values in the secrets file reach the services that use them?"""
+        environment = self._compose_env_with_secrets()
+        wanted = signin_env.in_use(environment)
+        if not wanted or not self._stack_on_dlux(signin_env.FLOOR):
+            return None
+        name, model = "signin-env", self.compose_config_json() or {}
+        missing = signin_env.missing_services(model, wanted)
+        if missing:
+            return _result(
+                WARN, name,
+                f"The secrets file sets {stack_lifecycle.join(wanted)}, and the stack does not pass "
+                f"{'it' if len(wanted) == 1 else 'them all'} to {stack_lifecycle.join(missing)}: that sign-in does "
+                "not work.",
+                fix="Run './start.sh check --fix': it adds the lines beside DLUX_KEY in web and worker.",
+                manual="pass each DLUX_SIGNIN_ variable to web and worker, as in DjangoLux's generated compose.yml",
+            )
+        path = signin_env.key_path(environment)
+        if signin_env.KEY_FILE in wanted:
+            source = signin_env.host_file(path)
+            present = bool(source) and Path(source).is_file()
+            unmounted = signin_env.unmounted_services(model, path)
+            if source and not present:
+                return _result(
+                    WARN, name, f"Apple's key is expected in {source}, and there is no such file.",
+                    fix=f"Save the .p8 file as {source}, then run './start.sh check --fix' and './start.sh'.",
+                    manual=f"save Apple's .p8 file as {source}",
+                )
+            if unmounted:
+                return _result(
+                    WARN, name,
+                    f"{signin_env.KEY_FILE} names {path}, which is not mounted in {stack_lifecycle.join(unmounted)}: "
+                    "Sign in with Apple does not work.",
+                    fix="Run './start.sh check --fix': it mounts the file in web and worker." if present else
+                    f"Save the .p8 file in {signin_env.HOST_FOLDER}/ and set "
+                    f"{signin_env.KEY_FILE}={signin_env.EXAMPLE}, then run './start.sh check --fix'.",
+                    manual=f"mount Apple's .p8 file at {path} in web and worker, read-only",
+                )
+        return _result(OK, name, "The sign-in values in the secrets file reach web and worker.")
+
     def _check_relay_env(self) -> Dict[str, Any]:
         """Can DjangoLux's Email step see the SMTP relay's settings (all but the password)?"""
         name = "relay-env"
@@ -2794,7 +2835,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.append(registry_check)
             results.append(self._check_update_policy())
             for credential in (
-                self._check_dlux_key(),
+                self._check_dlux_key(), self._check_signin_env(),
                 self._check_admin_pass(), self._check_admin_pass_default(), self._check_postgres_password()
             ):
                 if credential is not None:
@@ -2894,6 +2935,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "front-proxy": self._check_front_proxy,
             "update-policy": self._check_update_policy,
             "dlux-key": self._check_dlux_key,
+            "signin-env": self._check_signin_env,
             "relay-env": self._check_relay_env,
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
@@ -3314,6 +3356,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         # The version asks Docker, so only when there is a line to add.
         if dlux_key_state["files"] and not self._stack_on_dlux(dlux_key_env.FLOOR):
             dlux_key_state = {"files": [], "services": []}
+        try:
+            signin_state = signin_env.preview(".", self._maintenance_compose_files(), self._compose_env_with_secrets())
+        except (OSError, ValueError):
+            signin_state = {"files": [], "services": []}
+        if signin_state["files"] and not self._stack_on_dlux(signin_env.FLOOR):
+            signin_state = {"files": [], "services": []}
         choices = getattr(self, "_operator_choices", None) or {}
         secret_writes = {
             key: choices[key]
@@ -3392,6 +3440,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             update_policy_services=update_policy_state.get("services") or [],
             dlux_key_files=dlux_key_state["files"],
             dlux_key_services=dlux_key_state["services"],
+            signin_env_files=signin_state["files"],
+            signin_env_services=signin_state["services"],
             admin_pass_files=admin_pass_state["files"],
             admin_pass_services=admin_pass_state["services"],
             celery_env_files=celery_env_state["files"],
@@ -3428,7 +3478,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             or maintenance_legacy or maintenance_unpublished or needs_install or needs_init_containers
             or needs_restart_labels or needs_dev_override_migration or media_exposed or media_headers or needs_worker
             or front_proxy_files or relay_env_files or grant_access or update_policy_state["files"]
-            or dlux_key_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
+            or dlux_key_state["files"] or signin_state["files"] or admin_pass_state["files"] or celery_env_state["files"]
             or stamp_repair["files"] or retire_celery or redis_files or redis_corrupt or secret_writes
             or plan.get("owner_heal") or plan["orphans"] or plan["agent_temp"]
         )
@@ -3441,7 +3491,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "needs_init_containers", "needs_dev_override_migration", "needs_post_start_migration", "needs_restart_labels",
         "needs_worker", "retire_celery", "stale_wrappers", "maintenance_legacy", "obsolete", "proxy_routes",
         "media_exposed", "front_proxy_files", "relay_env_files", "update_policy_files", "admin_pass_files",
-        "dlux_key_files",
+        "dlux_key_files", "signin_env_files",
         "celery_env_files",
         "redis_files",
     )
@@ -3586,6 +3636,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"Pass DLUX_KEY from the secrets file to {readers} ({', '.join(plan['dlux_key_files'])}), beside "
                 "DJANGO_SECRET_KEY, so they can open what DjangoLux locks with it. No other service changes. The "
                 "original is archived under .xclude/composer-check/."
+            )
+        if plan.get("signin_env_files"):
+            consequences.append(
+                f"Pass the Google and Apple sign-in values to {stack_lifecycle.join(plan['signin_env_services'])} "
+                f"({', '.join(plan['signin_env_files'])}), and mount Apple's key file there when it is in "
+                f"{signin_env.HOST_FOLDER}/. No other service changes. The original is archived under "
+                ".xclude/composer-check/."
             )
         if admin_pass_files:
             consequences.append(
@@ -3965,6 +4022,21 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     ))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:dlux-key", str(exc)))
+
+        if plan.get("signin_env_files"):
+            from .stack_cleanup import StackCleanupError
+
+            try:
+                outcome = signin_env.migrate(
+                    ".", self._maintenance_compose_files(), self._compose_env_with_secrets())
+                if outcome["applied"]:
+                    fixes.append(_result(
+                        OK, "fix:signin-env",
+                        f"{stack_lifecycle.join(outcome['services'])} receive the sign-in values: "
+                        + ", ".join(outcome["files"]) + ". Backup: " + outcome["backup_root"],
+                    ))
+            except (OSError, ValueError, StackCleanupError) as exc:
+                fixes.append(_result(FAIL, "fix:signin-env", str(exc)))
 
         if admin_pass_files:
             from . import admin_pass_env
@@ -4962,6 +5034,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             recreate |= self._policy_carriers(get("update_policy_services") if get("update_policy_files") else ())
         if get("dlux_key_files") or guidance.DLUX_KEY in choices:
             recreate |= set(get("dlux_key_services") or []) | self._dlux_key_carriers()
+        if get("signin_env_files"):
+            recreate |= set(get("signin_env_services") or [])
         if get("admin_pass_files") and (
             self.resolve_compose_value("${ADMIN_PASS:-admin}") != self.resolve_compose_value("${ADMIN_PASS:-}")
         ):

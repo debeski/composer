@@ -115,7 +115,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `dlux-key`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
@@ -688,6 +688,21 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   only: it is in no message, report or log. An Operations panel apply creates none.
 - A new key changes nothing by itself: DjangoLux keeps locking with the earlier key
   until `./start.sh run -m web dlux_key relock` has run.
+
+#### `signin-env`
+
+- **Checks:** on DjangoLux 1.19.0 or later, whether the `DLUX_SIGNIN_*` values the
+  secrets file sets (Google and Apple sign-in) reach `web` and `worker`, and whether
+  Apple's key file, `DLUX_SIGNIN_APPLE_KEY_FILE`, is there and mounted. No finding while
+  none is set: the values are then in System Settings.
+- **OK** they arrive. **WARN** a variable is not passed on, the key file is missing, or
+  it is not mounted: that sign-in does not work.
+- **`--fix`:** adds the six variables beside `DLUX_KEY` in `web` and `worker`, and for a
+  key path in `/etc/dlux/` mounts the file of the same name from `.secrets/`, read-only.
+  It mounts only a file that is there, because Docker makes a folder in the place of a
+  missing one. The original is archived under
+  `.xclude/composer-check/<UTC>/signin-env/`, and only those two services are recreated.
+  No value is shown.
 
 #### `admin-pass`
 

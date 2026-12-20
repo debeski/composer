@@ -265,7 +265,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
     def test_a_preview_writes_nothing_and_carries_a_digest(self):
         self._request("check-fix-preview")
         launcher = SimpleNamespace(
-            active_compose_files=[], _maintenance_compose_files=lambda: [], composer_version="1.6.0",
+            active_compose_files=[], _maintenance_compose_files=lambda: [], _compose_env_with_secrets=lambda: {}, composer_version="1.6.0",
             collect_checkup=lambda args: ([{"level": "fail", "name": "resident-commands", "message": "flat"}], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
@@ -284,7 +284,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
     def test_a_transform_that_refuses_is_reported_not_raised(self):
         self._request("check-fix-preview")
         launcher = SimpleNamespace(
-            active_compose_files=[], _maintenance_compose_files=lambda: [], composer_version="1.6.0",
+            active_compose_files=[], _maintenance_compose_files=lambda: [], _compose_env_with_secrets=lambda: {}, composer_version="1.6.0",
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
@@ -320,7 +320,7 @@ class CheckCarriesTheRepairPreviewTests(unittest.TestCase):
 
     def _answer(self, repairs_diff="--- a/compose.yml\n+++ b/compose.yml\n+      - run\n"):
         launcher = SimpleNamespace(
-            active_compose_files=[], _maintenance_compose_files=lambda: [], composer_version="1.5.2",
+            active_compose_files=[], _maintenance_compose_files=lambda: [], _compose_env_with_secrets=lambda: {}, composer_version="1.5.2",
             collect_checkup=lambda args: ([{"level": "fail", "name": "resident-commands", "message": "flat"}], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
@@ -340,7 +340,7 @@ class CheckCarriesTheRepairPreviewTests(unittest.TestCase):
 
     def test_a_clean_stack_offers_no_repairs(self):
         launcher = SimpleNamespace(
-            active_compose_files=[], _maintenance_compose_files=lambda: [], composer_version="1.5.2",
+            active_compose_files=[], _maintenance_compose_files=lambda: [], _compose_env_with_secrets=lambda: {}, composer_version="1.5.2",
             collect_checkup=lambda args: ([{"level": "ok", "name": "docker", "message": "fine"}], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
@@ -588,7 +588,7 @@ class MaintenanceRepairPreviewTests(unittest.TestCase):
         CADDYFILE.write_text((legacy / "Caddyfile").read_text(encoding="utf-8"), encoding="utf-8")
         self.launcher = SimpleNamespace(
             active_compose_files=["compose.yml"], _maintenance_compose_files=lambda: ["compose.yml"],
-            _stack_on_dlux=lambda floor: False,
+            _stack_on_dlux=lambda floor: False, _compose_env_with_secrets=lambda: {},
         )
 
     def test_dlux_key_is_previewed_from_djangolux_1_19_on(self):

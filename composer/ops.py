@@ -221,6 +221,7 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_relay_env_repair(launcher))
     repairs.extend(_update_policy_repair(launcher))
     repairs.extend(_dlux_key_repair(launcher))
+    repairs.extend(_signin_env_repair(launcher))
     repairs.extend(_admin_pass_repair(launcher))
     repairs.extend(_celery_env_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
@@ -342,6 +343,26 @@ def _dlux_key_repair(launcher):
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": "DLUX_KEY is passed beside DJANGO_SECRET_KEY. The key itself is created only by './start.sh check "
                 "--fix' at a terminal on the server, which shows it once.",
+    }]
+
+
+def _signin_env_repair(launcher):
+    """The Google and Apple sign-in values passed to web and worker, which `check --fix` does."""
+    from . import signin_env
+
+    try:
+        outcome = signin_env.preview(
+            ".", launcher._maintenance_compose_files(), launcher._compose_env_with_secrets())
+        if not outcome["files"] or not launcher._stack_on_dlux(signin_env.FLOOR):
+            return []
+    except Exception as exc:
+        return [{"name": "signin-env", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    return [{
+        "name": "signin-env",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "The sign-in values in the secrets file are passed to web and worker.",
     }]
 
 
