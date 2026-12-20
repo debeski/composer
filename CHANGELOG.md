@@ -6,6 +6,8 @@
 
 - **HTTPS In The Stack's Own Caddy, And Its Listening Address**: new check `https` and its repair (`composer/edge.py`). When the secrets file sets `CADDY_HTTPS` (`on` or `internal`) or `CADDY_BIND`, `check --fix` gives a generated stack the lines of DjangoLux 1.19's scaffold: port 443, the certificate switch, `.proxy/sites/` and the bind address, validated and archived as usual. It names a missing hostname, a wrong value and a `BASE_URL` that is not https, and leaves a Caddyfile with its own global options alone. A stack that sets neither is never touched.
 
+- **Apple's Key File In One Run**: `check --fix` mounted the key file and then reported that it could not give the app access to it, because the access had been planned before the mount. It now grants it in the same run, so Sign in with Apple also works in an image that runs without root.
+
 ## v1.13.0b1
 
 - **`DLUX_KEY` (pairs with DjangoLux 1.19.0)**: new check `dlux-key`. `check --fix` passes the key to the services that receive `DJANGO_SECRET_KEY` (`composer/dlux_key_env.py`) and, at a terminal only, creates a random one or takes one the operator types. A created key is shown once on that terminal and is in no message, report or log; an existing key is never replaced, and none is created while the stored secrets are locked with a key that is gone. Nothing is said on a DjangoLux older than 1.19.0.

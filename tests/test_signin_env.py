@@ -4,11 +4,13 @@ import json
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from composer import dlux_key_env, signin_env
 from composer import worker_migration as wm
 from composer.checkup import OK, WARN
+from composer.launcher import DockerComposeLauncher
 from tests.test_check_round2 import SCHEMA_4, _in, _Project
 
 COMPOSE = dlux_key_env.transform(wm.migrate_compose((SCHEMA_4 / "compose.yml").read_text(encoding="utf-8")))
@@ -155,6 +157,39 @@ class StackTests(_Project):
             self.on_1_19 = False
             self.assertEqual(_signin_env_repair(self.launcher), [])
 
+
+class KeyAccessTests(_Project):
+    """The plan is made before the key is mounted, so the access to it is granted after the mount, in the same run."""
+
+    def fix(self, state):
+        launcher = DockerComposeLauncher()
+        launcher.services = ["web", "worker"]
+        launcher._app_permissions_state = None
+        outcome = {"applied": True, "services": ["web", "worker"], "files": ["compose.yml"], "backup_root": "/x"}
+
+        def rescan(deep=False):
+            launcher._app_permissions_state = state
+
+        arguments = SimpleNamespace(fix=True, yes=True, file="", dry_run=False, json=False)
+        planned = {"files": ["compose.yml"], "services": ["web", "worker"]}
+        with _in(self.root), patch.object(launcher, "_stack_on_dlux", return_value=True), \
+                patch.object(launcher, "_check_app_permissions", side_effect=rescan) as scan, \
+                patch("composer.signin_env.preview", return_value=planned), \
+                patch("composer.signin_env.migrate", return_value=outcome), \
+                patch("composer.send_files.preview", return_value={"files": []}), \
+                patch.object(launcher, "_fix_app_permissions", return_value={"name": "fix:app-permissions", "level": OK, "message": ""}) as grant:
+            launcher._maybe_fix(arguments, [])
+        return scan, grant
+
+    def test_a_key_the_app_cannot_read_is_granted(self):
+        state = {"uid": 10001, "gid": 0, "wrong": 1, "missing": []}
+        scan, grant = self.fix(state)
+        scan.assert_called_once_with(deep=True)
+        grant.assert_called_once_with(state)
+
+    def test_nothing_more_happens_when_the_app_reads_it_already(self):
+        _scan, grant = self.fix({"uid": 10001, "gid": 0, "wrong": 0, "missing": []})
+        grant.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

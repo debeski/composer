@@ -730,7 +730,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   It mounts only a file that is there, because Docker makes a folder in the place of a
   missing one. The original is archived under
   `.xclude/composer-check/<UTC>/signin-env/`, and only those two services are recreated.
-  No value is shown.
+  The app's user gets read access to the key file in the same run
+  ([`app-permissions`](#app-permissions)). No value is shown.
 
 #### `admin-pass`
 

@@ -3753,7 +3753,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             consequences.append(
                 f"Pass the Google and Apple sign-in values to {stack_lifecycle.join(plan['signin_env_services'])} "
                 f"({', '.join(plan['signin_env_files'])}), and mount Apple's key file there when it is in "
-                f"{signin_env.HOST_FOLDER}/. No other service changes. The original is archived under "
+                f"{signin_env.HOST_FOLDER}/, readable by the app's user. No other service changes. The original is archived under "
                 ".xclude/composer-check/."
             )
         if plan.get("https_files"):
@@ -4443,6 +4443,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 fixes.append(_result(FAIL, "fix:restart-labels", f"Restart-label repair failed: {exc}"))
         if grant_access:
             fixes.append(self._fix_app_permissions(grant_access))
+        elif any(entry["name"] == "fix:signin-env" and entry["level"] == OK for entry in fixes):
+            # The plan was made before Apple's key file was mounted; the app must be able to read it.
+            self._check_app_permissions(deep=True)
+            state = self._app_permissions_state or {}
+            if state.get("wrong") or state.get("missing"):
+                fixes.append(self._fix_app_permissions(state))
         # Last: it builds on what the steps above made of an older layout.
         worker_entry = None
         if needs_worker:
