@@ -368,6 +368,22 @@ def parse_check_args(argv):
             "drift. Deep, app-level checks are relayed to the container."
         ),
     )
+    parser.add_argument(
+        "--files",
+        nargs="?",
+        const=".",
+        metavar="FOLDER",
+        help=(
+            "Judge the stack files in FOLDER (default: this one) by their text alone: no Docker, no secrets, "
+            "no running stack. For a pipeline's merge request"
+        ),
+    )
+    parser.add_argument(
+        "--dlux",
+        metavar="VERSION",
+        default="",
+        help="With --files: the DjangoLux the project uses (default: read from its requirements)",
+    )
     parser.add_argument("-f", "--file", help="Specify an alternate compose file")
     parser.add_argument(
         "-d",

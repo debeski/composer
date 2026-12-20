@@ -18,6 +18,7 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them ([after the repairs](#after-the-repairs)) |
 | `--deep` | also relay the app-level doctor ([`deep`](#deep)), and walk every entry for [`app-permissions`](#app-permissions) |
 | `--deep-service`, `--deep-command` | where and what `--deep` runs (default `web`, `python manage.py dlux_doctor`) |
+| `--files [FOLDER]`, `--dlux VERSION` | judge the files in FOLDER by their text alone ([below](#judging-files-alone)) |
 | `--json` | print `{"results": [...], "fixes": [...]}` |
 | `--beta`, `--stable` | switch Composer's own channel before checking ([channels](updates.md#channels)) |
 | `-f FILE`, `-d` | select the Compose files, as for every command |
@@ -25,6 +26,29 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 Each finding's advice names the commands as the wrapper runs them (`./start.sh check --fix`,
 `./start.sh agent update`); on Windows run them with `.\start.ps1`, and natively with
 `python -m composer`.
+
+## Judging files alone
+
+```bash
+python -m composer check --files deploy
+```
+
+`--files` reads the stack files in a folder (default: the current one) and nothing else: no
+Docker, no secrets file, no running stack. It is for a pipeline that ships those files, as
+a job on the merge request. The job needs Composer's image or its source; nothing else is
+fetched.
+
+| Finding | FAIL | WARN |
+| --- | --- | --- |
+| `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
+| `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
+| `stored-files` | `/media/` is served to everyone | a protective header is missing |
+| `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
+| `wrapper:*`, `line-endings`, `stack-files` | | as in `check` |
+
+The project's DjangoLux is read from `requirements.txt` or `pyproject.toml` in the folder
+or the one above it; `--dlux 1.19.0` names it otherwise. Without one, the schema is named
+and not compared. `--fix`, `--deep` and the channel flags are refused with it, exit `2`.
 
 ## Output and exit code
 

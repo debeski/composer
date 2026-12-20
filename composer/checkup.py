@@ -3102,7 +3102,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 results.insert(at, pending)
 
     def run_checkup(self, args) -> int:
-        results, fixed = self.collect_checkup(args)
+        if getattr(args, "files", None) is not None:
+            from . import file_check
+
+            if args.fix or args.deep or args.beta or args.stable:
+                print("✖ check --files only reads files; run --fix, --deep, --beta and --stable without it.", file=sys.stderr)
+                return 2
+            results, fixed = file_check.inspect(args.files, args.dlux), []
+        else:
+            results, fixed = self.collect_checkup(args)
 
         if args.json:
             import json
