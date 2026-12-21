@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A Composer Upgrade No Longer Recreates `db`, `redis` And The Proxy**: the runtime override gave `COMPOSER_VERSION` to every service, so each new Composer version changed every service's configuration, and the first `./start.sh update` after an upgrade recreated `db` and `redis` with the app (a short break, no data lost); a later plain `./start.sh` recreated the proxy. `sync_runtime_compose_override()` now gives it only to the services that read it, `COMPOSER_VERSION_SERVICES` (`web`, `worker`, `celery`, `composer-agent`, `composer-updater`) plus the service `COMPOSER_WATCH_SELF_SERVICE` names, and leaves a service the override adds nothing to out of it (an override with none is `services: {}`). The resident pair's inherited secrets and the dev-mode and `--skip-config` values are unchanged. Applying this release is itself a Composer version change, and it takes the variable away from the other services, so their configuration changes once more: the first start on it recreates them one last time, and later upgrades leave them alone.
+
 ## v1.13.0b2
 
 - **The Proxy Sends Stored Files, Stack Schema 6 (pairs with DjangoLux 1.19.0)**: new check `send-files` and its repair (`composer/send_files.py`). On DjangoLux 1.19 or later, `check --fix` adds `X-Dlux-Send-From` and the `/_dlux_send/` route to a generated Caddyfile and nginx template, validates them in the proxy's own image, archives the originals, recreates the proxy and brings the schema stamps from 5 to 6. A slow download then no longer holds one of the app's few threads. A route to the app Composer does not recognise is reported and left alone, and the stack stays at schema 5.

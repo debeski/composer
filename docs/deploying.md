@@ -510,11 +510,17 @@ not pass unchecked uses the flag.
 
 ## How a run behaves
 
-- **Version**: every service gets `COMPOSER_VERSION`.
+- **Version**: `COMPOSER_VERSION` goes only to the services that read it:
+  `web` and `worker` (DjangoLux's System info and agent snapshot; `celery` on
+  older stacks) and the resident agent (`composer-agent`, or `composer-updater`,
+  or the service `COMPOSER_WATCH_SELF_SERVICE` names), which publishes it as
+  `deployer_version`. Every other service (`db`, `redis`, the proxy,
+  `smtp-relay`, `composer-executor`) gets nothing from it, so a Composer upgrade
+  leaves their configuration unchanged and Compose does not recreate them for it.
 - **Runtime override**: the generated Compose override is a private system-temp
   file, not a project-root file, so Composer supports host-owned and read-only
   project mounts without extra Linux capabilities. It names only services the
-  Compose files define: when a file changes during the run (a `check --fix` repair
+  Compose files define and that it adds a value to: when a file changes during the run (a `check --fix` repair
   that drops `celery` or `docker-socket-proxy`), Composer rewrites it before its next
   Compose call.
 - **Service exclusions**: `COMPOSER_EXCLUDE_SERVICES` is a comma/space-separated

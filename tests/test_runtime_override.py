@@ -107,6 +107,73 @@ class RuntimeOverrideTests(unittest.TestCase):
         self.assertEqual(launcher.compose_runtime_override.stat().st_mode & 0o777, 0o600)
         launcher.remove_runtime_compose_override()
 
+    def _override_for(self, version, services):
+        import yaml
+
+        launcher = RuntimeOverrideHarness()
+        launcher.composer_version = version
+        launcher.services = services
+        with tempfile.TemporaryDirectory() as tmpdir:
+            launcher.compose_runtime_override = Path(tmpdir) / "override.yml"
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("COMPOSER_WATCH_SELF_SERVICE", None)
+                self.assertTrue(launcher.sync_runtime_compose_override())
+            return yaml.safe_load(launcher.compose_runtime_override.read_text())["services"]
+
+    def test_a_composer_upgrade_leaves_third_party_services_unchanged(self):
+        stack = [
+            "web", "worker", "smtp-relay", "db", "redis", "caddy",
+            "composer-agent", "composer-executor",
+        ]
+        old = self._override_for("1.12.4", stack)
+        new = self._override_for("1.12.7", stack)
+
+        for service in ("smtp-relay", "db", "redis", "caddy", "composer-executor"):
+            self.assertEqual(old.get(service), new.get(service), service)
+            self.assertNotIn(service, new)
+        for service in ("web", "worker", "composer-agent"):
+            self.assertEqual(new[service]["environment"]["COMPOSER_VERSION"], "1.12.7")
+
+    def test_the_named_resident_service_still_gets_the_version(self):
+        launcher = RuntimeOverrideHarness()
+        launcher.services = ["db", "my-agent"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            launcher.compose_runtime_override = Path(tmpdir) / "override.yml"
+            with patch.dict(os.environ, {"COMPOSER_WATCH_SELF_SERVICE": "my-agent"}):
+                self.assertTrue(launcher.sync_runtime_compose_override())
+            self.assertEqual(
+                launcher.compose_runtime_override.read_text(encoding="utf-8"),
+                'services:\n  my-agent:\n    environment:\n'
+                '      COMPOSER_VERSION: "test-version"\n',
+            )
+
+    def test_an_override_with_nothing_to_add_is_an_empty_mapping(self):
+        import yaml
+
+        self.assertEqual(self._override_for("1.12.7", ["db", "redis"]), {})
+        launcher = RuntimeOverrideHarness()
+        launcher.services = ["db"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            launcher.compose_runtime_override = Path(tmpdir) / "override.yml"
+            self.assertTrue(launcher.sync_runtime_compose_override())
+            self.assertEqual(
+                yaml.safe_load(launcher.compose_runtime_override.read_text()),
+                {"services": {}},
+            )
+
+    def test_dev_mode_still_reaches_every_service(self):
+        import yaml
+
+        launcher = RuntimeOverrideHarness()
+        launcher.services = ["web", "db"]
+        launcher.dev_mode = True
+        with tempfile.TemporaryDirectory() as tmpdir:
+            launcher.compose_runtime_override = Path(tmpdir) / "override.yml"
+            self.assertTrue(launcher.sync_runtime_compose_override())
+            services = yaml.safe_load(launcher.compose_runtime_override.read_text())["services"]
+        self.assertEqual(services["db"]["environment"], {"DEBUG": "True", "DEBUG_STATUS": "True"})
+        self.assertEqual(services["web"]["environment"]["COMPOSER_VERSION"], "test-version")
+
 
 if __name__ == "__main__":
     unittest.main()
