@@ -34,7 +34,10 @@ changelog records which versions each release moves to.
    changes. The release notes are extracted from this exact section.
 2. Set `version` in `release-manifest.json` to the same `X.Y.Z` (no `v` prefix)
    and update its `summary`, `highlights` and `release_url`. The workflow
-   **fails** if the tag and the manifest's version disagree.
+   **fails** if the tag and the manifest's version disagree, and when the notes
+   would not fit DjangoLux's Updates card: a `summary` over 1,000 characters,
+   more than 8 `highlights`, or a highlight over 160 characters
+   (`composer.release_tag`, `notes_errors()`).
 3. **If `start.sh` or `start.ps1` changed in this release**, bump the
    `# composer-wrapper: N` marker in *both* (they share one version), record the
    new sha256s in `wrappers-history.json` — the test suite prints them on
