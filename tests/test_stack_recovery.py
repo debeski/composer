@@ -453,7 +453,8 @@ class DroppedServiceRunTests(_InTempProject):
         launcher, _results, _fixes = self._run()
 
         override = yaml.safe_load(launcher.compose_runtime_override.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(override["services"]), ["composer-agent", "composer-executor", "web", "worker"])
+        # The executor is defined too, but reads nothing the override adds.
+        self.assertEqual(sorted(override["services"]), ["composer-agent", "web", "worker"])
         for call in self.docker.calls:
             if call[:2] == ["docker", "compose"] and call[-1] == "--services":
                 self.assertNotIn(str(launcher.compose_runtime_override), call, "read through the override")

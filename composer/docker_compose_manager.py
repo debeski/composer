@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .constants import (
+    COMPOSER_VERSION_SERVICES,
     DEFAULT_RESIDENT_SERVICE,
     ENV_NAME_RE,
     INHERITED_SECRET_KEYS_ENV,
@@ -316,11 +317,14 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
         resident_service = os.environ.get(
             "COMPOSER_WATCH_SELF_SERVICE", DEFAULT_RESIDENT_SERVICE
         ).strip()
+        version_readers = set(COMPOSER_VERSION_SERVICES) | {resident_service}
         secret_keys = self.resident_secret_keys()
         for service in services:
-            service_env = [
-                f"      COMPOSER_VERSION: {json.dumps(self.composer_version)}",
-            ]
+            service_env = []
+            if service in version_readers:
+                service_env.append(
+                    f"      COMPOSER_VERSION: {json.dumps(self.composer_version)}"
+                )
             if service == resident_service and secret_keys:
                 service_env.append(
                     f"      {INHERITED_SECRET_KEYS_ENV}: "
@@ -337,6 +341,8 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
                 service_env.append(f"      DEBUG_STATUS: {json.dumps('True')}")
             if getattr(self, "skip_config", False):
                 service_env.append('      DLUX_SKIP_CONFIG_IMPORT: "True"')
+            if not service_env:
+                continue
             lines.extend(
                 [
                     f"  {service}:",
@@ -345,6 +351,8 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
                 ]
             )
 
+        if len(lines) == 1:
+            lines = ["services: {}"]
         try:
             self.compose_runtime_override.write_text("\n".join(lines) + "\n", encoding="utf-8")
         except Exception as exc:

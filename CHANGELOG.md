@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A Composer Upgrade No Longer Recreates `db`, `redis` And The Proxy**: the runtime override gave `COMPOSER_VERSION` to every service, so each new Composer version changed every service's configuration, and the first `./start.sh update` after an upgrade recreated `db` and `redis` with the app (a short break, no data lost); a later plain `./start.sh` recreated the proxy. `sync_runtime_compose_override()` now gives it only to the services that read it, `COMPOSER_VERSION_SERVICES` (`web`, `worker`, `celery`, `composer-agent`, `composer-updater`) plus the service `COMPOSER_WATCH_SELF_SERVICE` names, and leaves a service the override adds nothing to out of it (an override with none is `services: {}`). The resident pair's inherited secrets and the dev-mode and `--skip-config` values are unchanged. Applying this release is itself a Composer version change, and it takes the variable away from the other services, so their configuration changes once more: the first start on it recreates them one last time, and later upgrades leave them alone.
+
 ## v1.12.7
 
 - **Stable 1.12.7**: Promote the published and accepted 1.12.7b1: a plain `./start.sh` warns, before `up` and again after "Environment ready", when the image it starts needs a newer stack schema than the stack files have, as `./start.sh update` already did. It never refuses the start. To update: `./start.sh update self`, then `./start.sh agent update`. Accepted on testbed-dlux through the beta channel.

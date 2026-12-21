@@ -48,6 +48,12 @@ PROGRESS_KEYWORDS = (
 VERSION_FILE_NAME = "VERSION"
 DEFAULT_COMPOSER_VERSION = "0.0.0"
 DEFAULT_RESIDENT_SERVICE = "composer-updater"
+# The services that read COMPOSER_VERSION: DjangoLux's web and worker (System
+# info, the agent snapshot; celery is the worker before DjangoLux 1.16) and the
+# resident agent (deployer_version; composer-updater before the pair). Given to
+# any other service, every Composer upgrade would change its config hash and
+# recreate db, redis and the proxy with it.
+COMPOSER_VERSION_SERVICES = ("web", "worker", "celery", "composer-agent", "composer-updater")
 # The privileged Docker-authority role; the network-facing agent holds none.
 EXECUTOR_SERVICE = "composer-executor"
 INHERITED_SECRET_KEYS_ENV = "COMPOSER_INHERITED_SECRET_KEYS"

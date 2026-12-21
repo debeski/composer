@@ -43,6 +43,7 @@
 
 ### Incomplete Tasks:
 - **Priority 1:**
+  - [ ] **`COMPOSER_VERSION` only where it is read** (`1.12/compose_version_scope`, local, from `v1.12.7`; 1.12.8 candidate, also due on `main` for 1.13.0): a Composer upgrade recreated `db`, `redis` and the proxy (Sales CRM deploy, 2026-12-20). Left: owner's yes to push, PR, merge; testbed check; port to `main`.
   - [ ] **1.12.7b1 published + accepted 2026-12-19** (#110 `dede4be`, tag `v1.12.7b1`, run 50449001935, `:beta` = `:v1.12.7b1` `5c3e0f89b15a…`, signed): a plain `./start.sh` runs the stack gate as a warning (`warn_stack_gate`). testbed-dlux PASS; Trivy exit 1 on the same 6 CVEs as 1.12.6, nothing new. **1.12.7 stable prepared** on `1.12/release_1_12_7` (code identical to the beta); left: push, PR, merge and tag `v1.12.7` on the owner's OK, then the stable-channel check. The larger pre-start check is 1.13.0 (`main/.xclude/plans/1-13-pre-start-check.md`).
   - [ ] **1.12.6 stable published 2026-12-19** (#109 `93ca4e7`, tag `v1.12.6`): the update check's wheel leak and its clean-up (`agent-temp-files`), unchanged releases downloaded once, image-only policies offered only from DjangoLux 1.19.0. Left: affected servers run `./start.sh update self`, then `./start.sh check --fix`.
   - [ ] **The image scan fails on 1.12.6, released anyway by the owner's decision (2026-12-19), not assessed**: CVE-2026-97044, -97047, -97048, -97049, -97050, -97053 (HIGH, Go 1.27.4 and `golang.org/x/net`) in `docker-buildx` 0.39.1 and `docker-compose` 5.8.1, the newest plugins; 1.12.5 has them too. Not in `.trivyignore`. Rebuild and rescan once Docker ships new plugins (`docs/RELEASING.md`).
@@ -74,13 +75,12 @@
 - 2026-12-18: `v1.12.6b1` beta channel on testbed-dlux (DjangoLux 1.18.9b3): PASS. `update self` then `check --fix` moved the pair 1.12.5 -> 1.12.6b1 and cleared 3 leftovers; scheduled checks download only a new release, a manual check always; card update by real clicks (`testbeds/dlux/.xclude/1.12.6b1-beta-channel-2026-12-18/report.md`).
 - 2026-12-15: `v1.12.5b1` beta channel on testbed-dlux (DjangoLux 1.18.2): PASS. `agent update` after `update self` moved the pair 1.12.4 -> 1.12.5b1, a second run changed nothing; card update and card repair of a lone older agent by real clicks; `check` 4 known warnings (`testbeds/dlux/.xclude/1.12.5b1-beta-channel-2026-12-15/report.md`).
 - 2026-12-15: `1.12.5` stable candidate: suite 2,182 OK (18 skipped) beside DjangoLux main `296af6d3`; `scaffold_alignment.py` `aligned`; `release_tag v1.12.5` stable/latest (advances `:beta`). The same suite passed on 1.12.5b1.
-- 2026-12-10: `1.12.4` stable (release run green: classify, build-push, sign, github-release, aliases). Candidate: suite 2,175 OK (18 skipped) with DjangoLux `1.18/release_1_18_0` beside it; `release_tag v1.12.4` stable/latest (advances `:beta`); `scaffold_alignment.py` `aligned`. 1.12.4b1 beta channel on testbed-dlux with DjangoLux 1.18.0b1: PASS.
+- 2026-12-21: `1.12/compose_version_scope` (from `v1.12.7`): suite 2,222, all OK but 4 scaffold comparisons that fail the same on untouched 1.12.7, because the sibling `pkg-django-lux/main` is on 1.19 betas. Not tried on a testbed yet.
 - Host Python cannot run the suite (no cryptography/packaging/yaml): use a venv with CI's set (`PyYAML==6.0.3 "packaging>=23.2" "cryptography>=42"`), or run it in the built image with `pip install PyYAML==6.0.3` and `~/Desktop/depy` mounted at `/depy`, so the sibling `pkg-django-lux` comparisons run.
 ### One-line info about last time edited Docs:
 - 2026-12-19: `1.12/plain_start_stack_gate`: `updates.md` (version gate: the plain start); CHANGELOG `## v1.12.7b1`.
 - 2026-12-15: `1.12/agent_update_running_pair`: `updates.md` ("Only when there is something to update"), `commands.md` (`agent update`), `RELEASING.md` (exceptions table); CHANGELOG `## Unreleased`.
-- 2026-11-29: `1.12/image_update_policy`: `updates.md` (five-value table, "Image-only policies and older readers"), `check.md` (question row, `update-policy`), `agent-protocol-v1.md` (`agent-update`); CHANGELOG `## v1.12.0b2`; manifest 1.12.0b2.
-- 2026-12-09: `1.12/social_signin_relay`: `relay.md` (POST/form params, `auth.placement: form`, `response.field_max`, built-in Google/Apple sign-in operations); CHANGELOG `## Unreleased`.
+- 2026-12-21: `1.12/compose_version_scope`: `deploying.md` (How a run behaves: Version, Runtime override); CHANGELOG `## Unreleased`.
 
 ## Part 2: Global
 ### Global Standard Helpers, Shortcuts, Info, etc.:
