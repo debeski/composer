@@ -674,7 +674,7 @@ def _resident_update_status(runtime=None) -> dict:
     being on the latest.
     """
     from . import channel_config, image_pin, registry
-    from .version import read_composer_version
+    from .version import read_composer_version, read_release_manifest
     from .versions import try_parse
 
     current = read_composer_version()
@@ -699,7 +699,39 @@ def _resident_update_status(runtime=None) -> dict:
         "published_version": published,
         "update_available": available,
         "checked": known,
+        "notes": _release_notes(read_release_manifest()),
+        "published_notes": _published_notes(published) if available else {},
     }
+
+
+def _release_notes(manifest) -> dict:
+    """What the Updates card shows of a Composer release: summary, highlights, link."""
+    from .watcher import _release_manifest_from_label
+
+    if not isinstance(manifest, dict):
+        return {}
+    clean = _release_manifest_from_label(json.dumps(manifest)) or {}
+    return {key: clean[key] for key in ("version", "summary", "highlights", "release_url") if key in clean}
+
+
+def _published_notes(version) -> dict:
+    """The notes a published Composer release carries in its image label, or ``{}``.
+
+    Every image since 1.7.0 carries its release manifest as a label, so this is
+    one registry read of that version's own tag. Never raises.
+    """
+    from . import image_pin, registry
+    from .version import RELEASE_MANIFEST_LABEL
+    from .watcher import _release_manifest_from_label
+
+    try:
+        labels = registry.remote_image_labels(f"{image_pin.REPOSITORY}:v{version}") or {}
+        manifest = _release_manifest_from_label(labels.get(RELEASE_MANIFEST_LABEL)) or {}
+    except Exception:
+        return {}
+    if str(manifest.get("version") or "") != str(version):
+        return {}
+    return _release_notes(manifest)
 
 
 def _check_resident(runtime) -> dict:
