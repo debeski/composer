@@ -40,6 +40,7 @@ from .failure_hints import clarify_hook_lines, hook_failures
 from .downgrade_guard import DowngradeGuardMixin
 from .health_monitor import HealthMonitorMixin
 from . import orphan_containers, post_check
+from .pre_check import EXIT_REFUSED, PreCheckMixin
 from .post_start_hooks import PostStartHooksMixin
 from .progress import PullProgress
 from .rendering import RenderingMixin
@@ -232,6 +233,7 @@ class DockerComposeLauncher(
     ConfigMixin,
     SecretsMixin,
     VersionGateMixin,
+    PreCheckMixin,
     DowngradeGuardMixin,
     StatusWriterMixin,
     DockerComposeMixin,
@@ -446,6 +448,14 @@ class DockerComposeLauncher(
         )
         sys.exit(code)
 
+    @staticmethod
+    def note_repository_pin() -> None:
+        """After a pin moved on a server whose stack files come from the repository."""
+        from . import stack_files
+
+        if stack_files.in_repository("."):
+            print(f"⚠ This lasts until the next deploy: {stack_files.NEXT_DEPLOY}.")
+
     def handle_update_self(self, argv):
         from . import image_pin
         from .agent_installer import AgentInstallError
@@ -464,6 +474,8 @@ class DockerComposeLauncher(
                 print(f"✖ Composer was not updated: {exc}", file=sys.stderr)
                 sys.exit(1)
             self.report_pin(resolution, outcome)
+            if self.pin_moved(resolution, outcome):
+                self.note_repository_pin()
             if not self.pin_moved(resolution, outcome):
                 # Before the first pin the deployer image is the channel tag, and
                 # pulling it could move the deployer backwards.
@@ -547,6 +559,7 @@ class DockerComposeLauncher(
             )
         self.report_pin(resolution, outcome)
         if self.pin_moved(resolution, outcome):
+            self.note_repository_pin()
             return True, True, ""
         if self.resident_pair_behind(resolution.pin):
             return True, True, ""
@@ -801,8 +814,7 @@ class DockerComposeLauncher(
             self._leave_out(held, (
                 f"{join(held)} {'was' if one else 'were'} left as {'it is' if one else 'they are'}: "
                 f"{defined[held[0]]} {detail}. Run './start.sh agent update', which verifies the channel's "
-                "release, or 'check --beta' / 'check --stable' to switch on purpose. To run that image on "
-                "purpose, set COMPOSER_SELF_IMAGE to it."
+                "release, or 'check --beta' / 'check --stable' to switch on purpose."
             ))
         self.warn_pair_behind_deployer([name for name in candidates if name not in held], seen, containers)
         return held
@@ -863,6 +875,7 @@ class DockerComposeLauncher(
         self.force_makemigrations = update_args.make_migrations
         self.target_app = update_args.app
         self.post_check_flag = update_args.post_check
+        self.skip_pre_check = update_args.no_pre_check
         self.resolve_active_compose_files()
         self.status_file = (
             update_args.status_file or os.environ.get("COMPOSER_STATUS_FILE") or None
@@ -1352,6 +1365,8 @@ class DockerComposeLauncher(
                     return
                 if argv and argv[0] == "check":
                     sys.exit(self.run_checkup(parse_check_args(argv[1:])))
+                if argv and argv[0] == "pre-check":
+                    sys.exit(self.handle_pre_check(argv[1:]))
                 if argv and argv[0] in {"restart", "-r", "--restart"}:
                     self.configure_restart(argv[1:])
                     pipeline_configured = True
@@ -1394,6 +1409,7 @@ class DockerComposeLauncher(
                     self.purge = args.purge
                     self.assume_yes = args.yes
                     self.post_check_flag = args.post_check
+                    self.skip_pre_check = args.no_pre_check
 
                     # Status reporting + version gate config (env, overridable by flags).
                     self.status_file = args.status_file or os.environ.get("COMPOSER_STATUS_FILE") or None
@@ -1409,6 +1425,7 @@ class DockerComposeLauncher(
                 print(f"✖ {conflict}", file=sys.stderr)
                 sys.exit(2)
             self.resolve_post_check()
+            self.resolve_pre_check()
             self.take_project_lock()
             self.extract_config()
             if self.dev_mode:
@@ -1590,6 +1607,15 @@ class DockerComposeLauncher(
             # `update` ran the stack gate after its pull.
             if not self.update_images:
                 self.warn_stack_gate()
+
+            # Repairs what is safe, and stops on what is certain to fail, while the
+            # running stack is still untouched.
+            go_on, why = self.run_pre_check()
+            if not go_on:
+                self.sections["compose"] = ERROR
+                self.write_status("failed", error=why)
+                self.render(why)
+                sys.exit(EXIT_REFUSED)
 
             # A stack's first start creates the admin account only with ADMIN_PASS.
             self.ask_first_admin()

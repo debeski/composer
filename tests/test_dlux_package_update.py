@@ -7,6 +7,7 @@ reach — and when even that fails, it must say so loudly instead of pretending.
 """
 
 import json
+import shutil
 import os
 import sys
 import unittest
@@ -268,6 +269,70 @@ class RollbackTests(_Base):
 
         self.assertTrue(result.ok)
         self.assertEqual(self.runtime.read_active(), {})
+
+    def _lock_secrets(self, locked=True):
+        self.runtime.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.runtime.state_dir / "secrets-key.json").write_text(json.dumps({
+            "schema_version": 1, "locked_with_dlux_key": locked, "fingerprint": "f" * 32,
+            "first_release": "1.19.0b1",
+        }), encoding="utf-8")
+
+    def test_secrets_locked_with_dlux_key_hold_a_rollback_below_1_19(self):
+        for staged, baked, refused in (
+            (("1.18.10", "1.19.0"), "1.18.9", True), (("1.19.0",), "1.18.10", True),
+            (("1.19.0b1", "1.19.0"), "1.18.9", False), (("1.19.1",), "1.19.0", False), (("1.19.0",), "", False),
+        ):
+            for locked in (True, False):
+                with self.subTest(staged=staged, baked=baked, locked=locked):
+                    self.runtime.active_file.unlink(missing_ok=True)
+                    for version in staged:
+                        if version not in self.runtime.staged_versions():
+                            self._stage(version)
+                    for version in self.runtime.staged_versions():
+                        if version not in staged:
+                            shutil.rmtree(self.runtime.release_path(version))
+                    self.runtime.activate(staged[-1])
+                    self._lock_secrets(locked)
+                    ops, backups = _Ops(), []
+                    result = rollback_package_update(
+                        self.runtime, restart=ops.restart, health_check=ops.health,
+                        before_swap=lambda: backups.append(1) or (True, "backed up"), baked_version=lambda: baked,
+                    )
+                    self.assertEqual(result.ok, not (refused and locked), result.message)
+                    if refused and locked:
+                        self.assertIn("dlux_key revert", result.message)
+                        self.assertEqual((ops.restart_calls, backups), (0, []))
+                        self.assertEqual(self.runtime.read_active()["version"], staged[-1])
+
+    def test_an_update_to_an_older_release_waits_for_the_secrets_too(self):
+        """`dlux update --version 1.18.10` activated it while DLUX_KEY locked the stored secrets."""
+        class NeverAsked:
+            @staticmethod
+            def obtain(*_args, **_kwargs):
+                raise AssertionError("nothing is fetched for a refused release")
+
+        self._stage("1.19.0")
+        self.runtime.activate("1.19.0")
+        self._lock_secrets()
+        ops = _Ops()
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version="1.18.10", source=NeverAsked)
+        self.assertFalse(result.ok)
+        self.assertIn("dlux_key revert", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.read_active()["version"]), (0, "1.19.0"))
+        self._lock_secrets(False)
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version="1.18.10", source=NeverAsked)
+        self.assertIn("nothing is fetched", result.message, "unlocked, it goes on to fetch the release")
+
+    def test_force_rolls_back_over_locked_secrets(self):
+        self._stage("1.18.10")
+        self._stage("1.19.0")
+        self.runtime.activate("1.19.0")
+        self._lock_secrets()
+        ops = _Ops()
+        self.assertTrue(rollback_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, force=True).ok)
 
     def test_on_the_image_release_there_is_nothing_to_roll_back(self):
         """No backup, no restart: the image's release is already the floor."""

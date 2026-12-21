@@ -32,7 +32,7 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import dlux_channel
 from . import dlux_release_source as release_source
-from . import media_migration, worker_migration
+from . import media_migration, send_files, worker_migration
 from .dlux_package_update import image_floor_problem, manifest_floor
 from .versions import try_parse
 
@@ -41,6 +41,7 @@ from .versions import try_parse
 SCHEMA_STEP_FLOORS: Dict[int, Tuple[int, int, int]] = {
     4: tuple(media_migration.MEDIA_ACCESS_FLOOR),
     5: tuple(worker_migration.WORKER_FLOOR),
+    6: tuple(send_files.FLOOR),
 }
 #: The steps ``check --fix`` takes on the DjangoLux of the image the Compose files
 #: name once Docker has it (``worker``, which the deploy then starts). The others

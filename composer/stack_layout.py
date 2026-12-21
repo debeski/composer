@@ -19,7 +19,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import maintenance_migration, media_migration, worker_migration
+from . import maintenance_migration, media_migration, send_files, worker_migration
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -39,7 +39,7 @@ from .stack_schema import (
 )
 
 #: The newest stack schema whose layout this Composer can recognise.
-NEWEST_KNOWN = worker_migration.TARGET_SCHEMA
+NEWEST_KNOWN = send_files.TARGET_SCHEMA
 
 
 def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Optional[int], str]:
@@ -67,7 +67,10 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
         return None, "the proxy has its own /media/ rules, which Composer cannot place in a schema"
     if worker_migration.WORKER not in worker_migration._services(contents):
         return 4, "it has no worker service"
-    return 5, ""
+    sending = send_files.inspect(project_root)
+    if sending[send_files.READY] or sending[send_files.CUSTOM]:
+        return 5, "the app still sends stored files itself instead of the proxy"
+    return 6, ""
 
 
 def _candidates(project_root: Path, compose_files: Sequence[str]) -> List[Path]:

@@ -565,6 +565,22 @@ def migrate(
 ) -> Dict[str, Any]:
     project_root = Path(project_dir).resolve()
     sources, updates = _plan(project_root, compose_files)
+    return apply_proxy_updates(
+        project_root, sources, updates, archive_name="media-migration",
+        environment=environment, command_runner=command_runner,
+    )
+
+
+def apply_proxy_updates(
+    project_root: Path,
+    sources: Sequence[Path],
+    updates: Mapping[Path, str],
+    *,
+    archive_name: str,
+    environment: Mapping[str, str] | None = None,
+    command_runner=subprocess.run,
+) -> Dict[str, Any]:
+    """Write a proxy rewrite: validated in the proxy's own image, the originals archived, the proxy recreated."""
     result: Dict[str, Any] = {
         "applied": False,
         "files": sorted(str(path.relative_to(project_root)) for path in updates),
@@ -597,7 +613,7 @@ def migrate(
 
     archive = _archive_root(project_root)
     result["backup_root"] = str(archive)
-    write_updates(project_root, updates, archive / "media-migration")
+    write_updates(project_root, updates, archive / archive_name)
 
     running = _running_services(command_runner, project_root, sources, environment)
     services = model.get("services") if isinstance(model.get("services"), dict) else {}

@@ -219,7 +219,7 @@ class CheckTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "caddy"]
         outcome = {"files": [".proxy/Caddyfile"], "recreated": ["caddy"], "backup_root": "/x"}
-        with patch.object(launcher, "_running_dlux_version", side_effect=AssertionError("not needed")), \
+        with patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
                 patch("composer.media_migration.migrate", return_value=outcome) as migrate:
             fixes = self._fix(launcher)
         migrate.assert_called_once()

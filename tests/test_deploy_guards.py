@@ -302,6 +302,48 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
         self.assertEqual(verdict, (True, "1.17.0b2"))
 
 
+class LockedSecretsTests(GuardHarness, unittest.TestCase):
+    """An image whose DjangoLux cannot open the stored secrets: smtp-relay runs the image's, whatever the volume has."""
+
+    LOCKED = {"locked": True, "fingerprint": "f" * 32, "first_release": "1.19.0b1"}
+
+    def verdict(self, baked, locked=True, force=False):
+        self.images[TARGET] = _labels("9.9.9", baked)
+        self.launcher.force = force
+        self.launcher.runtime_state = lambda volume: {
+            "active": "1.19.0", "secrets_key": {**self.LOCKED, "locked": locked}}
+        return self.launcher.downgrade_guard()
+
+    def test_only_an_image_older_than_the_lock_is_refused(self):
+        ok, message = self.verdict("1.18.10")
+        self.assertFalse(ok)
+        self.assertIn("dlux_key revert", message)
+        self.assertNotIn("dlux_key revert", self.verdict("1.18.10", locked=False)[1])
+        for baked in ("1.19.0b1", "1.19.0"):
+            self.assertNotIn("dlux_key revert", self.verdict(baked)[1])
+        ok, message = self.verdict("1.18.10", force=True)
+        self.assertTrue(ok)
+        self.assertIn("--force", message)
+
+    def test_the_volume_script_reads_what_djangolux_publishes(self):
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root) / "state"
+            state.mkdir()
+            published = {"schema_version": 1, "locked_with_dlux_key": True, "fingerprint": "abc",
+                         "first_release": "1.19.0b1"}
+            for text, expected in ((json.dumps(published), {"locked": True, "fingerprint": "abc",
+                                                            "first_release": "1.19.0b1"}), ("{broken", {}), ("[]", {})):
+                (state / "secrets-key.json").write_text(text, encoding="utf-8")
+                out = subprocess.run([sys.executable, "-c", downgrade_guard.RUNTIME_STATE_SCRIPT, root],
+                                     capture_output=True, text=True, check=True).stdout
+                payload = json.loads(out.strip().splitlines()[-1])
+                self.assertEqual(downgrade_guard.dlux_key_env.read_state(payload.get("secrets_key")), expected)
+
+
 class ActiveRuntimeReleaseTests(GuardHarness, unittest.TestCase):
     """C4 (1.17.4 stable-channel check): the release that runs is the active one, not the baked one.
 

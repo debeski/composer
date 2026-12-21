@@ -18,6 +18,7 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them ([after the repairs](#after-the-repairs)) |
 | `--deep` | also relay the app-level doctor ([`deep`](#deep)), and walk every entry for [`app-permissions`](#app-permissions) |
 | `--deep-service`, `--deep-command` | where and what `--deep` runs (default `web`, `python manage.py dlux_doctor`) |
+| `--files [FOLDER]`, `--dlux VERSION` | judge the files in FOLDER by their text alone ([below](#judging-files-alone)) |
 | `--json` | print `{"results": [...], "fixes": [...]}` |
 | `--beta`, `--stable` | switch Composer's own channel before checking ([channels](updates.md#channels)) |
 | `-f FILE`, `-d` | select the Compose files, as for every command |
@@ -25,6 +26,29 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 Each finding's advice names the commands as the wrapper runs them (`./start.sh check --fix`,
 `./start.sh agent update`); on Windows run them with `.\start.ps1`, and natively with
 `python -m composer`.
+
+## Judging files alone
+
+```bash
+python -m composer check --files deploy
+```
+
+`--files` reads the stack files in a folder (default: the current one) and nothing else: no
+Docker, no secrets file, no running stack. It is for a pipeline that ships those files, as
+a job on the merge request. The job needs Composer's image or its source; nothing else is
+fetched.
+
+| Finding | FAIL | WARN |
+| --- | --- | --- |
+| `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
+| `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
+| `stored-files` | `/media/` is served to everyone | a protective header is missing |
+| `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
+| `wrapper:*`, `line-endings`, `stack-files` | | as in `check` |
+
+The project's DjangoLux is read from `requirements.txt` or `pyproject.toml` in the folder
+or the one above it; `--dlux 1.19.0` names it otherwise. Without one, the schema is named
+and not compared. `--fix`, `--deep` and the channel flags are refused with it, exit `2`.
 
 ## Output and exit code
 
@@ -115,7 +139,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    repairs, every check a repair can change is checked again, whatever it reported
    before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
@@ -197,6 +221,7 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | How do users reach this server? | [`front-proxy`](#front-proxy) is a WARN because `DLUX_FRONT_PROXY` is unset, and the stack is generated (or `--fix` makes it so) | `1` a front proxy: its addresses or CIDR ranges, space-separated, checked as Caddy would; `2` directly: empty (Caddy trusts no proxy); `3` (default) keep trusting every private network: `private_ranges` |
 | Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.19.0+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name (a list in any order, case or spacing); the default is the policy in force (`all` when unset) |
 | A password for the first admin account? | [`admin-pass`](#admin-pass) is a WARN (`ADMIN_PASS` empty or `admin`) | the password, typed twice and not shown, at least 8 characters; Enter skips. It is written to the secrets file through a new `0600` file renamed over it, and never shown in the plan, the fixes or the summary |
+| This stack has no `DLUX_KEY` yet. Create one? | [`dlux-key`](#dlux-key) is a WARN because the key is missing, on DjangoLux 1.19.0 or later | `1` (default) creates a random key, writes it to the secrets file and shows it once; `2` takes a key you have (this stack's own, or that of the server whose backup you will restore), typed and not shown; `s` skips. Never asked when the stored secrets are already locked with a key that is gone |
 | Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
 An answer that sets a value adds it to the plan: the confirmation lists the line, and
@@ -582,6 +607,29 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   [stored files](proxy.md#stored-files) and
   [how stored files are served](proxy.md#how-stored-files-are-served).
 
+#### `send-files`
+
+- **Checks:** that the proxy sends the stored files DjangoLux approves (documents,
+  backups, finished reports). Otherwise the app sends them itself, and each download
+  holds one of its few threads until it ends. Not shown before DjangoLux 1.19, or
+  without a proxy file.
+- **OK** both proxy files carry the route. **WARN** one does not; the message names it.
+- **Fix:** `check --fix`. For a proxy file with its own route to the app, copy the route
+  from a fresh `python -m dlux startproject`, run `./start.sh restart caddy` (or
+  `nginx`), then `check --fix` for the stamps.
+- **`--fix`:** rewrites the generated route, recreates the proxy and brings a schema 5
+  stack to 6. Waits for DjangoLux 1.19. Details:
+  [downloads](proxy.md#downloads-sent-by-the-proxy).
+
+#### `stack-files`
+
+- **Checks:** who owns the stack files, from `.composer-files`. No finding without the
+  file: the server owns them.
+- **OK** it says `repository`. **WARN** it says something else (the server then counts as
+  the owner), or, with `--fix`, the repairs left for the repository.
+- **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
+  Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
+
 #### `fetch-metadata`
 
 - **Checks:** that each proxy file present carries DjangoLux's `cross_site_request`
@@ -591,6 +639,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Fix:** copy the block from DjangoLux's `docs/deployment-configuration.md`, then
   `./start.sh restart caddy` (or `nginx`).
 - **`--fix`:** nothing. Details: [Fetch Metadata](proxy.md#cross-site-requests-fetch-metadata).
+
+#### `https`
+
+- **Checks:** that Caddy does what `CADDY_HTTPS` (`on`, `internal`) and `CADDY_BIND` in the
+  secrets file ask for. No finding while neither is set.
+- **OK** it does. **WARN** the Compose file or Caddyfile lacks the lines, Composer does not
+  recognise them, or `BASE_URL` is not an https address. **FAIL** a value Caddy or Compose
+  cannot use: a wrong word, quotes, or HTTPS without a hostname in `CADDY_SITE_ADDRESS`.
+- **Fix:** `check --fix`, or correct the value the message names.
+- **`--fix`:** adds the bind address to Caddy's ports, and with HTTPS port 443, the three
+  variables, `.proxy/sites/` and the certificate switch, then recreates `caddy`. It fails,
+  with the originals archived, when another program holds the port. Only the generated
+  caddy service and global block are rewritten. Details:
+  [HTTPS ended by Caddy](proxy.md#https-ended-by-caddy).
 
 #### `front-proxy`
 
@@ -665,6 +727,44 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   asks for the policy when the secrets file does not set one
   ([questions](#questions-at-a-terminal)). Details:
   [what the application may request](updates.md#what-the-application-may-request).
+
+#### `dlux-key`
+
+- **Checks:** on DjangoLux 1.19.0 or later, whether the secrets file or the environment
+  sets `DLUX_KEY`, whether it is the key the stored secrets were locked with, and
+  whether every service that receives `DJANGO_SECRET_KEY` (`web`, `worker`,
+  `smtp-relay`) receives it. DjangoLux locks its stored secrets and the server-key
+  backups with it. What locks them is read from `state/secrets-key.json` on the runtime
+  volume, which holds a one-way fingerprint, never the key. No finding on an older
+  DjangoLux.
+- **OK** set and passed on. **WARN** missing, shorter than 32 characters, or not passed
+  to a service. **FAIL** the stored secrets are locked with a `DLUX_KEY` that is missing
+  or another one: two-factor sign-in, mail and those backups cannot be opened.
+- **Fix:** after a FAIL, put the key this stack had back in the secrets file and run
+  `./start.sh`. A new key does not open them, so Composer creates none.
+- **`--fix`:** adds `DLUX_KEY: ${DLUX_KEY:-}` beside `DJANGO_SECRET_KEY` in the services
+  that lack it, archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and
+  recreates those services. At a terminal it also asks for the key
+  ([questions](#questions-at-a-terminal)). A created key is shown once, on that terminal
+  only: it is in no message, report or log. An Operations panel apply creates none.
+- A new key changes nothing by itself: DjangoLux keeps locking with the earlier key
+  until `./start.sh run -m web dlux_key relock` has run.
+
+#### `signin-env`
+
+- **Checks:** on DjangoLux 1.19.0 or later, whether the `DLUX_SIGNIN_*` values the
+  secrets file sets (Google and Apple sign-in) reach `web` and `worker`, and whether
+  Apple's key file, `DLUX_SIGNIN_APPLE_KEY_FILE`, is there and mounted. No finding while
+  none is set: the values are then in System Settings.
+- **OK** they arrive. **WARN** a variable is not passed on, the key file is missing, or
+  it is not mounted: that sign-in does not work.
+- **`--fix`:** adds the six variables beside `DLUX_KEY` in `web` and `worker`, and for a
+  key path in `/etc/dlux/` mounts the file of the same name from `.secrets/`, read-only.
+  It mounts only a file that is there, because Docker makes a folder in the place of a
+  missing one. The original is archived under
+  `.xclude/composer-check/<UTC>/signin-env/`, and only those two services are recreated.
+  The app's user gets read access to the key file in the same run
+  ([`app-permissions`](#app-permissions)). No value is shown.
 
 #### `admin-pass`
 
@@ -785,6 +885,18 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   unmet need.
 - **Fix:** deploy a project image on the DjangoLux named, or put back the stack files
   that match this image (the originals are under `.xclude/composer-check/`).
+- **`--fix`:** nothing.
+
+#### `django-security`
+
+- **Checks:** the Django in the project image against a list built into Composer: the
+  first patch release of each supported series with every security fix published up to
+  the date the message names. No outbound call. Nothing is said when the version cannot
+  be read, and a series newer than the list is taken as current.
+- **OK** every known fix. **WARN** the image lacks some, or its series no longer gets
+  security fixes.
+- **Fix:** rebuild the project image with the Django named, then deploy it. An inline
+  DjangoLux update does not change Django.
 - **`--fix`:** nothing.
 
 #### `scaffold-drift`

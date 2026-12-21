@@ -24,6 +24,7 @@ where they make sense, to the commands below.
 | `--post-check` | Once the deploy is healthy, run `check` and change nothing: a FAIL makes the run exit `3`. Overrides `COMPOSER_POST_CHECK`. [Post-deploy check](deploying.md#post-deploy-check). |
 | `--post-check-fix` | Once the deploy is healthy, run `check --fix -y` (it can rewrite stack files and recreate services); a FAIL left after it makes the run exit `3`. |
 | `--no-post-check` | Run no post-deploy check, whatever `COMPOSER_POST_CHECK` says. |
+| `--no-pre-check` | Start without the [check before a start](deploying.md#the-check-before-a-start), whatever `COMPOSER_PRE_CHECK` says. |
 | `--down` | Stop everything (see [`stop`](#stop)). |
 | `-v`, `--volumes` | With `--down`: remove volumes too. Confirmation required. |
 | `-p`, `--purge` | With `--down`: also remove built untagged images, volumes, networks, orphans, and dangling build cache. Confirmation required. |
@@ -136,6 +137,14 @@ the services the repairs drop and recreates the running services they change
 (`--no-recreate` leaves that to `./start.sh`). Reference, with every finding:
 [`composer check`](check.md). A deploy can run it for you once it is healthy:
 [post-deploy check](deploying.md#post-deploy-check).
+
+### `pre-check`
+
+`composer pre-check [-f FILE]`
+
+Says what the next start would repair first, warn about or refuse, and changes nothing.
+Exit `2` when a start would be refused. See
+[the check before a start](deploying.md#the-check-before-a-start).
 
 ### `app-permissions revert`
 

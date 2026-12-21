@@ -29,7 +29,9 @@ from composer.launcher import DockerComposeLauncher
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCHEMA_4 = FIXTURES / "schema-4"
-DLUX_MAIN = Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
+DLUX_MAIN = Path(
+    os.environ.get("DLUX_CHECKOUT") or Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
+)
 
 
 class _Lazy:
@@ -161,7 +163,7 @@ class StampRepairTests(_Project):
 
     def test_the_layout_decides(self):
         compose = self.schema_5_project(header=5, env="3")
-        self.assertEqual(stack_layout.layout_schema(self.root, ["compose.yml"]), (5, ""))
+        self.assertEqual(stack_layout.layout_schema(self.root, ["compose.yml"])[0], 5)
         updates, notes, schema = stack_layout.plan_repair(self.root, ["compose.yml"])
         self.assertEqual(schema, 5)
         self.assertEqual(stack_schema.read_stamps(updates[compose.resolve()]), [5, 5])
@@ -176,10 +178,10 @@ class StampRepairTests(_Project):
         self.assertEqual(stack_schema.read_stamps(updates[compose.resolve()]), [4, 4])
 
     def test_a_stamp_newer_than_this_composer_knows_is_left_alone(self):
-        self.schema_5_project(header=6, env="5")
+        self.schema_5_project(header=7, env="5")
         updates, notes, _schema = stack_layout.plan_repair(self.root, ["compose.yml"])
         self.assertEqual(updates, {})
-        self.assertIn("newer than 5", notes[0])
+        self.assertIn("newer than 6", notes[0])
 
     def test_repair_validates_archives_and_writes(self):
         compose = self.schema_5_project(header=5, env="3")

@@ -220,13 +220,21 @@ def _dry_run_repairs(launcher, args, results=None):
     repairs.extend(_front_proxy_repair(launcher))
     repairs.extend(_relay_env_repair(launcher))
     repairs.extend(_update_policy_repair(launcher))
+    repairs.extend(_dlux_key_repair(launcher))
+    repairs.extend(_signin_env_repair(launcher))
+    repairs.extend(_https_repair(launcher))
     repairs.extend(_admin_pass_repair(launcher))
     repairs.extend(_celery_env_repair(launcher))
     repairs.extend(_redis_repairs(launcher, results))
     repairs.extend(_worker_repair(launcher))
     repairs.extend(_celery_repair(launcher))
+    repairs.extend(_send_files_repair(launcher))
     repairs.extend(_stamp_repair(launcher))
     repairs.extend(_composer_pin_repair(launcher))
+    from . import stack_files
+
+    if stack_files.in_repository("."):
+        repairs = [stack_files.for_the_repository(repair) for repair in repairs]
     repairs.extend(_stack_owner_repair(launcher))
     repairs.extend(_lifecycle_repairs(launcher, args, results))
     return repairs, compose_digest(launcher)
@@ -257,6 +265,27 @@ def _maintenance_repair(launcher):
         return []
     return [{
         "name": "maintenance-page",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
+    }]
+
+
+def _send_files_repair(launcher):
+    """The stack schema 6 proxy route, which `check --fix` adds once the stack is on DjangoLux 1.19."""
+    from . import send_files
+
+    on_dlux = getattr(launcher, "_stack_on_dlux", None)
+    try:
+        outcome = send_files.preview(".", launcher._maintenance_compose_files())
+        if outcome["files"] and (on_dlux is None or not on_dlux(send_files.FLOOR)):
+            return []
+    except Exception as exc:
+        return [{"name": "send-files", "files": [], "diff": "", "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "send-files",
         "files": outcome["files"],
         "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
         "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
@@ -319,6 +348,67 @@ def _update_policy_repair(launcher):
         "note": redact_text(outcome["note"])[:MAX_MESSAGE_CHARS],
     }]
 
+
+
+def _dlux_key_repair(launcher):
+    """DLUX_KEY passed beside DJANGO_SECRET_KEY, which `check --fix` does. A key is only created at a terminal."""
+    from . import dlux_key_env
+
+    try:
+        outcome = dlux_key_env.preview(".", launcher._maintenance_compose_files())
+        # The version asks Docker, so only when there is a line to add.
+        if not outcome["files"] or not launcher._stack_on_dlux(dlux_key_env.FLOOR):
+            return []
+    except Exception as exc:
+        return [{"name": "dlux-key", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "dlux-key",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "DLUX_KEY is passed beside DJANGO_SECRET_KEY. The key itself is created only by './start.sh check "
+                "--fix' at a terminal on the server, which shows it once.",
+    }]
+
+
+def _signin_env_repair(launcher):
+    """The Google and Apple sign-in values passed to web and worker, which `check --fix` does."""
+    from . import signin_env
+
+    try:
+        outcome = signin_env.preview(
+            ".", launcher._maintenance_compose_files(), launcher._compose_env_with_secrets())
+        if not outcome["files"] or not launcher._stack_on_dlux(signin_env.FLOOR):
+            return []
+    except Exception as exc:
+        return [{"name": "signin-env", "files": [], "diff": "",
+                 "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    return [{
+        "name": "signin-env",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "The sign-in values in the secrets file are passed to web and worker.",
+    }]
+
+
+def _https_repair(launcher):
+    """Caddy set up for CADDY_HTTPS and CADDY_BIND, which `check --fix` does."""
+    from . import edge
+
+    try:
+        outcome = edge.inspect(".", launcher._maintenance_compose_files(), launcher._compose_env_with_secrets())
+    except Exception as exc:
+        return [{"name": "https", "files": [], "diff": "", "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
+    if not outcome["files"]:
+        return []
+    return [{
+        "name": "https",
+        "files": outcome["files"],
+        "diff": redact_text(outcome["diff"])[:MAX_DIFF_CHARS],
+        "note": "Caddy serves what CADDY_HTTPS and CADDY_BIND in the secrets file ask for.",
+    }]
 
 
 def _admin_pass_repair(launcher):
