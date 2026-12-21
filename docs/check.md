@@ -752,13 +752,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 #### `signin-env`
 
-- **Checks:** on DjangoLux 1.19.0 or later, whether the `DLUX_SIGNIN_*` values the
-  secrets file sets (Google and Apple sign-in) reach `web` and `worker`, and whether
-  Apple's key file, `DLUX_SIGNIN_APPLE_KEY_FILE`, is there and mounted. No finding while
-  none is set: the values are then in System Settings.
+- **Checks:** on DjangoLux 1.19.0 or later, whether the `DLUX_GOOGLE_*` and
+  `DLUX_APPLE_*` values the secrets file sets (Google and Apple sign-in) reach `web`
+  and `worker`, and whether Apple's key file, `DLUX_APPLE_KEY_FILE`, is there and
+  mounted. No finding while none is set: the values are then in System Settings.
 - **OK** they arrive. **WARN** a variable is not passed on, the key file is missing, or
-  it is not mounted: that sign-in does not work.
-- **`--fix`:** adds the six variables beside `DLUX_KEY` in `web` and `worker`, and for a
+  it is not mounted: that sign-in does not work. **WARN** too for a `DLUX_SIGNIN_*`
+  name of the first 1.19 betas, which nothing reads, with the name to rename it to.
+- **`--fix`:** adds the six variables beside `DLUX_KEY` in `web` and `worker`, renames
+  the beta names there, and for a
   key path in `/etc/dlux/` mounts the file of the same name from `.secrets/`, read-only.
   It mounts only a file that is there, because Docker makes a folder in the place of a
   missing one. The original is archived under

@@ -1,4 +1,4 @@
-"""``DLUX_SIGNIN_*``: passed to web and worker only, Apple's key mounted only when it is there."""
+"""``DLUX_GOOGLE_*``, ``DLUX_APPLE_*``: passed to web and worker only, Apple's key mounted only when it is there."""
 
 import json
 import os
@@ -15,7 +15,7 @@ from tests.test_check_round2 import SCHEMA_4, _in, _Project
 
 COMPOSE = dlux_key_env.transform(wm.migrate_compose((SCHEMA_4 / "compose.yml").read_text(encoding="utf-8")))
 MOUNT = "- ./.secrets/signin-apple.p8:/etc/dlux/signin-apple.p8:ro"
-GOOGLE = {"DLUX_SIGNIN_GOOGLE_CLIENT_ID": "id", "DLUX_SIGNIN_GOOGLE_CLIENT_SECRET": "GOCSPX-secret"}
+GOOGLE = {"DLUX_GOOGLE_ID": "id", "DLUX_GOOGLE_SECRET": "GOCSPX-secret"}
 APPLE = {signin_env.KEY_FILE: signin_env.EXAMPLE}
 
 
@@ -23,10 +23,11 @@ class TransformTests(unittest.TestCase):
     def test_only_web_and_worker_gain_the_six_lines(self):
         text, changed = signin_env._apply(COMPOSE)
         self.assertEqual(changed, ["web", "worker"])
-        added = [line for line in text.splitlines() if "DLUX_SIGNIN_" in line]
+        ours = ("DLUX_GOOGLE_", "DLUX_APPLE_")
+        added = [line for line in text.splitlines() if any(prefix in line for prefix in ours)]
         self.assertEqual(len(added), 12)
-        self.assertEqual("\n".join(line for line in text.splitlines() if "DLUX_SIGNIN_" not in line) + "\n", COMPOSE)
-        self.assertIn("DLUX_KEY: ${DLUX_KEY:-}\n      DLUX_SIGNIN_GOOGLE_CLIENT_ID: ${DLUX_SIGNIN_GOOGLE_CLIENT_ID:-}", text)
+        self.assertEqual("\n".join(line for line in text.splitlines() if not any(p in line for p in ours)) + "\n", COMPOSE)
+        self.assertIn("DLUX_KEY: ${DLUX_KEY:-}\n      DLUX_GOOGLE_ID: ${DLUX_GOOGLE_ID:-}", text)
         self.assertEqual(signin_env._apply(text), (text, []))
 
     def test_the_key_is_mounted_once_after_the_last_entry(self):
@@ -94,8 +95,23 @@ class StackTests(_Project):
         with _in(self.root):
             return self.launcher._check_signin_env()
 
+    def test_the_beta_names_are_renamed_in_the_stack_and_named_in_the_secrets_file(self):
+        # What the 1.13.0b1/b2 repair wrote: the six lines in web and worker, under the beta names.
+        released = signin_env._apply(COMPOSE)[0]
+        beta = released
+        for old, new in signin_env.RENAMED.items():
+            beta = beta.replace(new, old)
+        text, changed = signin_env._apply(beta)
+        self.assertEqual(changed, ["web", "worker"])
+        self.assertNotIn("DLUX_SIGNIN_", text)
+        self.assertEqual(text, released, "renamed, and nothing doubled")
+        result = self.check_with({"DLUX_SIGNIN_GOOGLE_CLIENT_SECRET": "GOCSPX-old"})
+        self.assertEqual(result["level"], WARN)
+        self.assertIn("DLUX_SIGNIN_GOOGLE_CLIENT_SECRET to DLUX_GOOGLE_SECRET", result["fix"])
+        self.assertNotIn("GOCSPX", json.dumps(result))
+
     def test_nothing_is_said_or_changed_while_none_is_set(self):
-        self.assertIsNone(self.check_with({"DLUX_SIGNIN_GOOGLE_CLIENT_ID": ""}))
+        self.assertIsNone(self.check_with({"DLUX_GOOGLE_ID": ""}))
         self.assertEqual(signin_env.preview(self.root, ["compose.yml"], {})["files"], [])
         self.on_1_19 = False
         self.assertIsNone(self.check_with(GOOGLE))

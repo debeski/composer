@@ -462,8 +462,13 @@ class ComposeValidationTests(unittest.TestCase):
 
 
 def _schema_5_scaffold():
-    """DjangoLux's project scaffold at stack schema 5, when a checkout is alongside."""
-    for template in sorted(DLUX_CHECKOUTS.glob("*/dlux/scaffold/templates/project/compose.yml.tmpl")):
+    """DjangoLux's project scaffold at stack schema 5: DLUX_CHECKOUT's, else the first checkout alongside."""
+    named = os.environ.get("DLUX_CHECKOUT")
+    templates = [Path(named) / "dlux/scaffold/templates/project/compose.yml.tmpl"] if named else []
+    templates += sorted(DLUX_CHECKOUTS.glob("*/dlux/scaffold/templates/project/compose.yml.tmpl"))
+    for template in templates:
+        if not template.is_file():
+            continue
         if "dlux_worker" in template.read_text(encoding="utf-8"):
             return template.parent
     return None
