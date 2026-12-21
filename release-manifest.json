@@ -5,7 +5,7 @@
   "highlights": [
     "A Composer upgrade leaves db, redis and the proxy running. The first start on this release recreates them one last time.",
     "The agent check reports the notes of the running Composer and of an offered update, for DjangoLux 1.19's Updates card.",
-    "Google and Apple sign-in variables are DLUX_GOOGLE_* and DLUX_APPLE_*. check names a DLUX_SIGNIN_* name left in the secrets file; check --fix renames them in compose.yml.",
+    "Sign-in variables are DLUX_GOOGLE_* and DLUX_APPLE_*; check --fix renames old DLUX_SIGNIN_* lines in compose.yml and check names any left in the secrets file.",
     "The vulnerable-Django list was read again on 21 December 2026: nothing new since 2 December.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server.",
     "No wrapper change (wrapper 8)."

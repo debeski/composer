@@ -28,6 +28,28 @@ class ReleaseTagError(RuntimeError):
     """The tag cannot be published as written."""
 
 
+#: What DjangoLux's Updates card shows of a release's notes
+#: (``dlux/updater/manifest.py``): more is cut, mid-word.
+SUMMARY_LIMIT = 1000
+HIGHLIGHTS_LIMIT = 8
+HIGHLIGHT_LENGTH = 160
+
+
+def notes_errors(manifest) -> list:
+    """Why the Updates card would not show these notes whole, or ``[]``."""
+    errors = []
+    if len(str(manifest.get("summary") or "")) > SUMMARY_LIMIT:
+        errors.append(f"The summary is longer than the {SUMMARY_LIMIT} characters the Updates card shows.")
+    highlights = manifest.get("highlights") or []
+    if len(highlights) > HIGHLIGHTS_LIMIT:
+        errors.append(f"There are {len(highlights)} highlights; the Updates card shows {HIGHLIGHTS_LIMIT}.")
+    for item in highlights:
+        text = str(item or "").strip()
+        if len(text) > HIGHLIGHT_LENGTH:
+            errors.append(f"A highlight is {len(text)} characters; the Updates card cuts it at {HIGHLIGHT_LENGTH}: {text[:60]!r}...")
+    return errors
+
+
 def classify_tag(tag, *, version_file_value="") -> dict:
     raw = str(tag or "").strip()
     if not raw.startswith("v"):
@@ -242,6 +264,12 @@ def main(argv=None) -> int:
     except (OSError, ValueError, AttributeError) as exc:
         print(f"::error::Could not read the version from {args.version_file}: {exc}", file=sys.stderr)
         return 1
+    if args.version_file.endswith(".json"):
+        errors = notes_errors(json.loads(Path(args.version_file).read_text(encoding="utf-8")))
+        if errors:
+            for error in errors:
+                print(f"::error::{error}", file=sys.stderr)
+            return 1
     try:
         decision = classify_tag(args.tag, version_file_value=declared)
     except ReleaseTagError as exc:
