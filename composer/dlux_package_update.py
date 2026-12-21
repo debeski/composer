@@ -105,6 +105,47 @@ def manifest_floor(manifest) -> str:
     return str(floor or manifest.get("image_baseline") or "").strip()
 
 
+def _shadowed_by_image(version, current, target_version, baked_version, step, steps):
+    """The result for a release the image's own copy would keep shadowing, or None.
+
+    DjangoLux's supervisor runs a volume release only when it is strictly newer
+    than the copy baked into the project image (`resolve_release`), so staging
+    one at or below it would report success for a release that never runs.
+    """
+    if baked_version is None:
+        return None
+    step("image-version", "Reading the DjangoLux version baked into the image")
+    baked = str(baked_version() or "").strip()
+    if not baked or version_sort_key(version) > version_sort_key(baked):
+        return None
+    if version_sort_key(version) == version_sort_key(baked) and current.get("source") != "volume":
+        steps.append("already-active")
+        return PackageUpdateResult(
+            ok=True, version=baked, previous_version=baked,
+            message=f"DjangoLux {baked} is already the active release (baked into the project image).",
+            steps=steps,
+        )
+    if not target_version:
+        steps.append("image-is-newer")
+        return PackageUpdateResult(
+            ok=True, version=current.get("version", "") or baked, previous_version=current.get("version", ""),
+            message=(f"The project image bakes DjangoLux {baked}, which is not older than {version}. "
+                     "Nothing was changed."),
+            steps=steps,
+        )
+    steps.append("refused")
+    if version_sort_key(version) == version_sort_key(baked):
+        way = f"Run 'dlux rollback --version {version}' to go back to the image's release."
+    else:
+        way = f"To run {version}, deploy a project image that bakes {version} or older first."
+    return PackageUpdateResult(
+        ok=False, version=str(version), previous_version=current.get("version", ""), steps=steps,
+        message=(f"DjangoLux {version} would never run: the project image bakes {baked}, and a "
+                 f"staged release runs only when it is newer than the image's. {way} "
+                 "Nothing was changed."),
+    )
+
+
 def image_floor_problem(version, floor, baked) -> str:
     """Why an image baking ``baked`` cannot run release ``version``, or ''.
 
@@ -229,8 +270,10 @@ def apply_package_update(
     healthy, its quarantine record is set aside (kept, renamed).
 
     ``baked_version`` (``() -> str``, '' when unknown) reads the DjangoLux baked
-    into the project image. It is asked only when the release declares an image
-    floor, and a release the image is below is refused before the backup.
+    into the project image. A release at or below it is not staged, since the
+    supervisor would keep running the image's copy: a named one is refused, an
+    unpinned one reports that nothing changed. A release whose image floor the
+    image is below is refused too, before the backup.
 
     The release already active is reported without unpacking it, and an
     unpacked copy that is not staged is removed on every way out.
@@ -307,6 +350,11 @@ def apply_package_update(
     if early:
         _discard(unpacked)
         return early
+
+    shadowed = _shadowed_by_image(candidate.version, current, target_version, baked_version, step, steps)
+    if shadowed:
+        _discard(unpacked)
+        return shadowed
 
     if runtime.quarantined_reason(candidate.version) is not None:
         say(f"Retrying DjangoLux {candidate.version}, quarantined by an earlier failed update")

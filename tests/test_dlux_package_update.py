@@ -85,6 +85,59 @@ class _Base(unittest.TestCase):
         self.runtime.stage_release(version, unpacked)
 
 
+class ReleasesTheImageShadowsTests(_Base):
+    """`dlux update --version 1.19.0b2` on an image baking 1.19.0b3 said "1.19.0b2 is
+    active" while the image's 1.19.0b3 kept running."""
+
+    def _apply(self, version, baked, active=None):
+        if active:
+            self.runtime.write_active(active[0], source=active[1])
+        ops = _Ops()
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version=version,
+            source=self.source, baked_version=lambda: baked,
+        )
+        return result, ops
+
+    def test_a_named_release_below_the_image_is_refused(self):
+        result, ops = self._apply("1.19.0b2", "1.19.0b3", active=("1.19.0b3", "image"))
+        self.assertFalse(result.ok)
+        self.assertIn("would never run", result.message)
+        self.assertIn("deploy a project image that bakes 1.19.0b2 or older", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.staged_versions()), (0, []))
+        self.assertEqual(self.runtime.read_active()["source"], "image")
+
+    def test_the_image_release_named_while_a_newer_one_runs_points_to_rollback(self):
+        self._stage("1.19.0b4")
+        self.runtime.activate("1.19.0b4")
+        result, ops = self._apply("1.19.0b3", "1.19.0b3")
+        self.assertFalse(result.ok)
+        self.assertIn("dlux rollback --version 1.19.0b3", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.read_active()["version"]), (0, "1.19.0b4"))
+
+    def test_the_image_release_named_on_the_image_is_already_active(self):
+        result, ops = self._apply("1.19.0b3", "1.19.0b3", active=("1.19.0b3", "image"))
+        self.assertTrue(result.ok)
+        self.assertIn("already the active release", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.staged_versions()), (0, []))
+
+    def test_an_unpinned_update_older_than_the_image_changes_nothing(self):
+        ops = _Ops()
+        result = apply_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health,
+            source=self.source, baked_version=lambda: "1.9.0",
+        )
+        self.assertTrue(result.ok)
+        self.assertIn("Nothing was changed", result.message)
+        self.assertEqual((ops.restart_calls, self.runtime.staged_versions()), (0, []))
+
+    def test_a_release_newer_than_the_image_goes_ahead(self):
+        result, ops = self._apply("1.19.0b4", "1.19.0b3", active=("1.19.0b3", "image"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.runtime.read_active()["version"], "1.19.0b4")
+        self.assertEqual(ops.restart_calls, 1)
+
+
 class ApplySuccessTests(_Base):
     def test_a_healthy_update_stays_active(self):
         ops = _Ops()
