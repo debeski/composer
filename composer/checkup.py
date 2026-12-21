@@ -2156,9 +2156,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         """Do the Google and Apple sign-in values in the secrets file reach the services that use them?"""
         environment = self._compose_env_with_secrets()
         wanted = signin_env.in_use(environment)
-        if not wanted or not self._stack_on_dlux(signin_env.FLOOR):
+        old = signin_env.old_names(environment)
+        if not (wanted or old) or not self._stack_on_dlux(signin_env.FLOOR):
             return None
         name, model = "signin-env", self.compose_config_json() or {}
+        if old:
+            renames = ", ".join(f"{key} to {signin_env.RENAMED[key]}" for key in old)
+            return _result(
+                WARN, name,
+                f"The secrets file sets {stack_lifecycle.join(old)}, a name only the first 1.19 betas used: "
+                "DjangoLux does not read it, so that sign-in uses System Settings alone.",
+                fix=f"Rename {renames} in the secrets file, then run './start.sh check --fix' and './start.sh'.",
+                manual=f"rename {renames} in the secrets file",
+            )
         missing = signin_env.missing_services(model, wanted)
         if missing:
             return _result(
@@ -2167,7 +2177,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"{'it' if len(wanted) == 1 else 'them all'} to {stack_lifecycle.join(missing)}: that sign-in does "
                 "not work.",
                 fix="Run './start.sh check --fix': it adds the lines beside DLUX_KEY in web and worker.",
-                manual="pass each DLUX_SIGNIN_ variable to web and worker, as in DjangoLux's generated compose.yml",
+                manual="pass each DLUX_GOOGLE_ and DLUX_APPLE_ variable to web and worker, as in DjangoLux's generated compose.yml",
             )
         path = signin_env.key_path(environment)
         if signin_env.KEY_FILE in wanted:

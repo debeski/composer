@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.13.0b3
 
+- **Release Notes For The Composer Row**: `agent-check` also reports the resident release's notes (`notes`) and, when an update is offered, that release's notes from its image's `org.dlux.composer.release-manifest` label (`published_notes`: summary, highlights, release page). DjangoLux 1.19 shows them behind a notes button on the Composer row of the Updates card. Every Composer image since 1.7.0 carries the label, so the notes of any offered update show.
+- **Shorter Sign-in Variable Names (pairs with DjangoLux 1.19.0)**: `DLUX_GOOGLE_ID`, `DLUX_GOOGLE_SECRET`, `DLUX_APPLE_ID`, `DLUX_APPLE_TEAM`, `DLUX_APPLE_KEY_ID` and `DLUX_APPLE_KEY_FILE` replace the `DLUX_SIGNIN_*` names of 1.13.0b1 and b2 in the secrets file's known keys and the `signin-env` check and repair. `check --fix` renames the beta names in `web` and `worker`, and `check` names any the secrets file still sets.
 - **A Composer Upgrade No Longer Recreates `db`, `redis` And The Proxy**: the runtime override gave `COMPOSER_VERSION` to every service, so each new Composer version changed every service's configuration, and the first `./start.sh update` after an upgrade recreated `db` and `redis` with the app (a short break, no data lost); a later plain `./start.sh` recreated the proxy. `sync_runtime_compose_override()` now gives it only to the services that read it, `COMPOSER_VERSION_SERVICES` (`web`, `worker`, `celery`, `composer-agent`, `composer-updater`) plus the service `COMPOSER_WATCH_SELF_SERVICE` names, and leaves a service the override adds nothing to out of it (an override with none is `services: {}`). The resident pair's inherited secrets and the dev-mode and `--skip-config` values are unchanged. Applying this release is itself a Composer version change, and it takes the variable away from the other services, so their configuration changes once more: the first start on it recreates them one last time, and later upgrades leave them alone.
+- **Update Refuses Releases The Image Shadows**: `dlux update --version X` with X at or below the DjangoLux baked into the project image (`_shadowed_by_image()` in `composer.dlux_package_update`) is refused with nothing staged or restarted and points to `dlux rollback --version` or an older image; an unpinned update that finds nothing newer reports it with exit `0`. It used to activate X, print "X is active" and keep running the image's newer copy.
+- **Release Notes Must Fit The Updates Card**: `composer.release_tag` refuses a release whose summary is over 1,000 characters, which has more than 8 highlights or a highlight over 160 characters (`notes_errors()`), the limits DjangoLux 1.19's Updates card shows; it cut a longer one mid-word.
+- **Vulnerable-Django List Read Again**: `AS_OF` is 2026-12-21; Django published no security release after 2 December 2026, so the versions are unchanged.
+- **Pairs With DjangoLux 1.19.0b3**: its release-notes rows read `published_notes` and `notes`, and its stack uses the shorter sign-in names. No wrapper change (wrapper 8); `./start.sh update self`, then `./start.sh agent update`.
 
 ## v1.13.0b2
 

@@ -462,8 +462,13 @@ class ComposeValidationTests(unittest.TestCase):
 
 
 def _schema_5_scaffold():
-    """DjangoLux's project scaffold at stack schema 5, when a checkout is alongside."""
-    for template in sorted(DLUX_CHECKOUTS.glob("*/dlux/scaffold/templates/project/compose.yml.tmpl")):
+    """DjangoLux's project scaffold at stack schema 5: DLUX_CHECKOUT's, else the first checkout alongside."""
+    named = os.environ.get("DLUX_CHECKOUT")
+    templates = [Path(named) / "dlux/scaffold/templates/project/compose.yml.tmpl"] if named else []
+    templates += sorted(DLUX_CHECKOUTS.glob("*/dlux/scaffold/templates/project/compose.yml.tmpl"))
+    for template in templates:
+        if not template.is_file():
+            continue
         if "dlux_worker" in template.read_text(encoding="utf-8"):
             return template.parent
     return None
@@ -507,9 +512,14 @@ class DjangoLuxScaffoldTests(unittest.TestCase):
         self.assertEqual(_service_text(migrated, "worker"), self._without_key_mount(_service_text(expected, "worker")))
 
     def test_the_dev_override_matches_the_scaffold(self):
+        """The worker migration adds what schema 5 adds. The root user a 1.19 scaffold gives web and worker in
+        development pairs with its non-root Dockerfile, which an existing project does not have."""
         expected = _render((self.scaffold / "compose.dev.yml.tmpl").read_text(encoding="utf-8"), 5)
         migrated = wm.migrate_dev_override((SCHEMA_4 / "compose.dev.yml").read_text(encoding="utf-8"))
-        self.assertEqual(_service_text(migrated, "worker"), self._without_key_mount(_service_text(expected, "worker")))
+        expected_worker = self._without_key_mount(_service_text(expected, "worker"))
+        expected_worker = "".join(line for line in expected_worker.splitlines(keepends=True)
+                                  if line.strip() != 'user: "0:0"')
+        self.assertEqual(_service_text(migrated, "worker"), expected_worker)
 
 
 def _fix_args(dev=False):

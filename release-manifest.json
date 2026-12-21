@@ -1,16 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.13.0b2",
-  "summary": "Composer 1.13.0b2, the second beta for DjangoLux 1.19. Every ./start.sh and ./start.sh update first checks the stack against the new image: it brings generated stack files up to date, and stops, with the site still running, when the start is certain to fail.",
+  "version": "1.13.0b3",
+  "summary": "Composer 1.13.0b3, the third beta for DjangoLux 1.19. A Composer upgrade no longer restarts the database, Redis and the proxy, and the Updates card can show what a Composer release brings.",
   "highlights": [
-    "./start.sh pre-check gives that answer without starting anything; --no-pre-check or COMPOSER_PRE_CHECK=off skips it.",
-    "The proxy sends downloads itself (stack schema 6), so slow downloads no longer hold the app. Needs DjangoLux 1.19.",
-    "HTTPS in the stack's own Caddy: set CADDY_HTTPS in the secrets file. CADDY_BIND limits the address its ports listen on.",
-    "A pipeline that writes the stack files says so in .composer-files; check --fix then repairs the server only.",
-    "check --files judges a folder of stack files without Docker, for a merge request.",
-    "New check django-security: the project image's Django lacks published security fixes.",
+    "A Composer upgrade leaves db, redis and the proxy running. The first start on this release recreates them one last time.",
+    "The agent check reports the notes of the running Composer and of an offered update, for DjangoLux 1.19's Updates card.",
+    "Sign-in variables are DLUX_GOOGLE_* and DLUX_APPLE_*; check --fix renames old DLUX_SIGNIN_* lines in compose.yml and check names any left in the secrets file.",
+    "The vulnerable-Django list was read again on 21 December 2026: nothing new since 2 December.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server.",
     "No wrapper change (wrapper 8)."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.0b2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.0b3"
 }

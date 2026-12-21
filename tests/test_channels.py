@@ -30,6 +30,7 @@ from composer.release_tag import (
     ReleaseTagError,
     changelog_section,
     classify_tag,
+    notes_errors,
     published_image_tags,
     should_advance_beta,
     validate_beta_first,
@@ -295,6 +296,17 @@ services:
 
 
 class ReleaseTagTests(unittest.TestCase):
+    def test_this_release_notes_fit_the_updates_card(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = json.loads((root / "release-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(notes_errors(manifest), [])
+
+    def test_notes_the_updates_card_would_cut_are_refused(self):
+        self.assertEqual(notes_errors({"summary": "s", "highlights": ["x" * 160]}), [])
+        errors = notes_errors({"summary": "s" * 1001, "highlights": ["x" * 161] + ["y"] * 8})
+        self.assertEqual(len(errors), 3)
+        self.assertIn("cuts it at 160", errors[2])
+
     def test_a_plain_version_is_stable_and_takes_latest(self):
         decision = classify_tag("v1.3.14", version_file_value="1.3.14")
         self.assertEqual(decision["channel"], "stable")

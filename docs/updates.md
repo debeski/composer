@@ -445,6 +445,13 @@ its unpacked copy. Asking for the release that
 is already active reports it and changes nothing; with `--version` nothing is
 fetched or unpacked.
 
+A release at or below the DjangoLux baked into the project image is never staged,
+because the runtime supervisor would keep running the image's copy (see
+[Rolling back](#rolling-back-dlux-rollback)). `--version` naming one is refused with
+nothing changed: the message points to `dlux rollback --version` for the image's own
+release, or to deploying an image that bakes the older one. An unpinned update that
+finds nothing newer than the image says so and exits `0`.
+
 **Quarantine.** When the services do not come back healthy, the update restores the
 previous release and quarantines the new one: it moves to `failed/<version>/` on the
 runtime volume with the reason in `quarantine-reason.txt`. Asking for a quarantined
