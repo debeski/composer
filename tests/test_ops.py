@@ -430,16 +430,48 @@ class ResidentCheckTests(unittest.TestCase):
         (self.state / "ops-request.json").write_text(
             json.dumps({"schema_version": 1, "token": "run-9", "operation": "agent-check"}), encoding="utf-8")
 
-    def _answer(self, published, current="1.5.2"):
+    def _answer(self, published, current="1.5.2", labels=None):
         # A fresh token each time: one responder answers a token once, so a
         # second question asked under the first would read the first's answer.
         token = f"run-{uuid.uuid4().hex[:8]}"
         (self.state / "ops-request.json").write_text(
             json.dumps({"schema_version": 1, "token": token, "operation": "agent-check"}), encoding="utf-8")
         with patch("composer.registry.remote_image_version", return_value=published), \
+             patch("composer.registry.remote_image_labels", return_value=labels) as self.label_reads, \
              patch("composer.version.read_composer_version", return_value=current):
             self.responder.answer()
         return json.loads((self.state / "ops-result.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _label(manifest):
+        import base64
+        raw = json.dumps(manifest, separators=(",", ":")).encode()
+        return {"org.dlux.composer.release-manifest": "base64:" + base64.urlsafe_b64encode(raw).decode()}
+
+    def test_the_resident_reports_its_own_notes(self):
+        notes = self._answer("1.5.2")["resident"]["notes"]
+        own = json.loads((Path(__file__).resolve().parent.parent / "release-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(notes.get("version"), own["version"])
+        self.assertEqual(notes.get("summary"), own["summary"][:1000])
+
+    def test_an_offered_update_carries_its_notes_from_the_image_label(self):
+        labels = self._label({"schema_version": 1, "version": "1.6.0", "summary": "S", "highlights": ["a", "", 7, "b"],
+                              "release_url": "https://github.com/debeski/composer/releases/tag/v1.6.0", "extra": "x"})
+        resident = self._answer("1.6.0", labels=labels)["resident"]
+        self.assertEqual(resident["published_notes"], {
+            "version": "1.6.0", "summary": "S", "highlights": ["a", "b"],
+            "release_url": "https://github.com/debeski/composer/releases/tag/v1.6.0"})
+        self.assertEqual(self.label_reads.call_args.args[0].rsplit(":", 1)[1], "v1.6.0")
+
+    def test_notes_of_another_version_or_unreadable_labels_are_dropped(self):
+        other = self._label({"schema_version": 1, "version": "1.5.9", "summary": "older"})
+        self.assertEqual(self._answer("1.6.0", labels=other)["resident"]["published_notes"], {})
+        self.assertEqual(self._answer("1.6.0", labels={"org.dlux.composer.release-manifest": "base64:%%%"})["resident"]["published_notes"], {})
+        self.assertEqual(self._answer("1.6.0", labels=None)["resident"]["published_notes"], {})
+
+    def test_no_update_reads_no_label(self):
+        self.assertEqual(self._answer("1.5.2")["resident"]["published_notes"], {})
+        self.label_reads.assert_not_called()
 
     def test_a_newer_published_version_is_an_available_update(self):
         result = self._answer("1.6.0")
@@ -472,6 +504,7 @@ class ResidentCheckTests(unittest.TestCase):
 
     def test_nothing_is_run_against_the_deployment(self):
         with patch("composer.executor_client.run_operation") as delegated, \
+             patch("composer.registry.remote_image_labels", return_value=None), \
              patch("composer.registry.remote_image_version", return_value="1.6.0"):
             self.responder.answer()
         delegated.assert_not_called()
