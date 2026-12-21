@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Shorter Sign-in Variable Names (pairs with DjangoLux 1.19.0)**: `DLUX_GOOGLE_ID`, `DLUX_GOOGLE_SECRET`, `DLUX_APPLE_ID`, `DLUX_APPLE_TEAM`, `DLUX_APPLE_KEY_ID` and `DLUX_APPLE_KEY_FILE` replace the `DLUX_SIGNIN_*` names of 1.13.0b1 and b2 in the secrets file's known keys and the `signin-env` check and repair. `check --fix` renames the beta names in `web` and `worker`, and `check` names any the secrets file still sets.
 - **A Composer Upgrade No Longer Recreates `db`, `redis` And The Proxy**: the runtime override gave `COMPOSER_VERSION` to every service, so each new Composer version changed every service's configuration, and the first `./start.sh update` after an upgrade recreated `db` and `redis` with the app (a short break, no data lost); a later plain `./start.sh` recreated the proxy. `sync_runtime_compose_override()` now gives it only to the services that read it, `COMPOSER_VERSION_SERVICES` (`web`, `worker`, `celery`, `composer-agent`, `composer-updater`) plus the service `COMPOSER_WATCH_SELF_SERVICE` names, and leaves a service the override adds nothing to out of it (an override with none is `services: {}`). The resident pair's inherited secrets and the dev-mode and `--skip-config` values are unchanged. Applying this release is itself a Composer version change, and it takes the variable away from the other services, so their configuration changes once more: the first start on it recreates them one last time, and later upgrades leave them alone.
 
 ## v1.13.0b2

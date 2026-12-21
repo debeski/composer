@@ -1,4 +1,4 @@
-"""``DLUX_SIGNIN_*``: pass the Google and Apple sign-in values to the app, and mount Apple's key file.
+"""``DLUX_GOOGLE_*`` and ``DLUX_APPLE_*``: pass the sign-in values to the app, and mount Apple's key file.
 
 DjangoLux 1.19 reads both providers' values from the environment of ``web`` (which
 shows the buttons) and ``worker`` (which makes the exchange); no other service needs
@@ -7,7 +7,9 @@ host side is the file of the same name in ``.secrets/``::
 
       - ./.secrets/signin-apple.p8:/etc/dlux/signin-apple.p8:ro
 
-Nothing is said or changed while the secrets file sets none of them. ``preview`` and
+The first DjangoLux 1.19 betas named them ``DLUX_SIGNIN_*`` (``RENAMED``): ``migrate``
+renames those lines in web and worker, and ``check`` names an old name the secrets file
+still sets. Nothing is said or changed while the secrets file sets none of them. ``preview`` and
 ``migrate`` add lines only, archive the original under
 ``.xclude/composer-check/<UTC>/signin-env/`` and recreate nothing. A mount is added
 only when the file is there: Docker makes a folder in the place of a missing one.
@@ -25,12 +27,21 @@ from .stack_cleanup import StackCleanupError, _archive_root, _project_file
 from .stack_schema import ensure_writable, preview_diff, write_updates
 from .worker_migration import _services, _span
 
-KEY_FILE = "DLUX_SIGNIN_APPLE_KEY_FILE"
-CLIENT_SECRET = "DLUX_SIGNIN_GOOGLE_CLIENT_SECRET"
+KEY_FILE = "DLUX_APPLE_KEY_FILE"
+CLIENT_SECRET = "DLUX_GOOGLE_SECRET"
 KEYS = (
-    "DLUX_SIGNIN_GOOGLE_CLIENT_ID", CLIENT_SECRET,
-    "DLUX_SIGNIN_APPLE_CLIENT_ID", "DLUX_SIGNIN_APPLE_TEAM_ID", "DLUX_SIGNIN_APPLE_KEY_ID", KEY_FILE,
+    "DLUX_GOOGLE_ID", CLIENT_SECRET,
+    "DLUX_APPLE_ID", "DLUX_APPLE_TEAM", "DLUX_APPLE_KEY_ID", KEY_FILE,
 )
+#: The names of DjangoLux 1.19.0b1 and b2, which no release reads.
+RENAMED = {
+    "DLUX_SIGNIN_GOOGLE_CLIENT_ID": "DLUX_GOOGLE_ID",
+    "DLUX_SIGNIN_GOOGLE_CLIENT_SECRET": "DLUX_GOOGLE_SECRET",
+    "DLUX_SIGNIN_APPLE_CLIENT_ID": "DLUX_APPLE_ID",
+    "DLUX_SIGNIN_APPLE_TEAM_ID": "DLUX_APPLE_TEAM",
+    "DLUX_SIGNIN_APPLE_KEY_ID": "DLUX_APPLE_KEY_ID",
+    "DLUX_SIGNIN_APPLE_KEY_FILE": "DLUX_APPLE_KEY_FILE",
+}
 READERS = ("web", "worker")
 #: The first DjangoLux that reads them.
 FLOOR = (1, 19, 0)
@@ -48,6 +59,18 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 def in_use(environment: Mapping[str, Any]) -> List[str]:
     """The sign-in variables the secrets file or the environment sets."""
     return [key for key in KEYS if str(environment.get(key) or "").strip().strip("'\"").strip()]
+
+
+def old_names(environment: Mapping[str, Any]) -> List[str]:
+    """The beta names the secrets file still sets, which nothing reads."""
+    return [key for key in RENAMED if str(environment.get(key) or "").strip().strip("'\"").strip()]
+
+
+def _rename(block: str) -> str:
+    """``block`` with the beta names spelled as the release names, keys and references alike."""
+    for old, new in RENAMED.items():
+        block = re.sub(rf"\b{old}\b", new, block)
+    return block
 
 
 def key_path(environment: Mapping[str, Any]) -> str:
@@ -136,7 +159,7 @@ def _apply(contents: str, source: str = "", target: str = "") -> Tuple[str, List
     changed: List[str] = []
     for (start, end), name in reversed(spans):
         block = contents[start:end]
-        updated = _add_variables(block)
+        updated = _add_variables(_rename(block))
         if source:
             updated = _add_mount(updated, source, target)
         if updated != block:
@@ -148,7 +171,7 @@ def _apply(contents: str, source: str = "", target: str = "") -> Tuple[str, List
 def _plan(root: Path, compose_files: Sequence[str], environment: Mapping[str, Any], strict: bool):
     updates: Dict[Path, str] = {}
     services: List[str] = []
-    if not in_use(environment):
+    if not in_use(environment) and not old_names(environment):
         return updates, services
     target = key_path(environment)
     source = host_file(target)
