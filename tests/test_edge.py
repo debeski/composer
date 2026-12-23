@@ -64,6 +64,20 @@ class ChoiceTests(unittest.TestCase):
             with self.subTest(site):
                 self.assertEqual(edge.read({**ON, "CADDY_SITE_ADDRESS": site})["problems"], [])
 
+    def test_a_private_certificate_takes_an_address_or_a_short_name(self):
+        for site in ("192.0.2.4", "[2001:db8::4]", "archive", "localhost", "archive, archive.office.test"):
+            with self.subTest(site):
+                self.assertEqual(edge.read({"CADDY_HTTPS": "internal", "CADDY_SITE_ADDRESS": site})["problems"], [])
+                self.assertTrue(edge.read({"CADDY_HTTPS": "on", "CADDY_SITE_ADDRESS": site})["problems"])
+        for site in ("", ":80", "http://archive", "archive:8443", "192.0.2.999"):
+            with self.subTest(site):
+                self.assertTrue(edge.read({"CADDY_HTTPS": "internal", "CADDY_SITE_ADDRESS": site})["problems"])
+        self.assertTrue(edge.read({"CADDY_HTTPS": "on", "CADDY_SITE_ADDRESS": "192.0.2.44"})["problems"])
+
+    def test_a_value_in_quotes_says_so(self):
+        for environment in ({"CADDY_HTTPS": '"on"'}, {"CADDY_BIND": "'127.0.0.1'"}):
+            self.assertIn("in quotes", edge.read(environment)["problems"][0])
+
     def test_a_wrong_switch_or_address_is_named(self):
         for environment in ({"CADDY_HTTPS": "yes"}, {"CADDY_HTTPS": '"on"'}, {"CADDY_BIND": "::1"}, {"CADDY_BIND": "server"},
                             {"CADDY_BIND": "[127.0.0.1]"}, {"CADDY_BIND": "127.0.0.1:80"}):
@@ -152,8 +166,9 @@ class StackTests(unittest.TestCase):
                 patch("composer.edge._running_services", return_value={"caddy"}):
             return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner)
 
-    def finding(self, environment):
+    def finding(self, environment, ports=()):
         launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda *_a, **_k: {"services": {"caddy": {"ports": list(ports)}}}
         launcher.active_compose_files = ["compose.yml"]
         with patch.object(launcher, "_compose_env_with_secrets", return_value=environment), \
                 patch.object(launcher, "_maintenance_compose_files", return_value=["compose.yml"]), \
@@ -170,6 +185,19 @@ class StackTests(unittest.TestCase):
         self.assertEqual((https["level"], proxy["level"]), (OK, OK))
         self.assertIn("no client address from another proxy", proxy["message"])
         self.assertEqual(self.migrate(ON)["applied"], False)
+
+    def test_every_published_port_must_be_on_the_address(self):
+        asked = {"CADDY_BIND": "127.0.0.1"}
+        self.migrate(asked)
+        own = {"mode": "ingress", "host_ip": "127.0.0.1", "target": 80, "published": "80", "protocol": "tcp"}
+        self.assertEqual(self.finding(asked, [own])[0]["level"], OK)
+        for other in ({"target": 443, "published": "443"}, {"target": 443, "published": "443", "host_ip": "0.0.0.0"},
+                      {"target": 443, "published": "443", "host_ip": "192.0.2.4", "protocol": "udp"}):
+            with self.subTest(other):
+                found = self.finding(asked, [own, other])[0]
+                self.assertEqual(found["level"], WARN)
+                self.assertIn("443", found["message"])
+        self.assertEqual(edge.unbound_ports({"services": {"caddy": {"ports": [{"host_ip": "::1", "target": 80}]}}}, "[::1]"), [])
 
     def test_a_stack_that_asks_for_nothing_is_not_touched(self):
         self.assertIsNone(self.finding({"CADDY_SITE_ADDRESS": ":80"})[0])

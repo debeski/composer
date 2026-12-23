@@ -122,7 +122,9 @@ class CheckTests(_Stack):
             result = self.check_with(text)
             self.assertEqual(result["level"], FAIL)
             self.assertIn("creates none", result["fix"])
-        self.assertEqual(self.check_with(f"DLUX_KEY='{KEY}'\n")["level"], OK)
+        quoted = self.check_with(f"DLUX_KEY='{KEY}'\n")
+        self.assertEqual(quoted["level"], FAIL, "the containers get the quotes")
+        self.assertIn("Remove the quotes", quoted["fix"])
 
 
 class QuestionTests(_Stack):

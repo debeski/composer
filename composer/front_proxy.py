@@ -32,7 +32,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import compose_edit
+from . import compose_edit, env_file
 from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
@@ -162,26 +162,13 @@ def add_compose_variable(contents: str) -> str:
     return contents[:start] + header + "".join(text for _key, text in entries) + trailer + contents[end:]
 
 
-def _env_values(path: Path, strip_quotes: bool = True) -> Dict[str, str]:
-    """A dotenv file as Composer's ``parse_env_file`` reads it (quotes kept when ``strip_quotes`` is False)."""
-    values: Dict[str, str] = {}
-    for line in read_stack_text(path).splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip()
-        values[key.strip()] = value.strip("'\"") if strip_quotes else value
-    return values
-
-
-def _secrets(project_root: Path, raw: bool = False) -> Tuple[str, Optional[Dict[str, str]]]:
+def _secrets(project_root: Path) -> Tuple[str, Optional[Dict[str, str]]]:
     """``(relative path, values)`` of the secrets file; values None when it cannot be read."""
     path = secrets_file(project_root)
     if path is None:
         return DEFAULT_SECRETS, None
     try:
-        return str(path.relative_to(project_root)), _env_values(path, strip_quotes=not raw)
+        return str(path.relative_to(project_root)), env_file.parse(path.read_bytes().decode("utf-8"))
     except (OSError, ValueError):
         return str(path.relative_to(project_root)), None
 
@@ -193,10 +180,10 @@ def read_setting(project_root: Path, environ: Optional[Mapping[str, str]] = None
     a quoted value reaches Caddy with its quotes; ``quoted`` reports it and ``value`` is the unquoted text.
     """
     project_root = Path(project_root).resolve()
-    label, values = _secrets(project_root, raw=True)
+    label, values = _secrets(project_root)
     environ = os.environ if environ is None else environ
     if values is not None and VARIABLE in values:
-        raw, source = values[VARIABLE], label
+        raw, source = values[VARIABLE].strip(), label
     elif VARIABLE in environ:
         raw, source = str(environ[VARIABLE]).strip(), "the environment"
     else:

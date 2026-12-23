@@ -3,6 +3,7 @@ import shlex
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import env_file
 from .constants import ENV_NAME_RE, INHERITED_SECRET_KEYS_ENV
 from .subprocess_runner import SubprocessRunnerMixin
 
@@ -35,7 +36,7 @@ class SecretsMixin(SubprocessRunnerMixin):
     # --- env value helpers -------------------------------------------------
 
     def parse_env_file(self, path) -> Dict[str, str]:
-        """Read a dotenv file into a dict (comments/blank lines ignored).
+        """Read a dotenv file into a dict, each value as ``--env-file`` gives it (``env_file``).
 
         Raises ``OSError``/``ValueError`` if the file exists but cannot be read
         or decoded (permissions, Docker userns-remap, bad encoding). Callers
@@ -43,15 +44,7 @@ class SecretsMixin(SubprocessRunnerMixin):
         lets a deploy fall through to the compose's ``${VAR:-default}``
         fallbacks (e.g. default DB credentials).
         """
-        values: Dict[str, str] = {}
-        content = Path(path).read_text(encoding="utf-8")
-        for line in content.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            values[k.strip()] = v.strip().strip("'\"")
-        return values
+        return env_file.parse(Path(path).read_bytes().decode("utf-8"))
 
     def apply_env_values(self, values: Dict[str, str]):
         for k, v in values.items():

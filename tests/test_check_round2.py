@@ -286,6 +286,8 @@ class ProxyConfigTests(_Project):
         return {"name": "shop", "services": {
             "web": {"image": "shop/web"},
             "caddy": {"image": "caddy:2", "volumes": [
+                *([{"type": "bind", "source": str(self.root / ".proxy" / "sites"), "target": "/etc/caddy/sites"}]
+                  if (self.root / ".proxy" / "sites").is_dir() else []),
                 {"type": "bind", "source": str(self.root / ".proxy" / "Caddyfile"), "target": "/etc/caddy/Caddyfile"},
                 {"type": "bind", "source": str(self.root / "media"), "target": "/srv/media"},
             ]},
@@ -320,6 +322,37 @@ class ProxyConfigTests(_Project):
         self.assertEqual(argv[:2], ["docker", "run"])
         self.assertEqual(argv[argv.index("--pull") + 1], "never")
         self.assertEqual(argv[argv.index("--network") + 1], "none")
+
+    def test_the_file_the_proxy_names_is_the_one_to_fix(self):
+        self.write(".proxy/Caddyfile", ":80 {\n}\nimport sites/*.caddy\n")
+        self.write(".proxy/sites/bad.caddy", "x {\n  nope\n}\n")
+        for said in ("adapting config using caddyfile: /etc/caddy/sites/bad.caddy:2: unrecognized directive: nope",
+                     "syntax error: unexpected token, at /etc/caddy/sites/bad.caddy:2 import chain: "
+                     "['/etc/caddy/Caddyfile:3 (import)']"):
+            with self.subTest(said):
+                self.assertIn("Fix ./.proxy/sites/bad.caddy (", self._check((False, "", said))[0]["fix"])
+        self.assertIn("Fix ./.proxy/Caddyfile (", self._check((False, "", "Error: unexpected EOF"))[0]["fix"])
+
+    def test_nginx_leading_outside_the_stack_is_a_warning_and_a_fault_is_not(self):
+        self.write(".proxy/default.conf.template", "server {}\n")
+        volume = {"type": "bind", "source": str(self.root / ".proxy" / "default.conf.template"),
+                  "target": "/etc/nginx/conf.d/default.conf"}
+        model = {"name": "shop", "services": {"nginx": {"image": "nginx:1", "volumes": [volume]}}}
+
+        def check(ending):
+            def run(argv, timeout=None, env=None):
+                if "api.example.com:127.0.0.1" not in argv:
+                    return False, "", 'nginx: [emerg] host not found in upstream "api.example.com" in /etc/nginx/x:1'
+                return ending
+            with _in(self.root), patch.object(self.launcher, "compose_config_json", return_value=model), \
+                    patch.object(self.launcher, "resolve_secrets", return_value=(True, "")), \
+                    patch.object(self.launcher, "run_command", side_effect=run):
+                return self.launcher._check_proxy_config()
+
+        found = check((True, "", "syntax is ok"))
+        self.assertEqual(found["level"], WARN)
+        self.assertIn("api.example.com, outside this stack", found["message"])
+        self.assertEqual(check((False, "", 'nginx: [emerg] unknown directive "bogus"'))["level"], FAIL)
 
     def test_a_valid_file_passes_and_a_missing_image_is_not_judged(self):
         self.write(".proxy/Caddyfile", ":80 {\n}\n")

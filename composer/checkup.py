@@ -20,6 +20,7 @@ from . import (
     django_advisories,
     dlux_key_env,
     edge,
+    env_file,
     fetch_metadata,
     front_proxy,
     guidance,
@@ -101,6 +102,24 @@ def _proxy_complaint(text: str) -> str:
             errors.append(str(entry.get("msg") or line))
     said = " ".join((errors or lines)[-2:])[:500]
     return said if said.endswith(".") else said + "."
+
+
+def _file_at_fault(text: str, volumes, label: str) -> str:
+    """The project file a proxy's complaint names (``/etc/caddy/sites/bad.caddy:2``), else ``label``."""
+    root = Path(".").resolve()
+    mounts = sorted(
+        ((str(volume.get("target") or "").rstrip("/"), str(volume.get("source") or "")) for volume in volumes or []
+         if isinstance(volume, dict) and volume.get("type") == "bind"),
+        key=lambda mount: len(mount[0]), reverse=True,
+    )
+    for place in re.findall(r"(/[^\s:'\"]+):\d+", text):
+        for target, source in mounts:
+            if target and source and (place == target or place.startswith(target + "/")):
+                try:
+                    return "./" + str((Path(source).resolve() / place[len(target):].lstrip("/")).resolve().relative_to(root))
+                except ValueError:
+                    break
+    return label
 
 
 class CheckupMixin(ConfigMixin, SecretsMixin):
@@ -290,6 +309,26 @@ class CheckupMixin(ConfigMixin, SecretsMixin):
             "reads it through its DAC_OVERRIDE capability.",
             manual=f"chmod 600 {path}",
         )
+
+    def _check_secret_quotes(self) -> Optional[Dict[str, Any]]:
+        """WARN on a secrets value in quotes: the containers get the quotes too. Names it, never shows it."""
+        for path in self.plaintext_env_candidates()[:1]:
+            try:
+                names = env_file.quoted(self.parse_env_file(path))
+            except (OSError, ValueError):
+                return None
+            if names:
+                one = len(names) == 1
+                return _result(
+                    WARN, "secret-quotes",
+                    f"{path} has {stack_lifecycle.join(names)} in quotes, and the quotes are part of the value{'' if one else 's'}: "
+                    f"Docker does not remove them, so the containers get {'it' if one else 'them'} with the quotes.",
+                    fix="On a stack that never ran, remove the quotes. On a running one, keep them around a password or a "
+                    "key (the database and the stored data were made with them), and remove them only where the value "
+                    "does not work, such as an address or a switch. Then run './start.sh'.",
+                    manual=f"check the quotes around {', '.join(names)} in {path}",
+                )
+        return None
 
     def _stack_never_started(self) -> bool:
         """True when Docker answers and none of the stack's containers has ever started."""
@@ -1250,6 +1289,26 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 fix="Run './start.sh check --fix'"
                 + (": port 443 of this server must be free." if choice["secure"] else "."),
             )
+        if choice["bind"]:
+            with self._deployment_environment():
+                model = self.compose_config_json()
+            if not model:
+                return _result(
+                    WARN, name, f"The secrets file asks for {what}; which addresses the ports listen on cannot be read "
+                    "while Compose does not read the stack's files.",
+                    fix="Correct the Compose files first, then run './start.sh check'.",
+                )
+            wide = edge.unbound_ports(model, choice["bind"])
+            if wide:
+                one = len(wide) == 1
+                return _result(
+                    WARN, name,
+                    f"The secrets file asks for {what}, and caddy also publishes port{'' if one else 's'} "
+                    f"{stack_lifecycle.join(wide)} on other addresses of this server.",
+                    fix=f"In the caddy service, begin {'that port line' if one else 'those port lines'} with "
+                    f'"${{{edge.BIND}:+${{{edge.BIND}}}:}}" as the generated lines do, then run \'./start.sh\'.',
+                    manual=f"publish caddy's port{'' if one else 's'} {stack_lifecycle.join(wide)} on {choice['bind']} only",
+                )
         base = str(environment.get("BASE_URL") or "").strip().strip("'\"")
         if choice["secure"] and not base.startswith("https://"):
             return _result(
@@ -1447,7 +1506,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         not validated) and nothing created but the throwaway container.
         """
         from .proxy_cleanup import PROXY_ROUTE_FILES
-        from .stack_cleanup import DOCKER_RUN_ERRORS, StackCleanupError, proxy_validation_command
+        from .stack_cleanup import StackCleanupError, judge_proxy_file
 
         name = "proxy-config"
         with self._deployment_environment():
@@ -1489,21 +1548,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         if getattr(self, "resident_check", False) or not checks:
             return _result(OK, name, f"Every proxy file {', '.join(proxies)} mounts is present.")
-        validated, skipped = [], []
+        validated, skipped, outside = [], [], {}
         for proxy, source, target, kind, label in checks:
+            values = (services[proxy].get("environment") or {})
+
+            def run(argv, keys):
+                run_env = {**environment, **{key: str(values[key]) for key in keys}}
+                ok, out, err = self.run_command(argv, timeout=60, env=run_env)
+                return 0 if ok else 1, str(err or out or "").strip()
+
             try:
-                argv, keys = proxy_validation_command(config, proxy, source, target, kind, pull="never")
+                code, text, hosts = judge_proxy_file(run, config, proxy, source, target, kind, pull="never")
             except StackCleanupError:
                 skipped.append(label)
                 continue
-            values = (services[proxy].get("environment") or {})
-            run_env = dict(environment)
-            run_env.update({key: str(values[key]) for key in keys})
-            ok, out, err = self.run_command(argv, timeout=60, env=run_env)
-            if ok:
+            if code == 0:
                 validated.append(label)
+                if hosts:
+                    outside[label] = (proxy, hosts)
                 continue
-            text = str(err or out or "").strip()
             if any(marker in text for marker in ("No such image", "Unable to find image")) or not text:
                 skipped.append(label)
                 continue
@@ -1511,8 +1574,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 FAIL, name,
                 f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
                 f"{proxy} down, and the site with it.",
-                fix=f"Fix {label} (the originals Composer replaced are under .xclude/composer-check/), then run "
+                fix=f"Fix {_file_at_fault(text, services[proxy].get('volumes'), label)} (the originals Composer replaced are under .xclude/composer-check/), then run "
                 f"'./start.sh restart {proxy}'.",
+            )
+        if outside:
+            named = "; ".join(f"{label} leads to {stack_lifecycle.join(hosts)}" for label, (_proxy, hosts) in outside.items())
+            proxy = next(iter(outside.values()))[0]
+            return _result(
+                WARN, name,
+                f"{named}, outside this stack. The file is right otherwise, but {proxy} looks that name up when it "
+                "starts and does not start while it finds none. Composer checks the file without a network, so it "
+                "cannot tell.",
+                fix=f"Nothing to do if the name is right and this server resolves it. To make {proxy} start without it, "
+                "give the address in extra_hosts, or use a variable in proxy_pass with a resolver.",
             )
         message = f"Every proxy file {', '.join(proxies)} mounts is present"
         if validated:
@@ -2155,7 +2229,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         return {name for name, body in services.items() if KEY in _environment(body)} | set(added)
 
     def _dlux_key_value(self) -> str:
-        return str(self._compose_env_with_secrets().get(dlux_key_env.KEY, "") or "").strip().strip("'\"").strip()
+        return str(self._compose_env_with_secrets().get(dlux_key_env.KEY, "") or "").strip()
 
     def _dlux_key_state(self) -> Dict[str, Any]:
         """What DjangoLux says locks its stored secrets, from the runtime volume; {} when it says nothing."""
@@ -2186,6 +2260,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         name, value, state = "dlux-key", self._dlux_key_value(), self._dlux_key_state()
         if state.get("locked"):
             problem = ""
+            if env_file.is_quoted(value) and state.get("fingerprint") == dlux_key_env.fingerprint(value[1:-1]):
+                return _result(
+                    FAIL, name,
+                    "DLUX_KEY is in quotes, and the stored secrets were locked with it without them: after the next "
+                    "start two-factor sign-in, mail and the server-key backups cannot be opened.",
+                    fix="Remove the quotes around DLUX_KEY in the secrets file, then run './start.sh'.",
+                    manual="remove the quotes around DLUX_KEY in the secrets file",
+                )
             if not value:
                 problem = "DLUX_KEY is not set, and the stored secrets are locked with it"
             elif state.get("fingerprint") and state["fingerprint"] != dlux_key_env.fingerprint(value):
@@ -3010,6 +3092,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if project_name is not None:
             results.append(project_name)
         results.append(self._check_secrets())
+        quotes = self._check_secret_quotes()
+        if quotes is not None:
+            results.append(quotes)
         results.extend(self._check_wrappers())
         owners = self._check_stack_owners()
         if owners is not None:
