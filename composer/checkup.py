@@ -948,6 +948,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self._invalid_compose_stamp = invalid
             schema, why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
             values = ", ".join(f'"{value}"' for value in dict.fromkeys(invalid))
+            if all(value.isdigit() and int(value) > stack_layout.NEWEST_KNOWN for value in invalid):
+                return _result(
+                    FAIL, "stack-schema",
+                    f"{compose} is on stack schema {values}, and this Composer knows schemas up to "
+                    f"{stack_layout.NEWEST_KNOWN}: a newer Composer brought it there.",
+                    fix="Update this Composer ('./start.sh update self') and leave DLUX_STACK_SCHEMA as it is.",
+                    manual="update Composer ('./start.sh update self'); do not change DLUX_STACK_SCHEMA",
+                )
             target = (
                 f'DLUX_STACK_SCHEMA: "{schema}", the schema its files follow' if schema is not None
                 else f"the schema the stack follows ({why})"

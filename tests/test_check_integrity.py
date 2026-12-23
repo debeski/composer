@@ -540,6 +540,14 @@ class DevOverrideStampTests(_Project):
         with _in(self.root):
             return launcher._check_stack_schema()
 
+    def test_a_schema_from_a_newer_composer_is_not_to_be_lowered(self):
+        path = self.root / "compose.yml"
+        path.write_text(path.read_text(encoding="utf-8").replace('"6"', '"7"'), encoding="utf-8")
+        found = self.finding()
+        self.assertEqual(found["level"], FAIL)
+        self.assertIn("update self", found["fix"])
+        self.assertNotIn("Set it by hand", found["fix"])
+
     def dev(self, service):
         self.write("compose.dev.yml", f"# dev\n# dlux stack schema 4\nservices:\n  {service}:\n    build: .\n")
 
