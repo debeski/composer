@@ -230,6 +230,9 @@ CVE-2026-97044, -97047, -97048, -97049, -97050 and -97053 (HIGH, Go 1.27.4 and
 has the same findings. Releasing 1.12.6 with them was the owner's decision. They were not assessed, so they are
 not in `.trivyignore` and the scan keeps failing until Docker ships rebuilt plugins.
 
+**Known findings in 1.13.0 (2026-12-23).** The scan of 1.13.0b4 fails on the same findings except
+CVE-2026-97047, and on nothing else. buildx 0.39.1 and Compose 5.8.1 are still the newest upstream releases.
+
 ## Versioning note
 
 Versions `v0.1.0`–`v0.1.13` are the pre-CI history (the old `Decrypter`/manual
