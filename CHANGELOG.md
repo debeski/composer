@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.13.0
+
+- **Stable 1.13.0**: Promote the published and accepted 1.13.0b4, which carries 1.13.0b1 to b3: `dlux-key` and the guard on the way back into locked secrets, `signin-env`, stack schema 6 with downloads sent by the proxy (`send-files`), HTTPS in the stack's own Caddy (`https`), the check before every start (`pre-check`), `.composer-files` and `check --files`, a `composer-agent` that cannot read the secrets file, `django-security`, release notes for the Composer row, upgrades that leave `db`, `redis` and the proxy running, repairs compared before they write, and wrapper 9. Pairs with DjangoLux 1.19.0; on DjangoLux 1.18 the new checks stay silent. To update: `./start.sh update self`, then `./start.sh agent update`, then `./start.sh check --fix`.
+
 ## v1.13.0b4
 
 - **Repairs Change Only What They Mean To**: every repair of a Compose file compares the resolved configuration before and after, and writes nothing when anything else would change. A repair that passes a variable to a service works from the structure of its `environment:` block; for a form it does not read, `check` names the line to add by hand. This holds for the repairs before a start too.
