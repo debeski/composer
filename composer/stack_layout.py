@@ -74,6 +74,9 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
     return 6, ""
 
 
+BASE_NAMES = ("compose.yml", "docker-compose.yml")
+
+
 def _candidates(project_root: Path, compose_files: Sequence[str]) -> List[Path]:
     paths: List[Path] = []
     for value in compose_files:
@@ -115,6 +118,25 @@ def disagreeing_files(project_root: Path, compose_files: Sequence[str]) -> Dict[
     return found
 
 
+def dev_waits(project_root: Path) -> bool:
+    """Does compose.dev.yml still override celery and not worker? It keeps its older stamp until it does."""
+    path = project_root / worker_migration.DEV_OVERRIDE
+    services = worker_migration._services(read_stack_text(path)) if path.is_file() else ()
+    return worker_migration.CELERY in services and worker_migration.WORKER not in services
+
+
+def _lagging_dev(project_root: Path, compose_files: Sequence[str]) -> Dict[Path, List[int]]:
+    """compose.dev.yml, when it is behind a Compose file that is stamped as its own layout says."""
+    path = (project_root / worker_migration.DEV_OVERRIDE).resolve()
+    base = next((found for found in _candidates(project_root, compose_files) if found.name in BASE_NAMES), None)
+    if base is None or not path.is_file() or dev_waits(project_root):
+        return {}
+    stamps, wanted = read_stamps(read_stack_text(path)), set(read_stamps(read_stack_text(base)))
+    if not stamps or len(wanted) != 1 or max(stamps) >= min(wanted):
+        return {}
+    return {path: stamps} if layout_schema(project_root, compose_files)[0] in wanted else {}
+
+
 def plan_repair(project_root: Path, compose_files: Sequence[str]) -> Tuple[Dict[Path, str], List[str], Optional[int]]:
     """``(updates, notes, schema)``: each disagreeing file restamped to the layout's schema.
 
@@ -122,7 +144,7 @@ def plan_repair(project_root: Path, compose_files: Sequence[str]) -> Tuple[Dict[
     stamp newer than any schema this Composer knows; ``notes`` says why.
     """
     project_root = Path(project_root).resolve()
-    broken = disagreeing_files(project_root, compose_files)
+    broken = disagreeing_files(project_root, compose_files) or _lagging_dev(project_root, compose_files)
     if not broken:
         return {}, [], None
     names = ", ".join(sorted(str(path.relative_to(project_root)) for path in broken))
@@ -139,7 +161,7 @@ def plan_repair(project_root: Path, compose_files: Sequence[str]) -> Tuple[Dict[
     updates = {path: restamp(_read(path, secrets), schema) for path in broken}
     notes = []
     for path in broken:
-        if path.name in ("compose.yml", "docker-compose.yml") and not has_env_stamp(updates[path]):
+        if path.name in BASE_NAMES and not has_env_stamp(updates[path]):
             notes.append(f"{path.name} still has no DLUX_STACK_SCHEMA value; add it to its x-environment block.")
     return updates, notes, schema
 

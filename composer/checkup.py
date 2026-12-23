@@ -42,7 +42,7 @@ from . import (
     stack_owner,
     worker_migration,
 )
-from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings
+from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings, read_stamps
 from .stack_cleanup import OBSOLETE_SERVICES
 
 # First DjangoLux whose inline updates Composer can drive end to end.
@@ -997,6 +997,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"{schema}: " + ", ".join(sorted(p for p, s in lowest.items() if s == schema))
                 for schema in schemas
             )
+            behind = sorted(path for path, schema in lowest.items() if schema < schemas[-1])
+            if behind == [worker_migration.DEV_OVERRIDE]:
+                line = next(
+                    (number for number, text in enumerate(read_stack_text(behind[0]).splitlines(), 1) if read_stamps(text)), 1)
+                waits = stack_layout.dev_waits(Path("."))
+                return _result(
+                    WARN, "stack-schema",
+                    f"{behind[0]}, which only './start.sh -d' uses, is stamped {schemas[0]} and the other files {schemas[-1]}"
+                    + (": it still overrides celery and not worker." if waits else "."),
+                    fix=("Run './start.sh -d check --fix': it gives worker the same override and restamps the file."
+                         if waits else "Run './start.sh check --fix' to restamp it.")
+                    + f" Where nobody develops, changing the {schemas[0]} in line {line} to {schemas[-1]} is enough.",
+                    manual=f"change the stamp in {behind[0]} line {line} from {schemas[0]} to {schemas[-1]}",
+                )
             return _result(
                 WARN,
                 "stack-schema",
@@ -3466,7 +3480,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             else:
                 choices[guidance.DLUX_KEY] = key
                 self._created_dlux_key = created
-        if found.get("redis-persistence") == WARN and found.get("redis-aof-corrupt") != FAIL:
+        if (
+            found.get("redis-persistence") == WARN and found.get("redis-aof-corrupt") != FAIL
+            and not redis_persistence.stops_writing((self._redis_definition() or {}).get("command"))
+        ):
             if not guidance.ask_redis(reader=reader, stream=stream):
                 choices["redis"] = "keep"
                 skipped.append({"name": "redis-persistence", "command": guidance.ASK_AGAIN})
@@ -3779,12 +3796,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY, guidance.DLUX_KEY) if key in choices
         }
         redis_files: List[str] = []
+        redis_aof = False
         if redis_persistence.SERVICE in set(self.services) and choices.get("redis") != "keep":
             try:
                 redis_plan = redis_persistence.preview(".", self._maintenance_compose_files())
             except (OSError, ValueError, StackCleanupError) as exc:
                 redis_plan = {"files": [], "note": f"Cannot plan the redis command rewrite: {exc}"}
-            redis_files = redis_plan["files"]
+            redis_files, redis_aof = redis_plan["files"], bool(redis_plan.get("aof"))
             if not redis_files and redis_plan["note"]:
                 fixes.append(_result(WARN, "redis-persistence", redis_plan["note"]))
             elif not redis_files and any(
@@ -3795,8 +3813,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     "Composer cannot rewrite this redis service's command: it edits a block-style service whose "
                     "command is a list or a plain string, and this one is written another way (a flow mapping "
                     "such as 'redis: {...}', for example). Nothing was changed.",
-                    manual="edit redis's command in the Compose file by hand: replace --appendonly yes with "
-                    "--appendonly no --save 60 1 and keep its other flags, then run './start.sh'",
+                    manual=next(
+                        str(result.get("manual") or "") for result in results if result.get("name") == "redis-persistence"),
                 ))
         redis_corrupt = any(
             result.get("name") == "redis-aof-corrupt" and result.get("level") == FAIL for result in results
@@ -3873,6 +3891,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             grant_access=grant_access,
             stamp_repair=stamp_repair,
             redis_files=redis_files,
+            redis_aof=redis_aof,
             redis_corrupt=redis_corrupt,
             secret_writes=secret_writes,
             owner_heal=(
@@ -4060,7 +4079,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "volume aside into aof-archive/<UTC time>/ on the same volume (kept, not deleted) with a one-off "
                 "container that has no network, switch it to snapshots and recreate it. Users sign in once more."
             )
-        if redis_files:
+        if redis_files and not plan.get("redis_aof", True):
+            consequences.append(
+                f"Add --stop-writes-on-bgsave-error no to redis's command ({', '.join(redis_files)}): with a full disk Redis "
+                "goes on from memory instead of refusing every write. The original is archived under "
+                ".xclude/composer-check/ and redis is recreated."
+            )
+        elif redis_files:
             consequences.append(
                 "Switch Redis from an append-only file to RDB snapshots (" + ", ".join(redis_files) + "): "
                 "--appendonly no --save 60 1, its other flags kept. A hard stop can leave a half-written "
@@ -4571,7 +4596,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:redis-persistence",
-                        "Redis keeps RDB snapshots (--appendonly no --save 60 1, its other flags kept): "
+                        ("Redis keeps RDB snapshots (--appendonly no --save 60 1, its other flags kept): "
+                         if plan.get("redis_aof", True) else
+                         "Redis keeps taking writes when a snapshot fails (--stop-writes-on-bgsave-error no): ")
                         + ", ".join(outcome["files"]) + f". Backup: {outcome['backup_root']}",
                     ))
             except (OSError, StackCleanupError) as exc:
@@ -4931,7 +4958,16 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "place only when complete; after a crash up to about a minute of cache and sessions is lost, so a "
                 "few users sign in again. At a terminal it asks first: answer no to keep the append-only file.",
                 manual="edit redis's command in the Compose file by hand: replace --appendonly yes with "
-                "--appendonly no --save 60 1 and keep its other flags, then run './start.sh'",
+                "--appendonly no --save 60 1 --stop-writes-on-bgsave-error no and keep its other flags, then run './start.sh'",
+            )
+        if redis_persistence.stops_writing(definition.get("command")):
+            return _result(
+                WARN, name,
+                "When Redis cannot write a snapshot, on a full disk for example, it refuses every write: the app loses its "
+                "cache and nobody can sign in until there is space again.",
+                fix="Run './start.sh check --fix': it adds --stop-writes-on-bgsave-error no to redis's command and "
+                "recreates redis, so Redis goes on from memory.",
+                manual="add --stop-writes-on-bgsave-error no to redis's command in the Compose file, then run './start.sh'",
             )
         if state == redis_persistence.CUSTOM:
             return _result(

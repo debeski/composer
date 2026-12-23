@@ -536,6 +536,12 @@ def _recover_pointer(runtime, problem, *, restart, health_check, say, steps):
     )
 
 
+def _is_the_image_s(wanted: str, known: str, baked_version) -> bool:
+    """Does ``wanted`` name the release baked into the image (``known``, or asked for when empty)?"""
+    baked = known or (baked_version() if baked_version is not None else "")
+    return bool(baked) and version_sort_key(wanted) == version_sort_key(baked)
+
+
 @_exclusive
 def rollback_package_update(
     runtime: DluxRuntime,
@@ -566,9 +572,17 @@ def rollback_package_update(
     """
     say = progress or _noop
     steps: List[str] = []
+    wanted = str(target_version or "").strip()
     try:
         active = runtime.read_active()
     except UnusablePointer as exc:
+        if wanted and not _is_the_image_s(wanted, "", baked_version):
+            steps.append("refused")
+            return PackageUpdateResult(
+                ok=False, steps=steps,
+                message=f"{exc.problem} From there the only way back is the release baked into the image, not "
+                        f"{wanted}: run './start.sh dlux rollback' without --version. Nothing was changed.",
+            )
         return _recover_pointer(runtime, exc.problem, restart=restart, health_check=health_check,
                                 say=say, steps=steps)
     except DluxRuntimeError as exc:
@@ -579,6 +593,14 @@ def rollback_package_update(
         # The image's own release is in force, and DjangoLux's supervisor runs a
         # volume release only when it is newer than the image's: there is nothing
         # older to go back to, so take no backup and restart nothing.
+        if wanted and not _is_the_image_s(wanted, current, baked_version):
+            steps.append("refused")
+            return PackageUpdateResult(
+                ok=False, version=current, previous_version=current, steps=steps,
+                message="The DjangoLux release baked into the project image" + (f" ({current})" if current else "")
+                + f" is running, and a rollback cannot go below it, so {wanted} was not used. To run {wanted}, deploy a "
+                "project image that has it (WEB_IMAGE). Nothing was changed.",
+            )
         steps.append("nothing-to-roll-back")
         return PackageUpdateResult(
             ok=True, version=current, previous_version=current,
@@ -596,7 +618,7 @@ def rollback_package_update(
         if version_sort_key(version) < version_sort_key(current)
     ]
     baked = ""
-    if (targets or target_version) and baked_version is not None:
+    if (targets or wanted) and baked_version is not None:
         say("Reading the DjangoLux version baked into the image")
         baked = baked_version()
         if baked:
@@ -610,8 +632,7 @@ def rollback_package_update(
             ]
         else:
             say("Could not read it; choosing among every staged release below the active one")
-    if target_version:
-        wanted = str(target_version).strip()
+    if wanted:
         if wanted in targets:
             targets = [wanted]
         elif baked and version_sort_key(wanted) == version_sort_key(baked):

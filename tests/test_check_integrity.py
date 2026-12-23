@@ -526,6 +526,39 @@ class CheckFixLockTests(_Project):
         self.assertIn("pid 4242", fixed[0]["message"])
 
 
+class DevOverrideStampTests(_Project):
+    """C-21: compose.dev.yml kept its old stamp and check pointed at a document for ever."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("compose.yml", "name: demo\nx-environment: &e\n  DLUX_STACK_SCHEMA: \"6\"\nservices:\n  web:\n    image: x\n"
+                                  "  worker:\n    image: x\n")
+
+    def finding(self):
+        launcher = DockerComposeLauncher()
+        launcher.active_compose_files = ["compose.yml"]
+        with _in(self.root):
+            return launcher._check_stack_schema()
+
+    def dev(self, service):
+        self.write("compose.dev.yml", f"# dev\n# dlux stack schema 4\nservices:\n  {service}:\n    build: .\n")
+
+    def test_a_dev_file_that_only_lags_is_restamped(self):
+        self.dev("worker")
+        self.assertIn("check --fix' to restamp it", self.finding()["fix"])
+        updates, _notes, schema = stack_layout.plan_repair(self.root, ["compose.yml"])
+        self.assertEqual((schema, [path.name for path in updates]), (6, ["compose.dev.yml"]))
+        self.assertIn("# dlux stack schema 6\n", next(iter(updates.values())))
+
+    def test_one_that_overrides_celery_names_the_command_and_the_line(self):
+        self.dev("celery")
+        self.assertEqual(stack_layout.plan_repair(self.root, ["compose.yml"])[0], {})
+        found = self.finding()
+        self.assertEqual(found["level"], WARN)
+        self.assertIn("./start.sh -d check --fix", found["fix"])
+        self.assertIn("the 4 in line 2 to 6", found["fix"])
+
+
 class StoppedFixTests(_Project):
     """C-19, C-20: what a killed run leaves behind, and a disk that takes no more."""
 
