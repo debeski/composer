@@ -70,6 +70,34 @@ class FolderTests(unittest.TestCase):
         self.assertIn("./.proxy/Caddyfile", found["message"])
         self.assertNotIn("gone", found["message"])
 
+    def test_a_long_mount_is_read_too(self):
+        long = "    volumes:\n      - type: bind\n        source: ./.proxy/Caddyfile\n        target: /etc/caddy/Caddyfile\n"
+        self.write("compose.yml", COMPOSE + long)
+        self.assertEqual(self.levels()["proxy-config"], "ok")
+        (self.deploy / ".proxy" / "Caddyfile").unlink()
+        self.assertEqual(self.levels()["proxy-config"], "fail")
+
+    def test_a_compose_file_compose_refuses_fails_with_its_line(self):
+        text = COMPOSE + MOUNT
+        for wrong, line in ((text.replace("  web:\n", "\tweb:\n", 1), "a tab"),
+                            (text + "    image: again\n    image: twice\n", "second time")):
+            self.write("compose.yml", wrong)
+            found = self.found()["compose-config"]
+            self.assertEqual(found["level"], "fail")
+            self.assertRegex(found["message"], rf"line \d+: .*{line}")
+        self.write("compose.yml", text.replace("  web:\n", "  site:\n", 1))
+        self.assertEqual(self.levels()["compose-config"], "warn")
+
+    def test_a_proxy_file_with_an_open_brace_is_named(self):
+        self.write(".proxy/Caddyfile", CADDY.rstrip().removesuffix("}"))
+        self.assertIn("not closed", self.found()["proxy-config"]["message"])
+
+    def test_which_version_is_judged(self):
+        self.assertEqual(self.found("1.19.0;rm")["files"]["level"], "fail")
+        self.assertIn("DjangoLux 1.19.0 runs", self.found("1.19.0b4")["stack-schema"]["message"])
+        (self.project / "requirements.txt").write_text("django-lux>=1.18,<2\n", encoding="utf-8")
+        self.assertIn("the lowest version", self.found()["stack-schema"]["message"])
+
     def test_the_composer_pin(self):
         self.write(".composer-image", PIN.format("1.12.7"))
         self.assertEqual(self.levels()["composer-image"], "ok")

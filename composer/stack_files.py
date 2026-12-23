@@ -75,18 +75,21 @@ NEXT_DEPLOY = (
 
 
 def read(project_dir=".") -> Tuple[str, str]:
-    """``(owner, problem)``. A file that says anything else counts as ``server`` and is named in ``problem``."""
+    """``(owner, problem)``. A file that is there and says neither word is named in ``problem`` and counts as
+    ``repository``: somebody meant to say something, and that way nothing here is written."""
     path = Path(project_dir) / FILENAME
     try:
-        text = path.read_text(encoding="utf-8").strip()
+        text = path.read_text(encoding="utf-8-sig").strip()
     except FileNotFoundError:
         return SERVER, ""
     except (OSError, ValueError) as exc:
-        return SERVER, f"{FILENAME} cannot be read ({exc})"
-    if text in OWNERS:
-        return text, ""
+        return REPOSITORY, f"{FILENAME} cannot be read ({exc}), so no stack file is changed here"
+    if text.lower() in OWNERS:
+        return text.lower(), ""
     shown = text.splitlines()[0][:40] if text else ""
-    return SERVER, f"{FILENAME} says '{shown}'; it must say {SERVER} or {REPOSITORY}"
+    return REPOSITORY, (
+        f"{FILENAME} says '{shown}'; it must say {SERVER} or {REPOSITORY}, and until it does no stack file is changed here"
+    )
 
 
 def in_repository(project_dir=".") -> bool:

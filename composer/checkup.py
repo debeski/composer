@@ -3198,7 +3198,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         owner, problem = stack_files.read(".")
         if problem:
             results.append(_result(
-                WARN, "stack-files", f"{problem}. Composer takes the server as the owner of the stack files.",
+                WARN, "stack-files", f"{problem}.",
                 fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
                 manual=f"correct {stack_files.FILENAME}",
             ))

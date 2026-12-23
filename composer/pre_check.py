@@ -286,6 +286,14 @@ class PreCheckMixin:
         from .cli import parse_pre_check_args
 
         args = parse_pre_check_args(argv)
+        try:
+            mode = resolve(False, os.environ)
+        except PreCheckError as exc:
+            print(f"✖ {exc}\n✖ A start would be refused.", file=sys.stderr)
+            return EXIT_REFUSED
+        if args.dev:
+            print("✅ A development start (-d) is not checked: it is built from the source.")
+            return 0
         self.compose_file = args.file
         self.resolve_active_compose_files()
         self.discover_services(silent=True)
@@ -306,6 +314,9 @@ class PreCheckMixin:
         repository = stack_files.in_repository(".")
         if pending and repository:
             print(f"⚠ The repository lacks {stack_files.describe(pending)}. {stack_files.IN_THE_REPOSITORY}")
+        elif pending and mode != ON:
+            print(f"⚠ Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
+                  "'./start.sh check --fix' does it.")
         elif pending:
             later = [key for key in pending if key in _RESTAMPING and keep_database]
             now = [key for key in pending if key not in later]
@@ -316,7 +327,7 @@ class PreCheckMixin:
                       "with the next new image, or now with './start.sh check --fix'.")
         for warning in warnings:
             print(f"⚠ {warning}")
-        fixable = bool(pending) and not repository
+        fixable = bool(pending) and not repository and mode == ON
         for stop in stops:
             # The start repairs first and judges after it.
             settled = fixable and stop.startswith("Stack gate") and "needs_worker" in pending
@@ -324,6 +335,9 @@ class PreCheckMixin:
             if settled:
                 continue
             self._pre_check_refused = True
+        if getattr(self, "_pre_check_refused", False) and mode != ON:
+            print(f"⚠ A start would go ahead and fail: {ENV_KEY} is {mode}, so nothing stops it.", file=sys.stderr)
+            return 0
         if getattr(self, "_pre_check_refused", False):
             print("✖ A start would be refused.", file=sys.stderr)
             return EXIT_REFUSED

@@ -1,4 +1,5 @@
 import argparse
+import sys
 
 
 def _add_post_check_options(parser):
@@ -42,16 +43,27 @@ def _add_pre_check_option(parser):
     )
 
 
+#: Not argparse's 2, which says that a start would be refused.
+EXIT_USAGE = 64
+
+
 def parse_pre_check_args(argv):
     """Parse arguments for the `pre-check` subcommand."""
     parser = argparse.ArgumentParser(
         prog="composer pre-check",
         description=(
             "Say what the next start would repair first, warn about or refuse, and change nothing. "
-            "Exit 2 when a start would be refused: for a pipeline's step before the start."
+            "Exit 2 when a start would be refused, 64 on a wrong option: for a pipeline's step before the start."
         ),
     )
     parser.add_argument("-f", "--file", help="Specify an alternate compose file")
+    parser.add_argument("-d", "--dev", action="store_true", help="A development start, which is not checked")
+
+    def error(message):
+        parser.print_usage(sys.stderr)
+        parser.exit(EXIT_USAGE, f"{parser.prog}: error: {message}\n")
+
+    parser.error = error
     return parser.parse_args(argv)
 
 
@@ -78,7 +90,7 @@ def parse_args():
             "      Name services to update only those; the deployer is left as is.\n"
             "      --post-check runs 'check' once the deploy is healthy (exit 3 on a\n"
             "      FAIL); --post-check-fix runs 'check --fix -y' (COMPOSER_POST_CHECK).\n"
-            "  pre-check [-f FILE]\n"
+            "  pre-check [-f FILE] [-d]\n"
             "      Say what the next start would repair, warn about or refuse, and\n"
             "      change nothing (exit 2 when it would be refused).\n"
             "  pull [-f FILE] [-d] [service...]\n"

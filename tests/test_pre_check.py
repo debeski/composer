@@ -224,6 +224,31 @@ class StageTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("A start would be refused", text)
 
+    def test_the_command_follows_the_start_s_mode(self):
+        fails = {"_check_proxy_config": lambda: {"level": "fail", "message": "caddy rejects it.", "fix": ""}}
+        for mode in ("report", "off"):
+            with self.subTest(mode), patch.dict(os.environ, {"COMPOSER_PRE_CHECK": mode}):
+                code, text = self.command()
+                self.assertEqual(code, 0)
+                self.assertNotIn("The start brings", text)
+                self.assertIn(f"while COMPOSER_PRE_CHECK is {mode}", text)
+                code, text = self.command(**fails)
+                self.assertEqual(code, 0)
+                self.assertIn("go ahead and fail", text)
+        with patch.dict(os.environ, {"COMPOSER_PRE_CHECK": "yes"}):
+            code, text = self.command()
+        self.assertEqual(code, 2)
+        self.assertIn("nothing was deployed", text)
+
+    def test_a_wrong_option_is_not_a_refusal(self):
+        launcher = DockerComposeLauncher()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            launcher.handle_pre_check(["--nonsense"])
+        self.assertEqual(caught.exception.code, 64)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(launcher.handle_pre_check(["-d"]), 0)
+        self.assertIn("not checked", out.getvalue())
+
 
 class ComplaintTests(unittest.TestCase):
     def test_caddy_s_json_is_read_and_its_warnings_dropped(self):

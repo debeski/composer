@@ -16,8 +16,18 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import image_pin, media_migration, send_files, stack_files, stack_layout, worker_migration, wrappers
-from .safe_files import not_utf8_line
+from . import (
+    image_pin,
+    media_migration,
+    proxy_syntax,
+    send_files,
+    stack_files,
+    stack_layout,
+    worker_migration,
+    wrappers,
+    yaml_faults,
+)
+from .safe_files import not_utf8_line, read_stack_text
 from .stack_cleanup import StackCleanupError
 from .stack_schema import collect_stamps, mixed_line_endings
 from .version_gate import STACK_SCHEMA_FLOORS
@@ -29,8 +39,9 @@ COMPOSE_NAMES = ("compose.yml", "docker-compose.yml")
 COMPOSER_FLOORS = (
     ((1, 14, 0), "1.8.0b1"), ((1, 15, 0), "1.9.0b2"), ((1, 16, 0), "1.10.0b1"), ((1, 17, 0), "1.11.0b1"),
 )
-_BIND = re.compile(r"""^[ \t]+-[ \t]+["']?(\./\.(?:proxy|nginx)/[^:"'\s]+):""", re.M)
-_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
+_BIND = re.compile(r"""(?:^[ \t]+-[ \t]+["']?|\bsource:[ \t]*["']?)(\./\.(?:proxy|nginx)/[^:"'\s,}]+)""", re.M)
+_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:(?:a|b|rc)\d+)?(?:\.(?:post|dev)\d+)?", re.I)
+_PINNED = re.compile(r"django-lux(?:\[[^\]]+\])?\s*==", re.I)
 HOW = "Run './start.sh check --fix' in a checkout of the project and commit what it changes"
 
 
@@ -39,7 +50,7 @@ def _result(level: str, name: str, message: str, fix: str = "") -> Dict[str, Any
 
 
 def parse_version(text: str) -> Optional[Tuple[int, int, int]]:
-    match = _VERSION.match(str(text or "").strip())
+    match = _VERSION.fullmatch(str(text or "").strip())
     return tuple(int(part or 0) for part in match.groups()) if match else None
 
 
@@ -48,8 +59,30 @@ def project_dlux(folder: Path) -> Tuple[Optional[Tuple[int, int, int]], str]:
     for place in (folder, folder.parent):
         found = worker_migration.declared_dlux(place)
         if found:
-            return found, "requirements" if place == folder else f"{place.name}'s requirements"
+            where = "requirements" if place == folder else f"{place.name}'s requirements"
+            return found, where if _is_pinned(place) else f"the lowest version {where} allow; --dlux judges another"
     return None, ""
+
+
+def _is_pinned(place: Path) -> bool:
+    return any(
+        _PINNED.search((place / name).read_text(encoding="utf-8", errors="replace"))
+        for name in ("requirements.txt", "pyproject.toml") if (place / name).is_file()
+    )
+
+
+def _compose_file(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
+    """What Compose itself would refuse, as far as the text shows it."""
+    faults = yaml_faults.find(text)
+    if faults:
+        shown = "; ".join(f"line {line}: {what}" for line, what in faults[:4])
+        return [_result(FAIL, "compose-config", f"Compose does not read {compose}: {shown}.")]
+    services = re.search(r"(?ms)^services:[ \t]*(?:#[^\n]*)?\n(.*?)(?=^[^\s#]|\Z)", text)
+    if re.search(r"(?m)^include:", text) or (services is None and re.search(r"(?m)^services:", text)):
+        return []
+    if services and re.search(r"""(?m)^[ ]+["']?web["']?[ \t]*:""", services.group(1)):
+        return []
+    return [_result(WARN, "compose-config", f"{compose} has no web service, so it does not start DjangoLux.")]
 
 
 def _needs(dlux: Tuple[int, int, int], floors) -> Any:
@@ -74,6 +107,7 @@ def inspect(folder: str = ".", dlux: str = "") -> List[Dict[str, Any]]:
     if dlux and version is None:
         return [_result(FAIL, "files", f"--dlux {dlux} is not a version.")]
 
+    results += _compose_file(root, compose, text)
     results += _schema(root, compose, version, where)
     results += _proxy(root, text)
     results += _composer(root, version)
@@ -140,6 +174,12 @@ def _proxy(root: Path, compose: str) -> List[Dict[str, Any]]:
             FAIL, "proxy-config", f"The Compose file mounts {', '.join(missing)}, which is not in the folder: Docker would "
             "create an empty directory in its place, and the proxy would not start.",
         ))
+    for name, read in (("Caddyfile", proxy_syntax.caddy), ("default.conf.template", proxy_syntax.nginx)):
+        path = root / ".proxy" / name
+        if path.is_file() and read(read_stack_text(path)) is None:
+            results.append(_result(
+                WARN, "proxy-config", f".proxy/{name} has a brace or a quote that is not closed, so the proxy refuses it.",
+            ))
     state = media_migration.inspect(root)
     exposed = sorted(name for name, kind in state["files"].items() if kind == media_migration.LEGACY)
     if exposed:
