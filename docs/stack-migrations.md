@@ -169,7 +169,9 @@ The word is read in any case. A file that says anything else, or cannot be read,
 With `repository`:
 
 - `check` gives the same findings. Where the repair is a file, it says to change it in
-  the repository.
+  the repository. Where a value is missing or wrong (`DLUX_KEY`, `DLUX_FRONT_PROXY`,
+  `ADMIN_PASS`, a sign-in value or Apple's key file, `CADDY_HTTPS`), it says to change it in
+  the settings the pipeline writes to the server, and never to commit it.
 - `check --fix` and the Operations card make every repair of the server itself: file
   owners, the app's access to its data, leftover containers, Redis recovery, the published
   maintenance page. They name the file repairs and change none. The card still shows each

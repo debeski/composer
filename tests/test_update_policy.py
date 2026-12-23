@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer import executor_ops, ops, update_policy, update_policy_env
+from composer import executor_ops, ops, stack_files, update_policy, update_policy_env
 from composer.agent import ComposerAgent
 from composer.checkup import CheckupMixin
 from composer.watcher import WatchRuntime, run_watch
@@ -435,6 +435,12 @@ class CheckTests(unittest.TestCase):
         )
         stub._policy_path_list_readers = lambda: CheckupMixin._policy_path_list_readers(stub)
         return CheckupMixin._check_update_policy(stub)
+
+    def test_where_a_pipeline_owns_the_files_an_unknown_value_is_corrected_in_its_settings(self):
+        with patch("composer.stack_files.in_repository", return_value=True):
+            result = self._check({"DLUX_UPDATE_POLICY": "sometimes"}, self.FULL)
+        self.assertIn(stack_files.SETTINGS, result["fix"])
+        self.assertNotIn("./start.sh", result["fix"])
 
     FULL = {"services": {name: {"environment": {"DLUX_UPDATE_POLICY": "x"}} for name in update_policy_env.READERS}}
 
