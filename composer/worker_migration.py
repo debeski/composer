@@ -32,7 +32,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import maintenance_migration, media_migration
+from . import compose_edit, maintenance_migration, media_migration
 from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
@@ -48,9 +48,7 @@ from .stack_schema import (
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
-    _compose_model,
     _project_file,
-    _stage_candidate,
 )
 
 #: The first DjangoLux with ``manage.py dlux_worker``.
@@ -527,19 +525,11 @@ def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
 
 
 def _validate(command_runner, project_root, sources, updates, environment) -> None:
-    staged: Dict[Path, Path] = {}
-    try:
-        for path in sources:
-            if path in updates:
-                staged[path] = _stage_candidate(path, updates[path])
-        model = _compose_model(
-            command_runner, project_root, [staged.get(path, path) for path in sources],
-            environment, "The migrated Compose configuration",
-        )
-    finally:
-        for candidate in staged.values():
-            if candidate.exists():
-                candidate.unlink()
+    _before, model = compose_edit.checked_model(
+        project_root, sources, updates,
+        compose_edit.only((WORKER,), (CELERY,), variables={"COMPOSER_AGENT_RESTART_SERVICES"}),
+        environment=environment, command_runner=command_runner,
+    )
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     worker = services.get(WORKER)
     if not isinstance(worker, dict):
@@ -669,19 +659,11 @@ def retire_celery(
     ensure_writable(project_root, updates)
     if not shutil.which("docker"):
         raise WorkerMigrationError("Docker is required to validate the Compose configuration without celery.")
-    staged: Dict[Path, Path] = {}
-    try:
-        for path in sources:
-            if path in updates:
-                staged[path] = _stage_candidate(path, updates[path])
-        model = _compose_model(
-            command_runner, project_root, [staged.get(path, path) for path in sources],
-            environment, "The Compose configuration without celery",
-        )
-    finally:
-        for candidate in staged.values():
-            if candidate.exists():
-                candidate.unlink()
+    _before, model = compose_edit.checked_model(
+        project_root, sources, updates,
+        compose_edit.only((WORKER,), (CELERY,), variables={"COMPOSER_AGENT_RESTART_SERVICES"}),
+        environment=environment, command_runner=command_runner,
+    )
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     if CELERY in services:
         raise WorkerMigrationError("Another Compose file still defines celery; remove it there by hand.")

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, List, Mapping, Optional
 
 from . import safe_files
 from .constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
@@ -1231,6 +1231,75 @@ def dlux_runtime_migration_floor(project_dir: str = ".", *, compose_file: str = 
     return _runtime_migration_floor(read_stack_text(compose_path))
 
 
+#: What the generated-block migrations may change on a service that is not one of Composer's.
+_MIGRATED_KEYS = ("command", "depends_on", "entrypoint", "networks", "post_start", "pre_start", "volumes")
+_MIGRATED_SERVICES = frozenset({
+    "composer-agent", "composer-executor", "composer-updater", "dlux-updater", "docker-proxy", "docker-socket-proxy",
+})
+
+
+def _migration_change(change) -> bool:
+    """Is this difference in the resolved stack one a generated-block migration means to make?"""
+    from . import compose_edit
+
+    path = change[0]
+    if path[:1] in (("networks",), ("volumes",)):
+        return len(path) == 2
+    if path[:1] != ("services",) or len(path) < 2:
+        return False
+    if path[1] in _MIGRATED_SERVICES:
+        return True
+    if len(path) >= 4 and path[2] == "labels":
+        return path[3].startswith("org.dlux.")
+    if len(path) == 3 and path[2] in ("labels", "environment"):
+        given = [side for side in change[1:] if isinstance(side, Mapping)]
+        ours = ("org.dlux.",) if path[2] == "labels" else ("DLUX_", "COMPOSER_")
+        return bool(given) and all(str(key).startswith(ours) for side in given for key in side)
+    service, name = compose_edit.variable(change)
+    if service and name:
+        return name.startswith(("DLUX_", "COMPOSER_"))
+    return len(path) >= 3 and path[2] in _MIGRATED_KEYS
+
+
+def _resolved(command_runner, project_root: Path, contents: str, *, base: Optional[Path] = None) -> Dict[str, Any]:
+    """The stack ``contents`` resolves to (over ``base``, when given). Raises when Compose refuses it."""
+    result = command_runner(
+        ["docker", "compose", "--project-directory", str(project_root),
+         *(["-f", str(base)] if base else []), "-f", "-", "config", "--format", "json"],
+        cwd=str(project_root),
+        check=False,
+        capture_output=True,
+        text=True,
+        input=contents,
+    )
+    if result.returncode != 0:
+        detail = str(result.stderr or "").strip()[:1000]
+        raise AgentInstallError(
+            "docker compose config failed" + (" for the dev override" if base else "")
+            + "; no project files were changed" + (f": {detail}" if detail else "")
+        )
+    try:
+        model = json.loads(result.stdout or "")
+    except (TypeError, ValueError):
+        model = None
+    if not isinstance(model, dict):
+        raise AgentInstallError("docker compose config gave no readable configuration; no project files were changed")
+    return model
+
+
+def _validate_migration(command_runner, project_root: Path, contents: str, updated: str, *, base=None) -> None:
+    """The new file resolves, and differs from the old one only where the migration means it to."""
+    from . import compose_edit
+
+    after = _resolved(command_runner, project_root, updated, base=base)
+    if updated != contents:
+        before = _resolved(command_runner, project_root, contents, base=base)
+        try:
+            compose_edit.compare(before, after, _migration_change)
+        except compose_edit.StackCleanupError as exc:
+            raise AgentInstallError(str(exc)) from exc
+
+
 def _apply_stack_migration(
     project_dir: str,
     *,
@@ -1287,18 +1356,7 @@ def _apply_stack_migration(
     )
     if probe.returncode != 0:
         raise AgentInstallError("Docker Compose v2 is required to apply the stack migration.")
-    validation = command_runner(
-        ["docker", "compose", "--project-directory", str(project_root), "-f", "-", "config"],
-        cwd=str(project_root),
-        check=False,
-        capture_output=True,
-        text=True,
-        input=updated,
-    )
-    if validation.returncode != 0:
-        detail = str(validation.stderr or "").strip()[:1000]
-        suffix = f": {detail}" if detail else ""
-        raise AgentInstallError(f"docker compose config failed; no project files were changed{suffix}")
+    _validate_migration(command_runner, project_root, contents, updated)
     dropped = sorted(_service_names(contents) - _service_names(updated)) if changed else []
     if dropped:
         _remove_service_containers(project_root, compose_path, name_match.group(1), dropped, command_runner)
@@ -1385,21 +1443,7 @@ def _apply_dev_override_migration(
     )
     if probe.returncode != 0:
         raise AgentInstallError("Docker Compose v2 is required to apply the dev override migration.")
-    validation = command_runner(
-        ["docker", "compose", "--project-directory", str(project_root),
-         "-f", str(base_path), "-f", "-", "config"],
-        cwd=str(project_root),
-        check=False,
-        capture_output=True,
-        text=True,
-        input=updated,
-    )
-    if validation.returncode != 0:
-        detail = str(validation.stderr or "").strip()[:1000]
-        suffix = f": {detail}" if detail else ""
-        raise AgentInstallError(
-            f"docker compose config failed for the dev override; no project files were changed{suffix}"
-        )
+    _validate_migration(command_runner, project_root, contents, updated, base=base_path)
     if changed:
         result["backup_root"] = str(_write_compose(project_root, compose_path, updated))
     result["applied"] = True

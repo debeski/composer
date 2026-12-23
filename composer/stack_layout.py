@@ -19,14 +19,12 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import maintenance_migration, media_migration, send_files, worker_migration
+from . import compose_edit, maintenance_migration, media_migration, send_files, worker_migration
 from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
-    _compose_model,
     _project_file,
-    _stage_candidate,
 )
 from .stack_schema import (
     STAMPED_FILES,
@@ -202,19 +200,9 @@ def repair(
     if any(path in updates for path in sources):
         if not shutil.which("docker"):
             raise StackCleanupError("Docker is required to validate the restamped Compose configuration.")
-        staged: Dict[Path, Path] = {}
-        try:
-            for path in sources:
-                if path in updates:
-                    staged[path] = _stage_candidate(path, updates[path])
-            _compose_model(
-                command_runner, project_root, [staged.get(path, path) for path in sources],
-                environment, "The restamped Compose configuration",
-            )
-        finally:
-            for candidate in staged.values():
-                if candidate.exists():
-                    candidate.unlink()
+        compose_edit.checked_model(
+            project_root, sources, updates, compose_edit.only(), environment=environment, command_runner=command_runner,
+        )
     archive = _archive_root(project_root)
     result["backup_root"] = str(archive)
     write_updates(project_root, updates, archive / "stack-schema")

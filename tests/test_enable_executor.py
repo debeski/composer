@@ -1,9 +1,11 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from tests.compose_model import docker_ok
 from composer.agent_installer import (
+    _apply_stack_migration,
     AgentInstallError,
     _transform_compose,
     _transform_to_hardened,
@@ -188,7 +190,7 @@ class EnableExecutorTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._project(root, _agent_compose())
-            runner = Mock(return_value=Mock(returncode=0, stderr=""))
+            runner = Mock(side_effect=docker_ok)
             result = enable_executor(str(root), apply=True, command_runner=runner)
             self.assertTrue(result["applied"])
             self.assertTrue(result["backup_root"])
@@ -206,7 +208,7 @@ class EnableExecutorTests(unittest.TestCase):
             def runner(argv, **kwargs):
                 text = (root / "compose.yml").read_text(encoding="utf-8")
                 seen.append((list(argv), "  docker-socket-proxy:\n" in text))
-                return Mock(returncode=0, stderr="", stdout="")
+                return docker_ok(argv, **kwargs)
 
             enable_executor(str(root), apply=True, command_runner=runner)
             removals = [(argv, defined) for argv, defined in seen if "rm" in argv]
@@ -223,18 +225,35 @@ class EnableExecutorTests(unittest.TestCase):
             self._project(root, _agent_compose())
 
             def runner(argv, **kwargs):
-                return Mock(returncode=1 if "rm" in argv else 0, stderr="daemon gone", stdout="")
+                return Mock(returncode=1, stderr="daemon gone", stdout="") if "rm" in argv else docker_ok(argv, **kwargs)
 
             with self.assertRaises(AgentInstallError) as caught:
                 enable_executor(str(root), apply=True, command_runner=runner)
             self.assertIn("no project files were changed", str(caught.exception))
             self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), _agent_compose())
 
+    def test_a_change_outside_the_migration_writes_nothing(self):
+        for old, new, name in (
+            ("image: demo:latest", "image: other:latest", "services.web.image"),
+            ("    image: demo:latest\n", "    image: demo:latest\n    environment:\n      MAIL: x\n", "services.web.environment"),
+        ):
+            with self.subTest(name), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                text = "name: demo_project\nservices:\n  web:\n    image: demo:latest\n"
+                self._project(root, text)
+                with patch("composer.agent_installer.shutil.which", return_value="docker"), \
+                        self.assertRaisesRegex(AgentInstallError, name + ".*nothing was written"):
+                    _apply_stack_migration(
+                        str(root), compose_file="", transform=lambda contents, _slug: contents.replace(old, new),
+                        redeploy_command="", apply=True, allow_unverified_dlux=True, include_diff=False,
+                        command_runner=docker_ok)
+                self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), text)
+
     def test_apply_is_a_noop_when_already_hardened(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._project(root, _transform_to_hardened(_agent_compose(), "demo_project"))
-            runner = Mock(return_value=Mock(returncode=0, stderr=""))
+            runner = Mock(side_effect=docker_ok)
             result = enable_executor(str(root), apply=True, command_runner=runner)
             self.assertEqual(result["files"], [])
             self.assertEqual(result["command"], "")

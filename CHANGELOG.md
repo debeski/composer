@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Repairs Change Only What They Mean To**: a repair that passes a variable to a service works from the structure of its `environment:` block and compares the resolved Compose configuration before and after. When anything else would change, or the block is written in a form it does not read, nothing is written and `check` names the line to add by hand. This holds for the repairs before a start too.
+- **Repairs Change Only What They Mean To**: every repair of a Compose file compares the resolved configuration before and after, and writes nothing when anything else would change. A repair that passes a variable to a service works from the structure of its `environment:` block; for a form it does not read, `check` names the line to add by hand. This holds for the repairs before a start too.
 - **The Download Route Goes Only To `web`**: `check --fix` adds the stored-file route to the one generated route that leads to `web`, whatever other services the Caddyfile has. `send-files` is a FAIL when the route is on another service.
 - **Public Stored Files Are Found In Every Proxy File**: `stored-files` names the file and line of a route that hands out the media folder without asking the app, in `.proxy/sites/` too. A comment no longer counts as the access check.
 - **The Agent Sees No Secrets File, Wherever It Is Kept**: `check --fix` covers `.env` and `secrets/` in `composer-agent` as well as `.secrets/`, for the places the project has. `topology` warns while the agent can read one.

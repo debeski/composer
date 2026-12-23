@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tests.compose_model import docker_ok
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
 
@@ -703,7 +704,7 @@ class DroppedServiceRemovalTests(unittest.TestCase):
         def runner(argv, **kwargs):
             text = (self.root / "compose.yml").read_text(encoding="utf-8")
             seen.append((list(argv), "  dlux-updater:\n" in text))
-            return Mock(returncode=0, stderr="", stdout="")
+            return docker_ok(argv, **kwargs)
 
         self._run(runner)
 
@@ -720,7 +721,7 @@ class DroppedServiceRemovalTests(unittest.TestCase):
         from tests.test_dlux_init_container_migration import DEPLOYED
 
         def runner(argv, **kwargs):
-            return Mock(returncode=1 if "rm" in argv else 0, stderr="daemon gone", stdout="")
+            return Mock(returncode=1, stderr="daemon gone", stdout="") if "rm" in argv else docker_ok(argv, **kwargs)
 
         with self.assertRaises(AgentInstallError) as caught:
             self._run(runner)

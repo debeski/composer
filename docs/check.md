@@ -110,10 +110,10 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    gains one line), so a `db` that merges it is listed too. Declining reports `fix`
    WARN "Changes declined."
 2. **Validate first.** Every repair validates its result with `docker compose config`
-   before writing. A repair that passes a variable to a service, or edits the `redis` or
-   `caddy` service, also compares the resolved configuration before and after: when
-   anything differs beyond the variables or keys it means to change, it writes nothing
-   and names the line to add by hand. It edits an `environment:` written one entry per
+   before writing. A repair of a Compose file also compares the resolved configuration
+   before and after: when anything differs beyond what it means to change (another
+   variable, an image, a port, build arguments), it writes nothing and says what it would
+   have altered. A repair that passes a variable to a service edits an `environment:` written one entry per
    line, as a mapping or a list; any other form is left to you. A changed proxy file mounted by Caddy or Nginx is validated as
    well, with `caddy validate` or `nginx -t` in a throwaway `docker run --rm --network
    none` of the proxy's image: the service's existing bind mounts, its environment

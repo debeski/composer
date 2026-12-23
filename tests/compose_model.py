@@ -23,6 +23,8 @@ def _mapping(loader, node, deep=False):
 
 
 def _override(loader, _suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return None
     return loader.construct_sequence(node, deep=True) if isinstance(node, yaml.SequenceNode) else _mapping(loader, node)
 
 
@@ -84,11 +86,12 @@ def _merge(base, other):
     return other
 
 
-def resolve(paths, environ=None):
+def resolve(paths, environ=None, stdin=""):
     environ = dict(environ or {})
     model = {}
     for path in paths:
-        document = _resolve(yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_Loader) or {}, environ)
+        text = stdin if path == "-" else Path(path).read_text(encoding="utf-8")
+        document = _resolve(yaml.load(text, Loader=_Loader) or {}, environ)
         document["services"] = {
             name: _service(body, environ) for name, body in (document.get("services") or {}).items()}
         model = _merge(model, document)
@@ -99,12 +102,17 @@ def resolve(paths, environ=None):
     return model
 
 
-def docker(args, *, env=None, **_ignored):
+def docker(args, *, env=None, input="", **_ignored):
     """A ``command_runner``: answers ``docker compose … config``, and refuses anything else."""
     if "config" not in args:
         return SimpleNamespace(returncode=1, stdout="", stderr="not in this test")
     paths = [args[index + 1] for index, word in enumerate(args) if word == "-f"]
     try:
-        return SimpleNamespace(returncode=0, stdout=json.dumps(resolve(paths, env)), stderr="")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(resolve(paths, env, input)), stderr="")
     except yaml.YAMLError as exc:
         return SimpleNamespace(returncode=15, stdout="", stderr=str(exc))
+
+
+def docker_ok(args, **kwargs):
+    """As ``docker``, and every other command succeeds and says nothing."""
+    return docker(args, **kwargs) if "config" in args else SimpleNamespace(returncode=0, stdout="", stderr="")

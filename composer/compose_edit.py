@@ -227,6 +227,17 @@ def variables_only(names: Iterable[str], services: Optional[Iterable[str]] = Non
     return allowed
 
 
+def only(*keys: Tuple[str, ...], variables: Iterable[str] = ()) -> Callable[[Change], bool]:
+    """Allow the schema stamp, ``variables``, and everything at or below each ``(service, ...)`` of ``keys``."""
+    named = variables_only({"DLUX_STACK_SCHEMA", *variables})
+
+    def allowed(change: Change) -> bool:
+        path = change[0]
+        return named(change) or any(path[:1] == ("services",) and path[1:len(key) + 1] == key for key in keys)
+
+    return allowed
+
+
 def compare(before: Mapping[str, Any], after: Mapping[str, Any], allowed: Callable[[Change], bool]) -> None:
     """Raise when the models differ in anything ``allowed`` does not accept. Names what would change, never a value."""
     other = [".".join(change[0]) for change in changes(before, after) if not allowed(change)]

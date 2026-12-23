@@ -948,7 +948,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self._invalid_compose_stamp = invalid
             schema, why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
             values = ", ".join(f'"{value}"' for value in dict.fromkeys(invalid))
-            if all(value.isdigit() and int(value) > stack_layout.NEWEST_KNOWN for value in invalid):
+            if all(value.isdigit() and 0 < int(value) - stack_layout.NEWEST_KNOWN <= 10 for value in invalid):
                 return _result(
                     FAIL, "stack-schema",
                     f"{compose} is on stack schema {values}, and this Composer knows schemas up to "

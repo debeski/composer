@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock
 
+from tests.compose_model import docker_ok
 from composer.agent_installer import (
     _transform_post_start_to_label,
     enable_post_start_label,
@@ -296,7 +297,7 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "compose.yml"
             path.write_text(LEGACY_COMPOSE)
-            runner = Mock(return_value=Mock(returncode=0, stdout="", stderr=""))
+            runner = Mock(side_effect=docker_ok)
             result = enable_post_start_label(tmp, apply=True, command_runner=runner)
             self.assertTrue(result["applied"])
             self.assertTrue(result["backup_root"])

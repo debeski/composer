@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
-from . import maintenance_page, safe_files
+from . import compose_edit, maintenance_page, safe_files
 from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
@@ -37,7 +37,6 @@ from .stack_cleanup import (
     _active_proxy_mounts,
     _archive_root,
     _compose_args,
-    _compose_model,
     _project_file,
     _run,
     _running_services,
@@ -276,7 +275,10 @@ def migrate(
     if not shutil.which("docker"):
         raise StackCleanupError("Docker is required to validate the migrated proxy configuration.")
 
-    model = _compose_model(command_runner, project_root, sources, environment, "Original configuration")
+    model, _after = compose_edit.checked_model(
+        project_root, sources, updates, compose_edit.only(("caddy", "volumes"), ("nginx", "volumes")),
+        environment=environment, command_runner=command_runner,
+    )
     secrets = secrets_file(project_root)
     proxy_updates = {
         path: text for path, text in updates.items() if path not in sources and path != secrets

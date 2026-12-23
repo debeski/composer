@@ -267,8 +267,7 @@ class MigrateTests(unittest.TestCase):
 
         self.assertTrue(outcome["applied"])
         self.assertIn("compose.yml", outcome["files"])
-        self.assertEqual(len(compose.calls), 1)
-        self.assertIn("config", compose.calls[0])
+        self.assertTrue(all("config" in call for call in compose.calls), compose.calls)
         self.assertIn("worker", _load((self.root / "compose.yml").read_text(encoding="utf-8"))["services"])
         archived = Path(outcome["backup_root"]) / "worker-migration" / "compose.yml"
         self.assertEqual(archived.read_text(encoding="utf-8"), self.original)
