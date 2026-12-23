@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import compose_edit, front_proxy
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _active_proxy_mounts,
@@ -273,12 +274,12 @@ def _plan(project_root: Path, compose_files: Sequence[str], environment: Mapping
     updates: Dict[Path, str] = {}
     if not choice["wanted"] or choice["problems"]:
         return sources, updates, "; ".join(choice["problems"])
-    defining = next((path for path in sources if _span(path.read_text(encoding="utf-8"), SERVICE) is not None
-                     and "ports" in path.read_text(encoding="utf-8")[slice(*_span(path.read_text(encoding="utf-8"), SERVICE))]), None)
+    defining = next((path for path in sources if _span(read_stack_text(path), SERVICE) is not None
+                     and "ports" in read_stack_text(path)[slice(*_span(read_stack_text(path), SERVICE))]), None)
     if defining is None:
         return sources, updates, "The stack has no caddy service that publishes a port."
     try:
-        text = defining.read_text(encoding="utf-8")
+        text = read_stack_text(defining)
         candidate = migrate_compose(text, secure=choice["secure"], bind=bool(choice["bind"]))
         if candidate != text:
             updates[defining] = candidate
@@ -286,7 +287,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], environment: Mapping
             path = (project_root / CADDYFILE).resolve()
             if not path.is_file():
                 raise EdgeError(f"There is no {CADDYFILE}.")
-            text = path.read_text(encoding="utf-8")
+            text = read_stack_text(path)
             candidate = migrate_caddyfile(text)
             if candidate != text:
                 updates[path] = candidate
@@ -355,7 +356,7 @@ def migrate(
                 model, _only_caddy,
             )
         if caddyfile.is_file():
-            proxy = {caddyfile: updates.get(caddyfile) or caddyfile.read_text(encoding="utf-8")}
+            proxy = {caddyfile: updates.get(caddyfile) or read_stack_text(caddyfile)}
             mounts = [mount for mount in _active_proxy_mounts(model, root, proxy) if mount[0] == SERVICE]
             if mounts:
                 staged[caddyfile] = _stage_candidate(caddyfile, proxy[caddyfile])

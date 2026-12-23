@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
 from . import safe_files
+from .safe_files import read_stack_text
 from .proxy_cleanup import (
     PROXY_ROUTE_FILES,
     inspect_legacy_proxy_routes,
@@ -174,7 +175,9 @@ def _stage_candidate(source: Path, contents: str) -> Path:
         # In the source's own line endings, as the source will be written.
         from .stack_schema import line_ending
 
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline=line_ending(source)) as stream:
+        with os.fdopen(
+            descriptor, "w", encoding="utf-8", errors="surrogateescape", newline=line_ending(source)
+        ) as stream:
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
@@ -533,7 +536,7 @@ def remove_obsolete_services(
     compose_updates: Dict[Path, str] = {}
     removed: set[str] = set()
     for source in sources:
-        contents = source.read_text(encoding="utf-8")
+        contents = read_stack_text(source)
         originals[source] = contents
         updated, file_removed = remove_obsolete_service_blocks(contents, services)
         if file_removed:
@@ -546,7 +549,7 @@ def remove_obsolete_services(
             + ", ".join(unsupported_proxy_files)
         )
     for path in proxy_updates:
-        originals[path] = path.read_text(encoding="utf-8")
+        originals[path] = read_stack_text(path)
     updates = {**compose_updates, **proxy_updates}
 
     result: Dict[str, Any] = {
@@ -572,6 +575,7 @@ def remove_obsolete_services(
     if blocked:
         # The candidate replaces the file by rename, which a read-only file does not stop.
         raise StackCleanupError(read_only_message(project_root, blocked))
+    safe_files.ensure_utf8(updates)
     if not shutil.which("docker"):
         raise StackCleanupError("Docker is required to validate the cleaned Compose configuration.")
 
@@ -749,7 +753,7 @@ def remove_obsolete_services(
         post_volume_declarations = set().union(
             *(
                 _top_level_mapping_keys(
-                    source.read_text(encoding="utf-8"),
+                    read_stack_text(source),
                     "volumes",
                 )
                 for source in sources

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import maintenance_migration, media_migration, send_files, worker_migration
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -53,7 +54,7 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
         base, _dev = worker_migration._sources(project_root, compose_files)
     except StackCleanupError as exc:
         return None, str(exc)
-    contents = base.read_text(encoding="utf-8")
+    contents = read_stack_text(base)
     from .agent_installer import _runtime_migration_floor
 
     if _runtime_migration_floor(contents) != (0, 0, 0):
@@ -96,7 +97,7 @@ def _read(path: Path, secrets: Optional[Path]) -> str:
     if path == secrets:
         # Byte for byte, like restamp_secrets: only the stamp may change.
         return path.read_bytes().decode("utf-8", "surrogateescape")
-    return path.read_text(encoding="utf-8")
+    return read_stack_text(path)
 
 
 def disagreeing_files(project_root: Path, compose_files: Sequence[str]) -> Dict[Path, List[int]]:

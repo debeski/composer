@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import image_pin, media_migration, send_files, stack_files, stack_layout, worker_migration, wrappers
+from .safe_files import not_utf8_line
 from .stack_cleanup import StackCleanupError
 from .stack_schema import collect_stamps, mixed_line_endings
 from .version_gate import STACK_SCHEMA_FLOORS
@@ -77,6 +78,16 @@ def inspect(folder: str = ".", dlux: str = "") -> List[Dict[str, Any]]:
     results += _proxy(root, text)
     results += _composer(root, version)
     results += _wrappers(root)
+    named = [compose, ".proxy/Caddyfile", ".proxy/default.conf.template",
+             *sorted(str(path.relative_to(root)) for path in (root / ".proxy" / "sites").glob("*.caddy"))]
+    wrong = {name: line for name in named if (root / name).is_file() and (line := not_utf8_line(root / name))}
+    if wrong:
+        results.append(_result(
+            FAIL if compose in wrong else WARN, "file-encoding",
+            ", ".join(f"{name} line {line}" for name, line in wrong.items()) + ": a letter there is not UTF-8"
+            + (", and Compose does not read such a file." if compose in wrong else ", so 'check --fix' does not change the file."),
+            "Save the file as UTF-8.",
+        ))
     mixed = [name for name in (compose, ".proxy/Caddyfile", ".proxy/default.conf.template")
              if (root / name).is_file() and mixed_line_endings(root / name)]
     if mixed:
@@ -135,7 +146,13 @@ def _proxy(root: Path, compose: str) -> List[Dict[str, Any]]:
         results.append(_result(
             FAIL, "stored-files", f"SECURITY: {', '.join(exposed)} serves every /media/ file without asking the app.", f"{HOW}.",
         ))
-    elif state["gaps"]:
+    if state["open"]:
+        results.append(_result(
+            WARN if set(state["open"]) <= set(state["custom"]) else FAIL, "stored-files",
+            f"SECURITY: the whole media folder is served without asking the app: {media_migration.describe_open(state)}.",
+            "Remove that route, or give it the access check of the /media/* route in a fresh project.",
+        ))
+    if not exposed and not state["open"] and state["gaps"]:
         gaps = "; ".join(f"{file} lacks {', '.join(missing)}" for file, missing in sorted(state["gaps"].items()))
         results.append(_result(WARN, "stored-files", f"Stored files are served without every protective header: {gaps}.", f"{HOW}."))
     if not results:

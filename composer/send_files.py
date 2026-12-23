@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import media_migration, proxy_syntax
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import STAMPED_FILES, preview_diff, restamp_secrets, restamp_step, secrets_note
 
@@ -220,7 +221,7 @@ def inspect(project_root: Path) -> Dict[str, List[str]]:
     """The project's proxy files by state. Reads files only."""
     found: Dict[str, List[str]] = {SENDS: [], READY: [], CUSTOM: [], MISPLACED: []}
     for relative, path, kind in media_migration._proxy_files(Path(project_root)):
-        found[classify(path.read_text(encoding="utf-8"), kind)].append(str(relative))
+        found[classify(read_stack_text(path), kind)].append(str(relative))
     return found
 
 
@@ -244,7 +245,7 @@ def _plan(
     updates: Dict[Path, str] = {}
     custom = False
     for _relative, path, kind in media_migration._proxy_files(project_root):
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         state = classify(text, kind)
         custom = custom or state in (CUSTOM, MISPLACED)
         if state == READY:
@@ -256,7 +257,7 @@ def _plan(
             if not path.is_file():
                 continue
             restamped = restamp_step(
-                updates.get(path, path.read_text(encoding="utf-8")), LEGACY_SCHEMA, TARGET_SCHEMA
+                updates.get(path, read_stack_text(path)), LEGACY_SCHEMA, TARGET_SCHEMA
             )
             if restamped is not None:
                 updates[path] = restamped

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import compose_edit
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import preview_diff
 from .update_policy_env import SCAFFOLD_MERGERS, _block_span, _merges
@@ -130,7 +131,7 @@ def _read(project_root: Path, compose_files: Sequence[str], strict: bool) -> Dic
             if strict:
                 raise
             continue
-        texts[path] = path.read_text(encoding="utf-8")
+        texts[path] = read_stack_text(path)
     return texts
 
 

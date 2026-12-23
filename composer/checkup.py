@@ -12,6 +12,7 @@ from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
+from .safe_files import read_stack_text
 from .secrets_manager import SecretsMixin
 from . import (
     agent_temp,
@@ -28,6 +29,7 @@ from . import (
     orphan_containers,
     redis_persistence,
     relay_env,
+    safe_files,
     send_files,
     signin_env,
     stack_files,
@@ -1051,12 +1053,24 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 + "), so anyone who can reach this site can download stored files by URL without signing in.",
                 fix=self._stored_files_way_out(),
             )
+        named = media_migration.describe_open(state)
+        if set(state["open"]) - set(state["custom"]):
+            return _result(
+                FAIL,
+                "stored-files",
+                f"SECURITY: the proxy hands out the whole media folder without asking the app: {named}. Anyone who can "
+                "reach that address can download stored files without signing in.",
+                fix="Remove that route, or give it the access check of the /media/* route in a fresh 'python -m dlux "
+                "startproject'; Composer does not change it. Then run './start.sh restart' for the proxy.",
+                manual=f"remove or protect the public route to stored files: {named}",
+            )
         if state["custom"]:
             return _result(
                 WARN,
                 "stored-files",
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
-                "alone; make sure private stored files are not served to signed-out visitors.",
+                "alone; make sure private stored files are not served to signed-out visitors."
+                + (f" The whole folder is served at {named}." if named else ""),
                 fix="Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
             )
@@ -1253,7 +1267,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         choice = edge.read(self._compose_env_with_secrets())
         if choice["secure"] and not choice["problems"]:
             switched = front_proxy.CADDYFILE.is_file() and edge.classify_caddyfile(
-                front_proxy.CADDYFILE.read_text(encoding="utf-8")) == "switch"
+                read_stack_text(front_proxy.CADDYFILE)) == "switch"
             if switched and not front_proxy.read_setting(Path("."), self.build_compose_env())["value"]:
                 return _result(OK, name, "HTTPS ends in this Caddy, so it takes no client address from another proxy.")
         try:
@@ -1716,6 +1730,33 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "say) cannot overwrite or move them. Composer up to 1.11.1 left files it wrote this way." + note,
             fix=fix,
             manual=manual,
+        )
+
+    def _check_file_encoding(self) -> Optional[Dict[str, Any]]:
+        """Name a stack file with a byte that is not UTF-8, and its line: Compose refuses one, Caddy accepts it."""
+        compose = self._maintenance_compose_files()
+        wrong = {}
+        for name in dict.fromkeys([
+            *compose, "compose.dev.yml", ".proxy/Caddyfile", ".proxy/default.conf.template",
+            *sorted(str(path) for path in Path(".proxy/sites").glob("*.caddy")),
+        ]):
+            try:
+                line = safe_files.not_utf8_line(name) if Path(name).is_file() else 0
+            except OSError:
+                continue
+            if line:
+                wrong[name] = line
+        if not wrong:
+            return None
+        named = ", ".join(f"{name} line {line}" for name, line in wrong.items())
+        return _result(
+            FAIL if set(wrong) & set(compose) else WARN,
+            "file-encoding",
+            f"{named}: a letter there is not UTF-8 (the file was saved in another encoding). "
+            + ("Compose does not read such a file, and " if set(wrong) & set(compose) else "")
+            + "'check --fix' does not change it.",
+            fix="Save the file as UTF-8 in your editor, or type that letter again, then run './start.sh check'.",
+            manual=f"save {', '.join(wrong)} as UTF-8",
         )
 
     def _check_line_endings(self) -> Optional[Dict[str, Any]]:
@@ -2820,7 +2861,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 continue
             path = Path(candidate)
             if path.is_file():
-                return path.read_text(encoding="utf-8")
+                return read_stack_text(path)
         return ""
 
     def _switch_channel(self, args, channel: str) -> List[Dict[str, Any]]:
@@ -2961,6 +3002,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         results: List[Dict[str, Any]] = []
         results.extend(self._check_docker())
         results.append(self._check_compose_files())
+        encoding = self._check_file_encoding()
+        if encoding is not None:
+            results.append(encoding)
         results.append(self._check_compose_parses())
         project_name = self._check_project_name()
         if project_name is not None:
@@ -5239,7 +5283,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         header = re.compile(r"(?m)^x-environment:[^\n]*\n")
         for index, name in enumerate(files):
             try:
-                contents = Path(name).read_text(encoding="utf-8")
+                contents = read_stack_text(name)
             except OSError:
                 continue
             match = header.search(contents)

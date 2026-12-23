@@ -11,6 +11,7 @@ from typing import Any, Dict
 from . import safe_files
 from .constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
 from .registry_login import KEYS as REGISTRY_LOGIN_KEYS, REGISTRY_ROLES as REGISTRY_LOGIN_ROLES
+from .safe_files import read_stack_text
 from .stack_lifecycle import APPLY_COMMAND
 
 
@@ -1081,7 +1082,7 @@ def _dlux_readiness_warning(project_root: Path) -> tuple[str, bool]:
     declarations = []
     for path in (project_root / "requirements.txt", project_root / "pyproject.toml"):
         try:
-            declarations.append(path.read_text(encoding="utf-8"))
+            declarations.append(read_stack_text(path))
         except OSError:
             continue
     if not declarations:
@@ -1140,7 +1141,7 @@ def _selected_compose_path(project_dir: str, compose_file: str) -> tuple[Path, s
 
 def dlux_runtime_migration_floor(project_dir: str = ".", *, compose_file: str = ""):
     _project_root, _selected_file, compose_path = _selected_compose_path(project_dir, compose_file)
-    return _runtime_migration_floor(compose_path.read_text(encoding="utf-8"))
+    return _runtime_migration_floor(read_stack_text(compose_path))
 
 
 def _apply_stack_migration(
@@ -1158,7 +1159,7 @@ def _apply_stack_migration(
     --apply validate with `docker compose config`, back up to .xclude/, and
     atomically write. Used by both agent enable and executor enable."""
     project_root, selected_file, compose_path = _selected_compose_path(project_dir, compose_file)
-    contents = compose_path.read_text(encoding="utf-8")
+    contents = read_stack_text(compose_path)
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
     if not name_match:
         raise AgentInstallError("Could not determine the generated Compose project name.")
@@ -1187,6 +1188,7 @@ def _apply_stack_migration(
         return result
     if warning and blocking and not allow_unverified_dlux:
         raise AgentInstallError(f"{warning} Upgrade DjangoLux first or pass --allow-unverified-dlux.")
+    safe_files.ensure_utf8([compose_path])
     if not shutil.which("docker"):
         raise AgentInstallError("Docker is required to validate the generated Compose configuration.")
     probe = command_runner(
@@ -1260,7 +1262,7 @@ def _apply_dev_override_migration(
     base_path = (project_root / base_file).resolve()
     if not base_path.is_relative_to(project_root) or not base_path.is_file():
         raise AgentInstallError("The base Compose file must exist inside the project directory.")
-    contents = compose_path.read_text(encoding="utf-8")
+    contents = read_stack_text(compose_path)
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
     if not name_match:
         raise AgentInstallError("Could not determine the generated Compose project name.")
@@ -1284,6 +1286,7 @@ def _apply_dev_override_migration(
         )
     if not apply:
         return result
+    safe_files.ensure_utf8([compose_path])
     if not shutil.which("docker"):
         raise AgentInstallError("Docker is required to validate the generated Compose configuration.")
     probe = command_runner(
@@ -1348,7 +1351,7 @@ def migrate_dlux_init_containers(
 ) -> Dict[str, Any]:
     """Retire dlux-updater in favour of Compose init containers on worker or celery."""
     _root, _selected, compose_path = _selected_compose_path(project_dir, compose_file)
-    host = init_container_host(_service_names(compose_path.read_text(encoding="utf-8")))
+    host = init_container_host(_service_names(read_stack_text(compose_path)))
     return _apply_stack_migration(
         project_dir,
         compose_file=compose_file,
@@ -1758,7 +1761,7 @@ def pin_composer_image(
     except AgentInstallError:
         project_root, declared = Path(project_dir).resolve(), []
     else:
-        declared = composer_images_in_block(compose_path.read_text(encoding="utf-8"))
+        declared = composer_images_in_block(read_stack_text(compose_path))
     if declared:
         result = _apply_stack_migration(
             project_dir,

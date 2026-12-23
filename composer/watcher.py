@@ -40,6 +40,7 @@ from .registry import (
     remote_image_labels,
     tag_digest,
 )
+from .safe_files import read_stack_text
 from .service_selection import join_service_list, parse_service_list
 
 
@@ -279,7 +280,7 @@ def _compose_check_images(compose_file: str = "") -> List[str]:
         path = Path(candidate)
         if path.is_file():
             try:
-                contents = path.read_text(encoding="utf-8")
+                contents = read_stack_text(path)
             except OSError:
                 return []
             break

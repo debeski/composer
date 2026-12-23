@@ -8,7 +8,9 @@ directly and asks that endpoint before sending any other file.
 
 ``inspect`` sorts each proxy file into ``legacy`` (the generated public block,
 which ``migrate`` rewrites), ``private`` (already asks the app) or ``custom``
-(its own ``/media/`` rules, reported but never rewritten). ``migrate`` validates
+(its own ``/media/`` rules, reported but never rewritten). ``open`` names every
+other route that hands the whole media folder to anyone, in these files and in
+``.proxy/sites/``, whatever its address: reported, never rewritten. ``migrate`` validates
 the rewritten config before touching anything, restamps schema 3 files to 4,
 archives the originals under ``.xclude/composer-check/`` and recreates the
 proxy. Callers run it only once the running DjangoLux has the endpoint
@@ -33,7 +35,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
+from . import proxy_syntax
 from .maintenance_migration import MAINTENANCE_CSP
+from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
     ensure_writable,
@@ -59,6 +63,8 @@ from .stack_cleanup import (
 
 CADDYFILE = Path(".proxy") / "Caddyfile"
 NGINX_TEMPLATE = Path(".proxy") / "default.conf.template"
+SITES = Path(".proxy") / "sites"
+MEDIA_FOLDER = "/app/media"
 
 #: The first DjangoLux that answers ``/sys/files/media-access/``.
 MEDIA_ACCESS_FLOOR = (1, 15, 3)
@@ -228,6 +234,26 @@ def _media_rules(contents: str) -> list:
     ]
 
 
+def _asks_the_app(contents: str, kind: str) -> bool:
+    """Does a directive, not a comment, name the access check?"""
+    read = proxy_syntax.caddy(contents) if kind == "caddy" else proxy_syntax.nginx(contents)
+    if read is None:
+        return any(ACCESS_URI in line for line in contents.splitlines() if not line.lstrip().startswith("#"))
+    return any(ACCESS_URI in word for entry in read for word in entry.words)
+
+
+def open_routes(contents: str, kind: str, snippets=None) -> list:
+    """``(where, line)`` of each route that hands the whole media folder to anyone, the generated block excepted."""
+    match = (_CADDY_LEGACY if kind == "caddy" else _NGINX_LEGACY).search(contents)
+    if match and classify(contents, kind) == LEGACY:
+        contents = contents[: match.start()] + "\n" * match.group(0).count("\n") + contents[match.end():]
+    if kind == "caddy":
+        found = proxy_syntax.caddy_open_routes(contents, MEDIA_FOLDER, snippets)
+    else:
+        found = proxy_syntax.nginx_open_routes(contents, MEDIA_FOLDER)
+    return [(where, line + 1) for where, line in found or ()]
+
+
 def classify(contents: str, kind: str) -> str:
     """``legacy``, ``private``, ``custom`` or ``""`` (no ``/media/`` route at all).
 
@@ -236,7 +262,7 @@ def classify(contents: str, kind: str) -> str:
     keeps uploads public on purpose) is ``custom``: rewriting it could break
     what it serves, so it is reported, never rewritten.
     """
-    if ACCESS_URI in contents:
+    if _asks_the_app(contents, kind):
         return PRIVATE
     pattern = _CADDY_LEGACY if kind == "caddy" else _NGINX_LEGACY
     match = pattern.search(contents)
@@ -249,8 +275,13 @@ def migrate_caddyfile(contents: str) -> str:
     match = _CADDY_LEGACY.search(contents)
     if not match:
         raise StackCleanupError("The Caddyfile has no generated `handle_path /media/*` block to replace.")
-    upstreams = _CADDY_UPSTREAM.findall(contents)
-    upstream = upstreams[-1] if upstreams else "web:8000"
+    upstreams = list(dict.fromkeys(_CADDY_UPSTREAM.findall(contents)))
+    app = [upstream for upstream in upstreams if re.fullmatch(r"(?:http://)?web(?::\d+)?", upstream)]
+    if not app and len(upstreams) > 1:
+        raise StackCleanupError(
+            "The Caddyfile leads to more than one service and none is `web`; add the private /media/ route by hand."
+        )
+    upstream = (app or upstreams or ["web:8000"])[0]
     return contents[: match.start()] + caddy_media_blocks(match.group(1), upstream) + contents[match.end():]
 
 
@@ -488,15 +519,25 @@ def _hardenable(contents: str, kind: str) -> bool:
 
 
 def inspect(project_root: Path) -> Dict[str, Any]:
-    """Each proxy file's ``/media/`` state; ``exposed`` when any still serves it publicly.
+    """Each proxy file's ``/media/`` state; ``exposed`` when any still has the generated public block.
+
+    ``open`` maps a file to the other routes that hand out the media folder (`open_routes`).
 
     ``gaps`` maps each private file to what it does not send (`serving_gaps`);
     ``hardenable`` lists those `harden` can complete, the rest need a human.
     """
-    files, gaps, hardenable = {}, {}, []
+    files, gaps, hardenable, opened = {}, {}, [], {}
+    caddyfile = project_root / CADDYFILE
+    snippets = proxy_syntax.caddy_snippets(read_stack_text(caddyfile)) if caddyfile.is_file() else {}
+    for path in sorted((project_root / SITES).glob("*.caddy")):
+        text = read_stack_text(path) if path.is_file() else ""
+        if routes := open_routes(text, "caddy", {**snippets, **proxy_syntax.caddy_snippets(text)}):
+            opened[str(SITES / path.name)] = routes
     for relative, path, kind in _proxy_files(project_root):
-        contents = path.read_text(encoding="utf-8")
+        contents = read_stack_text(path)
         state = classify(contents, kind)
+        if routes := open_routes(contents, kind):
+            opened[str(relative)] = routes
         if not state:
             continue
         files[str(relative)] = state
@@ -508,9 +549,17 @@ def inspect(project_root: Path) -> Dict[str, Any]:
         "exposed": LEGACY in files.values(),
         "custom": sorted(name for name, state in files.items() if state == CUSTOM),
         "files": files,
+        "open": dict(sorted(opened.items())),
         "gaps": gaps,
         "hardenable": sorted(hardenable),
     }
+
+
+def describe_open(state: Mapping[str, Any]) -> str:
+    """``.proxy/Caddyfile line 12 (other.example.com)`` for each open route of ``inspect``'s ``state``."""
+    return ", ".join(
+        f"{name} line {line} ({where})" for name, routes in state["open"].items() for where, line in routes
+    )
 
 
 def _plan(project_root: Path, compose_files: Sequence[str]):
@@ -518,7 +567,7 @@ def _plan(project_root: Path, compose_files: Sequence[str]):
     updates: Dict[Path, str] = {}
     schema_rewrite = False
     for _relative, path, kind in _proxy_files(project_root):
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         state = classify(text, kind)
         if state == LEGACY:
             schema_rewrite = True
@@ -531,7 +580,7 @@ def _plan(project_root: Path, compose_files: Sequence[str]):
             path = path.resolve()
             if not path.is_file():
                 continue
-            text = updates.get(path, path.read_text(encoding="utf-8"))
+            text = updates.get(path, read_stack_text(path))
             restamped = restamp_step(text, LEGACY_SCHEMA, TARGET_SCHEMA)
             if restamped is not None:
                 updates[path] = restamped

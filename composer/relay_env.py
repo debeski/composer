@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import compose_edit
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -344,7 +345,7 @@ def _sources(project_root: Path, compose_files: Sequence[str], strict: bool) -> 
 def _defining(sources: Sequence[Path]) -> Tuple[Optional[Path], Dict[str, Any]]:
     """The compose file that defines the relay service, and its state."""
     for path in sources:
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         if _span(text, SERVICE) is None:
             continue
         state = classify(text)
@@ -360,7 +361,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool = True)
     defining, state = _defining(sources)
     updates: Dict[Path, str] = {}
     if defining is not None and state["state"] == LEGACY:
-        updates[defining] = migrate_compose(defining.read_text(encoding="utf-8"))
+        updates[defining] = migrate_compose(read_stack_text(defining))
     return sources, defining, state, updates
 
 

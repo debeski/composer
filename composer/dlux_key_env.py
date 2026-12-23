@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import compose_edit, versions
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import preview_diff
 from .worker_migration import _services, _span
@@ -130,7 +131,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool) -> Tup
             if strict:
                 raise
             continue
-        originals[path] = path.read_text(encoding="utf-8")
+        originals[path] = read_stack_text(path)
     passed = set().union(*(_passed(text) for text in originals.values())) if originals else set()
     for path, original in originals.items():
         candidate, added = _apply(original, passed)

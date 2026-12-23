@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
 from . import maintenance_page, safe_files
+from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
     preview_diff,
@@ -189,13 +190,13 @@ def inspect(project_root: Path, compose_files: Sequence[str]) -> Dict[str, Any]:
     legacy: Dict[str, str] = {}
     for value in compose_files:
         path = project_root / value
-        if path.is_file() and is_legacy_compose(path.read_text(encoding="utf-8")):
+        if path.is_file() and is_legacy_compose(read_stack_text(path)):
             legacy[value] = "compose"
     caddyfile = project_root / CADDYFILE
-    if caddyfile.is_file() and is_legacy_caddyfile(caddyfile.read_text(encoding="utf-8")):
+    if caddyfile.is_file() and is_legacy_caddyfile(read_stack_text(caddyfile)):
         legacy[str(CADDYFILE)] = "caddy"
     nginx = project_root / NGINX_TEMPLATE
-    if nginx.is_file() and is_legacy_nginx(nginx.read_text(encoding="utf-8")):
+    if nginx.is_file() and is_legacy_nginx(read_stack_text(nginx)):
         legacy[str(NGINX_TEMPLATE)] = "nginx"
     return {"legacy": bool(legacy), "files": legacy}
 
@@ -208,22 +209,22 @@ def _plan(project_root: Path, compose_files: Sequence[str]):
     sources = [_project_file(project_root, value) for value in compose_files]
     updates: Dict[Path, str] = {}
     for source in sources:
-        text = source.read_text(encoding="utf-8")
+        text = read_stack_text(source)
         if is_legacy_compose(text):
             updates[source] = migrate_compose(text)
     caddyfile = project_root / CADDYFILE
-    if caddyfile.is_file() and is_legacy_caddyfile(caddyfile.read_text(encoding="utf-8")):
-        updates[caddyfile.resolve()] = migrate_caddyfile(caddyfile.read_text(encoding="utf-8"))
+    if caddyfile.is_file() and is_legacy_caddyfile(read_stack_text(caddyfile)):
+        updates[caddyfile.resolve()] = migrate_caddyfile(read_stack_text(caddyfile))
     nginx = project_root / NGINX_TEMPLATE
-    if nginx.is_file() and is_legacy_nginx(nginx.read_text(encoding="utf-8")):
-        updates[nginx.resolve()] = migrate_nginx(nginx.read_text(encoding="utf-8"))
+    if nginx.is_file() and is_legacy_nginx(read_stack_text(nginx)):
+        updates[nginx.resolve()] = migrate_nginx(read_stack_text(nginx))
     if updates:
         stamped = [*sources, *(project_root / relative for relative in STAMPED_FILES)]
         for path in stamped:
             path = path.resolve()
             if path.name == LEGACY_PAGE.name or not path.is_file():
                 continue
-            text = updates.get(path, path.read_text(encoding="utf-8"))
+            text = updates.get(path, read_stack_text(path))
             if read_stamp(text) == LEGACY_SCHEMA:
                 updates[path] = restamp(text, TARGET_SCHEMA)
         restamp_secrets(project_root, updates, LEGACY_SCHEMA, TARGET_SCHEMA)

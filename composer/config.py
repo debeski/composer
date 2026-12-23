@@ -3,6 +3,8 @@ import re
 from pathlib import Path
 from typing import Set
 
+from .safe_files import read_stack_text
+
 # ${VAR}, ${VAR:-default}, ${VAR?err}, $VAR ...
 _VAR_REF_RE = re.compile(r"\$\{([A-Za-z_]\w*)((?::?[-+?])[^}]*)?\}|\$([A-Za-z_]\w*)")
 # `$$` is the compose escape for a literal `$` (e.g. `$$VAR` is a shell
@@ -24,7 +26,7 @@ class ConfigMixin:
             if not p.exists():
                 continue
 
-            text = p.read_text()
+            text = read_stack_text(p)
             if m := re.search(r"BASE_URL:\s*(.+)", text):
                 self.app_url = self.resolve_compose_value(m.group(1).strip(" '\"")) or self.app_url
             if m := re.search(r"DEBUG_STATUS:\s*['\"]?(true|false)['\"]?", text, re.I):
@@ -83,7 +85,7 @@ class ConfigMixin:
             p = Path(file)
             if not p.exists():
                 continue
-            text = p.read_text()
+            text = read_stack_text(p)
             defined |= self._compose_env_keys(text)
             scannable = _ESCAPED_DOLLAR_RE.sub("", _COMMENT_RE.sub(r"\1", text))
             for braced, op, bare in _VAR_REF_RE.findall(scannable):

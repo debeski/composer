@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from . import compose_edit
 from .dlux_key_env import _environment
 from .dlux_runtime_access import _mounts
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import preview_diff
 from .worker_migration import _services, _span
@@ -219,7 +220,7 @@ def _plan(root: Path, compose_files: Sequence[str], environment: Mapping[str, An
             if strict:
                 raise
             continue
-        originals[path] = path.read_text(encoding="utf-8")
+        originals[path] = read_stack_text(path)
     named = {path: _named(text) for path, text in originals.items()}
     for path, original in originals.items():
         passed = {

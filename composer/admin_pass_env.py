@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import compose_edit
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import preview_diff
 from .worker_migration import _services, _span
@@ -64,7 +65,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool = True)
             if strict:
                 raise
             continue
-        original = path.read_text(encoding="utf-8")
+        original = read_stack_text(path)
         candidate = transform(original)
         if candidate != original:
             updates[path] = candidate
@@ -77,7 +78,7 @@ def inspect(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     updates = _plan(root, compose_files, strict=False)
     services: List[str] = []
     for path in updates:
-        for name in carriers(path.read_text(encoding="utf-8")):
+        for name in carriers(read_stack_text(path)):
             if name not in services:
                 services.append(name)
     return {"files": sorted(str(path.relative_to(root)) for path in updates), "services": services}

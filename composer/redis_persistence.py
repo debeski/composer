@@ -26,6 +26,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -296,7 +297,7 @@ def plan(project_root: Path, compose_files: Sequence[str], strict: bool = True):
     updates: Dict[Path, str] = {}
     notes: List[str] = []
     for path in sources:
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         span = _span(text, SERVICE)
         if span is None:
             continue

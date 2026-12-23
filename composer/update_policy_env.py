@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import compose_edit, update_policy
+from .safe_files import read_stack_text
 from .stack_cleanup import _project_file
 from .stack_lifecycle import join
 from .stack_schema import preview_diff
@@ -249,7 +250,7 @@ def transform(contents: str) -> str:
 
 def _plan(project_root: Path, compose_files: Sequence[str]) -> Tuple[Dict[Path, str], List[str], List[str]]:
     paths = [_project_file(project_root, value) for value in compose_files]
-    originals = [path.read_text(encoding="utf-8") for path in paths]
+    originals = [read_stack_text(path) for path in paths]
     candidates, added, left = _apply(originals)
     updates = {path: new for path, old, new in zip(paths, originals, candidates) if new != old}
     return updates, added, left
