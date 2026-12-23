@@ -1244,7 +1244,7 @@ def _migration_change(change) -> bool:
 
     path = change[0]
     if path[:1] in (("networks",), ("volumes",)):
-        return len(path) == 2
+        return len(path) <= 2
     if path[:1] != ("services",) or len(path) < 2:
         return False
     if path[1] in _MIGRATED_SERVICES:

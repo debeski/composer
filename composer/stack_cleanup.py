@@ -681,7 +681,7 @@ def remove_obsolete_services(
 
         dropped = OBSOLETE_SERVICES if services is None else set(services)
         compose_edit.compare(original_model, candidate_model, lambda change: (
-            (change[0][0] in ("networks", "volumes") and len(change[0]) == 2)
+            (change[0][0] in ("networks", "volumes") and len(change[0]) <= 2)
             or (change[0][0] == "services" and (change[0][1:2] or ("",))[0] in dropped)
             or change[0][2:3] == ("depends_on",)
         ))
