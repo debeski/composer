@@ -23,10 +23,10 @@ from composer.launcher import DockerComposeLauncher
 
 OLD = ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "500mb",
        "--maxmemory-policy", "allkeys-lru"]
-NEW = ["redis-server", "--appendonly", "no", "--save", "60", "1", "--maxmemory", "500mb",
+NEW = ["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb",
        "--maxmemory-policy", "allkeys-lru"]
 OLD_LINE = '    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]\n'
-NEW_LINE = '    command: ["redis-server", "--appendonly", "no", "--save", "60", "1", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]\n'
+NEW_LINE = '    command: ["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]\n'
 
 COMPOSE = """name: demo
 
@@ -85,11 +85,11 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(rdb_tokens(OLD), NEW)
         self.assertEqual(
             rdb_tokens(["redis-server", "--appendonly", "yes", "--save", "900", "1", "--maxclients", "50"]),
-            ["redis-server", "--appendonly", "no", "--save", "900", "1", "--maxclients", "50"],
+            ["redis-server", "--appendonly", "no", "--save", "900", "1", "--stop-writes-on-bgsave-error", "no", "--maxclients", "50"],
         )
         self.assertEqual(
             rdb_tokens(["redis-server", "--maxclients", "50", "--appendonly", "yes"]),
-            ["redis-server", "--maxclients", "50", "--appendonly", "no", "--save", "60", "1"],
+            ["redis-server", "--maxclients", "50", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no"],
         )
 
 
@@ -111,14 +111,15 @@ class RewriteTests(unittest.TestCase):
     def test_a_string_command_stays_a_string(self):
         updated, _notes = self._plan(_compose("    command: redis-server --appendonly yes --maxmemory 500mb\n"))
 
-        self.assertIn("    command: redis-server --appendonly no --save 60 1 --maxmemory 500mb\n", updated)
+        self.assertIn("    command: redis-server --appendonly no --save 60 1 --stop-writes-on-bgsave-error no --maxmemory 500mb\n", updated)
 
     def test_a_block_list_stays_a_block_list_and_quotes_what_yaml_would_misread(self):
         block = '    command:\n      - redis-server\n      - --appendonly\n      - yes\n      - --maxmemory\n      - 500mb\n'
         updated, _notes = self._plan(_compose(block))
 
         command = yaml.load(updated, Loader=yaml.BaseLoader)["services"]["redis"]["command"]
-        self.assertEqual(command, ["redis-server", "--appendonly", "no", "--save", "60", "1", "--maxmemory", "500mb"])
+        self.assertEqual(command, ["redis-server", "--appendonly", "no", "--save", "60", "1",
+                                   "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb"])
         self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"][2], "no")
         self.assertIn("      - --appendonly\n", updated)
 
@@ -127,6 +128,24 @@ class RewriteTests(unittest.TestCase):
 
         self.assertIsNone(updated)
         self.assertEqual(notes, [])
+
+    LACKING = NEW_LINE.replace('"--stop-writes-on-bgsave-error", "no", ', "")
+
+    def test_the_generated_snapshot_line_gains_the_flag(self):
+        self.assertEqual(self._plan(_compose(self.LACKING))[0], _compose(NEW_LINE))
+        updated, _notes = self._plan(_compose('    command: redis-server --appendonly no --save "60 1"\n'))
+        self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"],
+                         "redis-server --appendonly no --save '60 1' --stop-writes-on-bgsave-error no")
+
+    def test_a_choice_of_the_operator_s_own_stays(self):
+        for command in (
+            NEW_LINE.replace('error", "no"', 'error", "yes"'),
+            '    command: ["redis-server", "--appendonly", "no", "--save", ""]\n',
+            '    command: ["redis-server", "--maxmemory", "500mb"]\n',
+            '    command: ["redis-server", "/etc/redis.conf"]\n',
+        ):
+            with self.subTest(command):
+                self.assertEqual(self._plan(_compose(command)), (None, []))
 
     def test_a_stack_without_redis_is_left_alone(self):
         updated, _notes = self._plan("name: demo\n\nservices:\n  web:\n    image: app:1\n")
@@ -242,6 +261,14 @@ class PersistenceFindingTests(_Launcher):
         finding = self._launcher(_redis_model(NEW))._check_redis_persistence()
 
         self.assertEqual((finding["level"], finding["name"]), (OK, "redis-persistence"))
+
+    def test_a_snapshot_command_that_stops_writes_warns(self):
+        lacking = [token for token in NEW if token not in ("--stop-writes-on-bgsave-error",)]
+        lacking.pop(6)
+        self.assertEqual(lacking[4:8], ["60", "1", "--maxmemory", "500mb"])
+        finding = self._launcher(_redis_model(lacking))._check_redis_persistence()
+        self.assertEqual(finding["level"], WARN)
+        self.assertIn("--stop-writes-on-bgsave-error no", finding["fix"])
 
     def test_no_redis_no_finding(self):
         launcher = self._launcher({"name": "demo", "services": {"web": {"image": "app:1"}}})

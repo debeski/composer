@@ -167,8 +167,8 @@ def inherited_secret_values() -> list[str]:
     for key in keys:
         key = key.strip()
         value = os.environ.get(key) if key else None
-        if value and len(value) >= 4:
-            values.append(value)
+        # A log may show a quoted value without its quotes.
+        values += {text for text in (value, str(value or "").strip().strip("'\"")) if text and len(text) >= 4}
     return sorted(set(values), key=len, reverse=True)
 
 

@@ -12,9 +12,11 @@ DjangoLux ignores the header and sends the file itself, and so does a newer one
 behind a proxy that does not set it. The step still waits for 1.19, because the
 stamp it writes is the one that release expects.
 
-``inspect`` sorts each proxy file into ``sends`` (done), ``ready`` (the
-generated app route, which ``migrate`` rewrites) or ``custom`` (reported, never
-rewritten). ``migrate`` also brings the stamps of a schema 5 stack to 6.
+Whoever answers on that route names the file Caddy sends, so it belongs on the app's
+own upstream (the ``web`` service) and on no other. ``inspect`` sorts each proxy file into
+``sends`` (done), ``ready`` (the generated app route, which ``migrate`` rewrites),
+``custom`` (reported, never rewritten) or ``misplaced`` (the route is on another
+upstream). ``migrate`` also brings the stamps of a schema 5 stack to 6.
 """
 
 from __future__ import annotations
@@ -24,7 +26,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import media_migration
+from . import media_migration, proxy_syntax
+from .safe_files import read_stack_text
 from .stack_cleanup import StackCleanupError, _project_file
 from .stack_schema import STAMPED_FILES, preview_diff, restamp_secrets, restamp_step, secrets_note
 
@@ -35,7 +38,9 @@ HEADER = "X-Dlux-Send-From"
 ROUTE = "/_dlux_send/"
 MEDIA_ROOT = "/app/media"
 
-SENDS, READY, CUSTOM = "sends", "ready", "custom"
+APP_SERVICE = "web"
+
+SENDS, READY, CUSTOM, MISPLACED = "sends", "ready", "custom", "misplaced"
 
 _CADDY_APP_ROUTE = re.compile(r"^([ \t]*)reverse_proxy[ \t]+([^\s{]+)[ \t]*$")
 _NGINX_APP_ROUTE = re.compile(r"^[ \t]*location / \{[ \t]*$", re.M)
@@ -108,31 +113,67 @@ def _live(contents: str) -> str:
     return "\n".join(line for line in contents.splitlines() if not line.lstrip().startswith("#"))
 
 
-def _caddy_app_line(lines: Sequence[str]) -> Optional[int]:
-    """The index of the route to the app: the one bare ``reverse_proxy`` outside a ``handle`` block, or None."""
-    blocks: List[str] = []
-    found = []
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("#"):
+def _host(upstream: str) -> str:
+    return upstream.split("://", 1)[-1].rsplit(":", 1)[0]
+
+
+def _caddy_app_line(contents: str) -> Optional[int]:
+    """The line of the generated route to the app, or None.
+
+    It is the only route in the file that sends everything to ``web``: directly in a
+    site or in its ``route``, with that one upstream and no options. A second one, one
+    in a snippet or one with options of its own is the operator's to extend, and so is
+    a site that sends everything to two services.
+    """
+    read = proxy_syntax.caddy(contents)
+    routes, sites = [], []
+    for entry in read or ():
+        words = entry.words
+        if words[:1] != ("reverse_proxy",) or any(len(block) > 1 or block not in (("route",), ("handle",))
+                                                  for block in entry.blocks[1:]):
             continue
-        if stripped == "}":
-            if blocks:
-                blocks.pop()
-        elif stripped.endswith("{"):
-            blocks.append(stripped[:-1].strip())
-        elif _CADDY_APP_ROUTE.match(line.rstrip("\r\n")) and (
-            len(blocks) == 1 or (len(blocks) == 2 and blocks[1] == "route")
-        ):
-            found.append(index)
-    return found[0] if len(found) == 1 else None
+        if len(words) > 1 and (words[1].startswith(("/", "@"))):
+            continue
+        sites.append(entry.parents[:1])
+        named = [inner.words for inner in read if entry.opens and entry.opens in inner.parents]
+        if any(re.search(rf"\b{APP_SERVICE}\b", word) for line in (words[1:], *named) for word in line):
+            routes.append(entry)
+    if len(routes) != 1:
+        return None
+    (entry,) = routes
+    site = entry.blocks[0] if entry.blocks else ()
+    if sites.count(entry.parents[:1]) > 1 or not site or site[0].startswith(("(", "&")) or ("handle",) in entry.blocks or entry.opens:
+        return None
+    match = _CADDY_APP_ROUTE.match(contents.splitlines()[entry.line])
+    return entry.line if match and _host(match.group(2)) == APP_SERVICE else None
+
+
+def _misplaced(contents: str, kind: str) -> bool:
+    """Does an upstream that is not the app carry the route, so that it names the files Caddy sends?"""
+    if kind != "caddy":
+        return False
+    read = proxy_syntax.caddy(contents) or []
+    inside = {entry.opens: [inner.words for inner in read if inner.parents[-1:] == (entry.opens,)]
+              for entry in read if entry.opens}
+    apps = {APP_SERVICE} | {
+        _host(entry.words[-1]) for entry in read if entry.words[:1] == ("forward_auth",) and len(entry.words) > 1
+        and any(words[:2] == ("uri", media_migration.ACCESS_URI) for words in inside.get(entry.opens, ()))
+    }
+    for entry in read:
+        lines = inside.get(entry.opens, ()) if entry.words[:1] == ("reverse_proxy",) else ()
+        if any(words[:2] == ("header_up", HEADER) for words in lines):
+            upstreams = [word for word in entry.words[1:] if not word.startswith(("/", "@")) and word != "*"]
+            upstreams += [word for words in lines if words[:1] == ("to",) for word in words[1:]]
+            if any("{" not in word and _host(word) not in apps for word in upstreams):
+                return True
+    return False
 
 
 def migrate_caddyfile(contents: str) -> str:
     lines = contents.splitlines(keepends=True)
-    index = _caddy_app_line(lines)
+    index = _caddy_app_line(contents)
     if index is None or f"root * {MEDIA_ROOT}" not in _live(contents):
-        raise StackCleanupError("The Caddyfile has no single generated `reverse_proxy` line to the app to extend.")
+        raise StackCleanupError("The Caddyfile has no single generated `reverse_proxy web:8000` line to extend.")
     indent, upstream = _CADDY_APP_ROUTE.match(lines[index].rstrip("\r\n")).groups()
     note = "".join(f"{indent}# {line}\n" for line in _CADDY_NOTE)
     if index and lines[index - 1].lstrip().startswith("#"):
@@ -161,8 +202,10 @@ def _rewrite(contents: str, kind: str) -> str:
 
 
 def classify(contents: str, kind: str) -> str:
-    """``sends``, ``ready`` or ``custom``."""
+    """``sends``, ``ready``, ``custom`` or ``misplaced``."""
     live = _live(contents)
+    if _misplaced(contents, kind):
+        return MISPLACED
     if HEADER in live and ROUTE in live:
         return SENDS
     if HEADER in live or ROUTE in live:
@@ -176,9 +219,9 @@ def classify(contents: str, kind: str) -> str:
 
 def inspect(project_root: Path) -> Dict[str, List[str]]:
     """The project's proxy files by state. Reads files only."""
-    found: Dict[str, List[str]] = {SENDS: [], READY: [], CUSTOM: []}
+    found: Dict[str, List[str]] = {SENDS: [], READY: [], CUSTOM: [], MISPLACED: []}
     for relative, path, kind in media_migration._proxy_files(Path(project_root)):
-        found[classify(path.read_text(encoding="utf-8"), kind)].append(str(relative))
+        found[classify(read_stack_text(path), kind)].append(str(relative))
     return found
 
 
@@ -202,9 +245,9 @@ def _plan(
     updates: Dict[Path, str] = {}
     custom = False
     for _relative, path, kind in media_migration._proxy_files(project_root):
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         state = classify(text, kind)
-        custom = custom or state == CUSTOM
+        custom = custom or state in (CUSTOM, MISPLACED)
         if state == READY:
             updates[path.resolve()] = _rewrite(text, kind)
     schema, _why = stack_layout.layout_schema(project_root, compose_files)
@@ -214,7 +257,7 @@ def _plan(
             if not path.is_file():
                 continue
             restamped = restamp_step(
-                updates.get(path, path.read_text(encoding="utf-8")), LEGACY_SCHEMA, TARGET_SCHEMA
+                updates.get(path, read_stack_text(path)), LEGACY_SCHEMA, TARGET_SCHEMA
             )
             if restamped is not None:
                 updates[path] = restamped

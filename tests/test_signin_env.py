@@ -11,6 +11,7 @@ from composer import dlux_key_env, signin_env
 from composer import worker_migration as wm
 from composer.checkup import OK, WARN
 from composer.launcher import DockerComposeLauncher
+from tests import compose_model
 from tests.test_check_round2 import SCHEMA_4, _in, _Project
 
 COMPOSE = dlux_key_env.transform(wm.migrate_compose((SCHEMA_4 / "compose.yml").read_text(encoding="utf-8")))
@@ -146,14 +147,14 @@ class StackTests(_Project):
     def test_the_repair_archives_the_original_and_copies_no_value(self):
         self.write(".secrets/signin-apple.p8", "key")
         values = {**GOOGLE, **APPLE}
-        outcome = signin_env.migrate(self.root, ["compose.yml"], values)
+        outcome = signin_env.migrate(self.root, ["compose.yml"], values, command_runner=compose_model.docker)
         self.assertEqual((outcome["applied"], outcome["services"]), (True, ["web", "worker"]))
         text = (self.root / "compose.yml").read_text(encoding="utf-8")
         self.assertEqual(text.count(MOUNT), 2)
         self.assertNotIn("GOCSPX", text)
         archived = Path(outcome["backup_root"]) / "signin-env/compose.yml"
         self.assertEqual(archived.read_text(encoding="utf-8"), COMPOSE)
-        self.assertFalse(signin_env.migrate(self.root, ["compose.yml"], values)["applied"])
+        self.assertFalse(signin_env.migrate(self.root, ["compose.yml"], values, command_runner=compose_model.docker)["applied"])
 
     def test_only_the_two_readers_are_recreated(self):
         self.launcher.services = ["web", "worker", "smtp-relay", "db"]

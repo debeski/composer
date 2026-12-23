@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from typing import Dict
 
+from .safe_files import read_stack_text
+
 
 PROXY_ROUTE_FILES = {
     Path(".proxy/Caddyfile"): "caddy",
@@ -94,7 +96,7 @@ def inspect_legacy_proxy_routes(project_dir: str = ".") -> Dict[str, list[str]]:
         path = project_root / relative
         if not path.is_file():
             continue
-        contents = path.read_text(encoding="utf-8")
+        contents = read_stack_text(path)
         _, changed, unsafe = remove_pgadmin_proxy_route(contents, kind)
         if changed:
             recognized.append(str(relative))
@@ -113,7 +115,7 @@ def proxy_route_updates(project_root: Path) -> tuple[Dict[Path, str], list[str]]
         path = project_root / relative
         if not path.is_file():
             continue
-        contents = path.read_text(encoding="utf-8")
+        contents = read_stack_text(path)
         updated, changed, unsafe = remove_pgadmin_proxy_route(contents, kind)
         if changed:
             updates[path.resolve()] = updated

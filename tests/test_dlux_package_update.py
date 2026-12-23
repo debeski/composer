@@ -99,6 +99,28 @@ class ReleasesTheImageShadowsTests(_Base):
         )
         return result, ops
 
+    def _rollback(self, version):
+        ops = _Ops()
+        return rollback_package_update(
+            self.runtime, restart=ops.restart, health_check=ops.health, target_version=version,
+            baked_version=lambda: "1.19.0b4"), ops
+
+    def test_a_rollback_below_the_image_says_the_version_was_not_used(self):
+        self.runtime.write_active("1.19.0b4", source="image")
+        for version, ok in (("1.18.10", False), ("1.19.0b4", True), ("", True)):
+            with self.subTest(version):
+                result, ops = self._rollback(version)
+                self.assertEqual((result.ok, ops.restart_calls), (ok, 0))
+                self.assertEqual("1.18.10 was not used" in result.message, not ok)
+
+    def test_a_broken_pointer_does_not_swallow_the_version(self):
+        self.runtime.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.runtime.state_dir / "active.json").write_text("[]")
+        result, ops = self._rollback("1.18.10")
+        self.assertEqual((result.ok, ops.restart_calls), (False, 0))
+        self.assertIn("without --version", result.message)
+        self.assertTrue(self._rollback("")[0].ok)
+
     def test_a_named_release_below_the_image_is_refused(self):
         result, ops = self._apply("1.19.0b2", "1.19.0b3", active=("1.19.0b3", "image"))
         self.assertFalse(result.ok)

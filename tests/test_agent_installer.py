@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tests.compose_model import docker_ok
 from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent
 from composer.cli import parse_enable_agent_args
 
@@ -110,8 +111,7 @@ class AgentInstallerTests(unittest.TestCase):
             root = Path(temp_dir)
             create_project(root)
             (root / "compose.yml").chmod(0o600)
-            completed = SimpleNamespace(returncode=0, stdout="ok", stderr="")
-            runner = Mock(return_value=completed)
+            runner = Mock(side_effect=docker_ok)
 
             with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
                 result = enable_agent(str(root), apply=True, command_runner=runner)
@@ -138,7 +138,7 @@ class AgentInstallerTests(unittest.TestCase):
             backup = Path(result["backup_root"]) / "compose.yml"
             self.assertEqual(backup.read_text(encoding="utf-8"), COMPOSE)
             validation = runner.call_args_list[1]
-            self.assertEqual(validation.args[0][-3:], ["-f", "-", "config"])
+            self.assertEqual(validation.args[0][-5:], ["-f", "-", "config", "--format", "json"])
             self.assertEqual(validation.kwargs["input"], updated)
 
             with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
@@ -152,10 +152,9 @@ class AgentInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             create_project(root)
-            completed = SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
             with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
-                enable_agent(str(root), apply=True, command_runner=Mock(return_value=completed))
+                enable_agent(str(root), apply=True, command_runner=Mock(side_effect=docker_ok))
 
             updated = (root / "compose.yml").read_text(encoding="utf-8")
             proxy, agent = updated.split("  composer-agent:\n")
@@ -228,8 +227,7 @@ class AgentInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             create_deployment(root)
-            completed = SimpleNamespace(returncode=0, stdout="ok", stderr="")
-            runner = Mock(return_value=completed)
+            runner = Mock(side_effect=docker_ok)
 
             dry_run = enable_agent(str(root))
             self.assertEqual(dry_run["files"], ["compose.yml"])
@@ -356,15 +354,14 @@ volumes:
             root = Path(temp_dir)
             (root / "compose.yml").write_text(base, encoding="utf-8")
             (root / "compose.dev.yml").write_text(DEV_OVERRIDE_LEGACY, encoding="utf-8")
-            completed = SimpleNamespace(returncode=0, stdout="ok", stderr="")
-            runner = Mock(return_value=completed)
+            runner = Mock(side_effect=docker_ok)
 
             with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
                 result = migrate_dlux_dev_override(str(root), apply=True, command_runner=runner)
 
             self.assertTrue(result["applied"])
             validation = runner.call_args_list[1]
-            self.assertEqual(validation.args[0][-5:], ["-f", str((root / "compose.yml").resolve()), "-f", "-", "config"])
+            self.assertEqual(validation.args[0][-7:], ["-f", str((root / "compose.yml").resolve()), "-f", "-", "config", "--format", "json"])
             self.assertIn('DLUX_INLINE_UPDATES_ENABLED: "False"', validation.kwargs["input"])
 
 

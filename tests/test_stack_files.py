@@ -29,12 +29,14 @@ class OwnerTests(unittest.TestCase):
     def test_one_word_decides(self):
         self.assertEqual(self.say("repository\n"), (stack_files.REPOSITORY, ""))
         self.assertEqual(self.say("server\n"), (stack_files.SERVER, ""))
+        for text in ("Repository", "\ufeffrepository\r\n", " REPOSITORY "):
+            self.assertEqual(self.say(text), (stack_files.REPOSITORY, ""))
 
-    def test_anything_else_is_the_server_and_is_named(self):
-        for text in ("Repository", "git", "", "repository\nserver\n"):
+    def test_anything_else_is_named_and_nothing_is_written(self):
+        for text in ("git", "", "repository\nserver\n"):
             with self.subTest(text):
                 owner, problem = self.say(text)
-                self.assertEqual(owner, stack_files.SERVER)
+                self.assertEqual(owner, stack_files.REPOSITORY)
                 self.assertIn("must say server or repository", problem)
 
     def test_every_file_repair_has_words_for_it(self):

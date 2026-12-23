@@ -6,11 +6,12 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Mapping, Optional
 
 from . import safe_files
 from .constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
 from .registry_login import KEYS as REGISTRY_LOGIN_KEYS, REGISTRY_ROLES as REGISTRY_LOGIN_ROLES
+from .safe_files import read_stack_text
 from .stack_lifecycle import APPLY_COMMAND
 
 
@@ -467,10 +468,39 @@ AGENT_SECRETS_MASK = """      # The agent never needs the secrets file: an empty
         tmpfs:
           size: 65536
 """
+#: One cover for each place a secrets file is read from (``secrets_manager.PLAINTEXT_ENV_CANDIDATES``).
+AGENT_MASKS = {
+    ".secrets": AGENT_SECRETS_MASK,
+    "secrets": AGENT_SECRETS_MASK.replace("/.secrets", "/secrets"),
+    ".env": """      # The agent never needs the secrets file: an empty file hides it.
+      - type: bind
+        source: /dev/null
+        target: "${PWD}/.env"
+        read_only: true
+""",
+}
 
 
-def _hide_agent_secrets(contents: str) -> str:
-    """Cover ``.secrets/`` in composer-agent's read-only view of the project.
+def _maskable(project_root: Path) -> List[str]:
+    """The places a mask can cover: Docker cannot create a mount point inside the read-only project
+    mount, so covering one that is not there keeps the agent from starting."""
+    places = []
+    for place in AGENT_MASKS:
+        path = project_root / place
+        if not (path.is_file() if place == ".env" else path.is_dir()):
+            continue
+        if path.is_symlink():
+            real = path.resolve()
+            hidden = any(real.is_relative_to((project_root / folder).resolve()) for folder in places)
+            if hidden or not real.is_relative_to(project_root):
+                continue
+        places.append(place)
+    return places
+
+
+def _hide_agent_secrets(contents: str, places=(".secrets",)) -> str:
+    """Cover ``places`` in composer-agent's read-only view of the project, and take off a generated
+    cover whose place is gone.
 
     Only in the executor topology, where the agent deploys nothing itself, and only
     when its volumes are the generated list with the project bind mount first.
@@ -482,20 +512,78 @@ def _hide_agent_secrets(contents: str) -> str:
     block = contents[start:end]
     bodies = _block_bodies(block)
     body = bodies.get("composer-agent", "")
-    if "composer-executor" not in bodies or re.search(r"(?m)^(?![ \t]*#).*\.secrets", body):
+    if "composer-executor" not in bodies:
         return contents
-    anchor = re.search(r"(?m)^    volumes:[ \t]*\n      - [\"']?\$\{PWD\}:\$\{PWD\}:ro[\"']?[ \t]*\n", body)
-    if not anchor:
-        return contents
-    return contents[:start] + block.replace(body, body[:anchor.end()] + AGENT_SECRETS_MASK + body[anchor.end():], 1) + contents[end:]
+    changed = body
+    for place, mask in AGENT_MASKS.items():
+        if place not in places:
+            changed = changed.replace(mask, "", 1)
+    anchor = re.search(r"(?m)^    volumes:[ \t]*\n      - [\"']?\$\{PWD\}:\$\{PWD\}:ro[\"']?[ \t]*\n", changed)
+    if anchor:
+        at = anchor.end()
+        for place, mask in AGENT_MASKS.items():
+            if changed.startswith(mask, at):
+                at += len(mask)
+            elif place in places and not re.search(
+                rf"(?m)^(?![ \t]*#).*[/\"' ]{re.escape(place)}(?=[/:\"'\s]|$)", changed
+            ):
+                changed = changed[:at] + mask + changed[at:]
+                at += len(mask)
+    return contents[:start] + block.replace(body, changed, 1) + contents[end:] if changed != body else contents
 
 
 def _with_agent_secrets_hidden(transform, project_root: Path):
-    """``transform``, then the mask where the project has the folder: Docker cannot
-    create a mount point inside a read-only mount, so without it the agent would not start."""
-    if not (project_root / ".secrets").is_dir():
-        return transform
-    return lambda contents, project_slug: _hide_agent_secrets(transform(contents, project_slug))
+    places = _maskable(project_root)
+    return lambda contents, project_slug: _hide_agent_secrets(transform(contents, project_slug), places)
+
+
+def readable_secrets(model: Mapping[str, Any], project_root) -> List[str]:
+    """The secrets places composer-agent can read, by its mounts in the resolved Compose model."""
+    root = Path(project_root).resolve()
+    services = model.get("services") if isinstance(model.get("services"), dict) else {}
+    mounts = [volume for volume in (services.get("composer-agent") or {}).get("volumes") or () if isinstance(volume, dict)]
+    found = []
+    for place in (".env", "secrets/.env", ".secrets/.env"):
+        if not (root / place).is_file():
+            continue
+        inside = str(root / place)
+        over = [
+            volume for volume in mounts
+            if inside == str(volume.get("target") or "").rstrip("/")
+            or inside.startswith(str(volume.get("target") or "").rstrip("/") + "/")
+        ]
+        nearest = max(over, key=lambda volume: len(str(volume.get("target") or "").rstrip("/")), default=None)
+        if nearest and nearest.get("type") == "bind" and nearest.get("source") != "/dev/null":
+            found.append(place)
+    return found
+
+
+def drop_stale_masks(project_dir, compose_files, *, apply=False, environment=None, command_runner=None) -> Dict[str, Any]:
+    """Take off the generated covers whose place is gone: with one, Docker cannot start composer-agent."""
+    from . import compose_edit
+
+    root = Path(project_dir).resolve()
+    updates = {}
+    for value in compose_files:
+        path = root / value
+        if not path.is_file():
+            continue
+        contents = read_stack_text(path)
+        present = [place for place, mask in AGENT_MASKS.items() if mask in contents]
+        gone = [place for place in present if not (root / place).exists()]
+        if gone:
+            updated = _hide_agent_secrets(contents, [place for place in present if place not in gone])
+            if updated != contents:
+                updates[path] = updated
+    result = {"applied": False, "files": [str(path.relative_to(root)) for path in updates], "backup_root": ""}
+    if apply and updates:
+        result["backup_root"] = compose_edit.guarded_write(
+            root, compose_files, updates, "agent",
+            lambda change: change[0][:3] == ("services", "composer-agent", "volumes"),
+            environment=environment, command_runner=command_runner,
+        )
+        result["applied"] = True
+    return result
 
 
 def _transform_compose(contents: str, project_slug: str) -> str:
@@ -1081,7 +1169,7 @@ def _dlux_readiness_warning(project_root: Path) -> tuple[str, bool]:
     declarations = []
     for path in (project_root / "requirements.txt", project_root / "pyproject.toml"):
         try:
-            declarations.append(path.read_text(encoding="utf-8"))
+            declarations.append(read_stack_text(path))
         except OSError:
             continue
     if not declarations:
@@ -1140,7 +1228,76 @@ def _selected_compose_path(project_dir: str, compose_file: str) -> tuple[Path, s
 
 def dlux_runtime_migration_floor(project_dir: str = ".", *, compose_file: str = ""):
     _project_root, _selected_file, compose_path = _selected_compose_path(project_dir, compose_file)
-    return _runtime_migration_floor(compose_path.read_text(encoding="utf-8"))
+    return _runtime_migration_floor(read_stack_text(compose_path))
+
+
+#: What the generated-block migrations may change on a service that is not one of Composer's.
+_MIGRATED_KEYS = ("command", "depends_on", "entrypoint", "networks", "post_start", "pre_start", "volumes")
+_MIGRATED_SERVICES = frozenset({
+    "composer-agent", "composer-executor", "composer-updater", "dlux-updater", "docker-proxy", "docker-socket-proxy",
+})
+
+
+def _migration_change(change) -> bool:
+    """Is this difference in the resolved stack one a generated-block migration means to make?"""
+    from . import compose_edit
+
+    path = change[0]
+    if path[:1] in (("networks",), ("volumes",)):
+        return len(path) <= 2
+    if path[:1] != ("services",) or len(path) < 2:
+        return False
+    if path[1] in _MIGRATED_SERVICES:
+        return True
+    if len(path) >= 4 and path[2] == "labels":
+        return path[3].startswith("org.dlux.")
+    if len(path) == 3 and path[2] in ("labels", "environment"):
+        given = [side for side in change[1:] if isinstance(side, Mapping)]
+        ours = ("org.dlux.",) if path[2] == "labels" else ("DLUX_", "COMPOSER_")
+        return bool(given) and all(str(key).startswith(ours) for side in given for key in side)
+    service, name = compose_edit.variable(change)
+    if service and name:
+        return name.startswith(("DLUX_", "COMPOSER_"))
+    return len(path) >= 3 and path[2] in _MIGRATED_KEYS
+
+
+def _resolved(command_runner, project_root: Path, contents: str, *, base: Optional[Path] = None) -> Dict[str, Any]:
+    """The stack ``contents`` resolves to (over ``base``, when given). Raises when Compose refuses it."""
+    result = command_runner(
+        ["docker", "compose", "--project-directory", str(project_root),
+         *(["-f", str(base)] if base else []), "-f", "-", "config", "--format", "json"],
+        cwd=str(project_root),
+        check=False,
+        capture_output=True,
+        text=True,
+        input=contents,
+    )
+    if result.returncode != 0:
+        detail = str(result.stderr or "").strip()[:1000]
+        raise AgentInstallError(
+            "docker compose config failed" + (" for the dev override" if base else "")
+            + "; no project files were changed" + (f": {detail}" if detail else "")
+        )
+    try:
+        model = json.loads(result.stdout or "")
+    except (TypeError, ValueError):
+        model = None
+    if not isinstance(model, dict):
+        raise AgentInstallError("docker compose config gave no readable configuration; no project files were changed")
+    return model
+
+
+def _validate_migration(command_runner, project_root: Path, contents: str, updated: str, *, base=None) -> None:
+    """The new file resolves, and differs from the old one only where the migration means it to."""
+    from . import compose_edit
+
+    after = _resolved(command_runner, project_root, updated, base=base)
+    if updated != contents:
+        before = _resolved(command_runner, project_root, contents, base=base)
+        try:
+            compose_edit.compare(before, after, _migration_change)
+        except compose_edit.StackCleanupError as exc:
+            raise AgentInstallError(str(exc)) from exc
 
 
 def _apply_stack_migration(
@@ -1158,7 +1315,7 @@ def _apply_stack_migration(
     --apply validate with `docker compose config`, back up to .xclude/, and
     atomically write. Used by both agent enable and executor enable."""
     project_root, selected_file, compose_path = _selected_compose_path(project_dir, compose_file)
-    contents = compose_path.read_text(encoding="utf-8")
+    contents = read_stack_text(compose_path)
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
     if not name_match:
         raise AgentInstallError("Could not determine the generated Compose project name.")
@@ -1187,6 +1344,7 @@ def _apply_stack_migration(
         return result
     if warning and blocking and not allow_unverified_dlux:
         raise AgentInstallError(f"{warning} Upgrade DjangoLux first or pass --allow-unverified-dlux.")
+    safe_files.ensure_utf8([compose_path])
     if not shutil.which("docker"):
         raise AgentInstallError("Docker is required to validate the generated Compose configuration.")
     probe = command_runner(
@@ -1198,18 +1356,7 @@ def _apply_stack_migration(
     )
     if probe.returncode != 0:
         raise AgentInstallError("Docker Compose v2 is required to apply the stack migration.")
-    validation = command_runner(
-        ["docker", "compose", "--project-directory", str(project_root), "-f", "-", "config"],
-        cwd=str(project_root),
-        check=False,
-        capture_output=True,
-        text=True,
-        input=updated,
-    )
-    if validation.returncode != 0:
-        detail = str(validation.stderr or "").strip()[:1000]
-        suffix = f": {detail}" if detail else ""
-        raise AgentInstallError(f"docker compose config failed; no project files were changed{suffix}")
+    _validate_migration(command_runner, project_root, contents, updated)
     dropped = sorted(_service_names(contents) - _service_names(updated)) if changed else []
     if dropped:
         _remove_service_containers(project_root, compose_path, name_match.group(1), dropped, command_runner)
@@ -1260,7 +1407,7 @@ def _apply_dev_override_migration(
     base_path = (project_root / base_file).resolve()
     if not base_path.is_relative_to(project_root) or not base_path.is_file():
         raise AgentInstallError("The base Compose file must exist inside the project directory.")
-    contents = compose_path.read_text(encoding="utf-8")
+    contents = read_stack_text(compose_path)
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
     if not name_match:
         raise AgentInstallError("Could not determine the generated Compose project name.")
@@ -1284,6 +1431,7 @@ def _apply_dev_override_migration(
         )
     if not apply:
         return result
+    safe_files.ensure_utf8([compose_path])
     if not shutil.which("docker"):
         raise AgentInstallError("Docker is required to validate the generated Compose configuration.")
     probe = command_runner(
@@ -1295,21 +1443,7 @@ def _apply_dev_override_migration(
     )
     if probe.returncode != 0:
         raise AgentInstallError("Docker Compose v2 is required to apply the dev override migration.")
-    validation = command_runner(
-        ["docker", "compose", "--project-directory", str(project_root),
-         "-f", str(base_path), "-f", "-", "config"],
-        cwd=str(project_root),
-        check=False,
-        capture_output=True,
-        text=True,
-        input=updated,
-    )
-    if validation.returncode != 0:
-        detail = str(validation.stderr or "").strip()[:1000]
-        suffix = f": {detail}" if detail else ""
-        raise AgentInstallError(
-            f"docker compose config failed for the dev override; no project files were changed{suffix}"
-        )
+    _validate_migration(command_runner, project_root, contents, updated, base=base_path)
     if changed:
         result["backup_root"] = str(_write_compose(project_root, compose_path, updated))
     result["applied"] = True
@@ -1348,7 +1482,7 @@ def migrate_dlux_init_containers(
 ) -> Dict[str, Any]:
     """Retire dlux-updater in favour of Compose init containers on worker or celery."""
     _root, _selected, compose_path = _selected_compose_path(project_dir, compose_file)
-    host = init_container_host(_service_names(compose_path.read_text(encoding="utf-8")))
+    host = init_container_host(_service_names(read_stack_text(compose_path)))
     return _apply_stack_migration(
         project_dir,
         compose_file=compose_file,
@@ -1758,7 +1892,7 @@ def pin_composer_image(
     except AgentInstallError:
         project_root, declared = Path(project_dir).resolve(), []
     else:
-        declared = composer_images_in_block(compose_path.read_text(encoding="utf-8"))
+        declared = composer_images_in_block(read_stack_text(compose_path))
     if declared:
         result = _apply_stack_migration(
             project_dir,

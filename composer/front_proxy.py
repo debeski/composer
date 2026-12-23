@@ -32,6 +32,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import compose_edit, env_file
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _active_proxy_mounts,
@@ -160,26 +162,13 @@ def add_compose_variable(contents: str) -> str:
     return contents[:start] + header + "".join(text for _key, text in entries) + trailer + contents[end:]
 
 
-def _env_values(path: Path, strip_quotes: bool = True) -> Dict[str, str]:
-    """A dotenv file as Composer's ``parse_env_file`` reads it (quotes kept when ``strip_quotes`` is False)."""
-    values: Dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip()
-        values[key.strip()] = value.strip("'\"") if strip_quotes else value
-    return values
-
-
-def _secrets(project_root: Path, raw: bool = False) -> Tuple[str, Optional[Dict[str, str]]]:
+def _secrets(project_root: Path) -> Tuple[str, Optional[Dict[str, str]]]:
     """``(relative path, values)`` of the secrets file; values None when it cannot be read."""
     path = secrets_file(project_root)
     if path is None:
         return DEFAULT_SECRETS, None
     try:
-        return str(path.relative_to(project_root)), _env_values(path, strip_quotes=not raw)
+        return str(path.relative_to(project_root)), env_file.parse(path.read_bytes().decode("utf-8"))
     except (OSError, ValueError):
         return str(path.relative_to(project_root)), None
 
@@ -191,10 +180,10 @@ def read_setting(project_root: Path, environ: Optional[Mapping[str, str]] = None
     a quoted value reaches Caddy with its quotes; ``quoted`` reports it and ``value`` is the unquoted text.
     """
     project_root = Path(project_root).resolve()
-    label, values = _secrets(project_root, raw=True)
+    label, values = _secrets(project_root)
     environ = os.environ if environ is None else environ
     if values is not None and VARIABLE in values:
-        raw, source = values[VARIABLE], label
+        raw, source = values[VARIABLE].strip(), label
     elif VARIABLE in environ:
         raw, source = str(environ[VARIABLE]).strip(), "the environment"
     else:
@@ -251,7 +240,7 @@ def _compose_state(sources: Sequence[Path]) -> Tuple[str, Optional[Path]]:
     defining = []
     values = []
     for path in sources:
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         if _span(text, SERVICE) is None:
             continue
         defining.append(path)
@@ -274,7 +263,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool = True)
     caddyfile = project_root / CADDYFILE
     if not caddyfile.is_file():
         return sources, updates, notes
-    text = caddyfile.read_text(encoding="utf-8")
+    text = read_stack_text(caddyfile)
     if classify_caddyfile(text) not in (LEGACY, MANAGED):
         return sources, updates, notes
     state, defining = _compose_state(sources)
@@ -284,7 +273,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool = True)
         updates[caddyfile.resolve()] = migrate_caddyfile(text)
     if state == ABSENT:
         try:
-            updates[defining] = add_compose_variable(defining.read_text(encoding="utf-8"))
+            updates[defining] = add_compose_variable(read_stack_text(defining))
         except FrontProxyError as exc:
             notes.append(str(exc))
     return sources, updates, notes
@@ -301,7 +290,7 @@ def inspect(
     setting = read_setting(project_root, environ)
     ranges, invalid = parse_ranges(setting["value"]) if setting["set"] else ([], [])
     return {
-        "caddyfile": classify_caddyfile(caddyfile.read_text(encoding="utf-8")) if caddyfile.is_file() else MISSING,
+        "caddyfile": classify_caddyfile(read_stack_text(caddyfile)) if caddyfile.is_file() else MISSING,
         "compose": compose,
         "compose_file": str(defining.relative_to(project_root)) if defining else "",
         **setting,
@@ -404,7 +393,12 @@ def migrate(
                 "Another Compose file replaces caddy's environment, so it would not receive DLUX_FRONT_PROXY; "
                 "add it there by hand."
             )
-        proxy = {caddyfile: updates.get(caddyfile) or caddyfile.read_text(encoding="utf-8")}
+        if any(path in updates for path in sources):
+            compose_edit.compare(
+                _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
+                model, compose_edit.variables_only([VARIABLE], [SERVICE]),
+            )
+        proxy = {caddyfile: updates.get(caddyfile) or read_stack_text(caddyfile)}
         mounts = [mount for mount in _active_proxy_mounts(model, project_root, proxy) if mount[0] == SERVICE]
         if mounts:
             staged[caddyfile] = _stage_candidate(caddyfile, proxy[caddyfile])

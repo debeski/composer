@@ -156,10 +156,16 @@ class CheckTests(unittest.TestCase):
         self.assertIn("nothing to check", result["message"])
 
     def test_an_unreadable_proxy_file_is_a_warning(self):
-        Path(".proxy/Caddyfile").write_bytes(b"\xff\xfe not utf-8")
-        result = self._check()
+        with patch("composer.fetch_metadata.inspect", side_effect=PermissionError("denied")):
+            result = self._check()
         self.assertEqual(result["level"], WARN)
         self.assertIn("Could not read the proxy configuration", result["message"])
+
+    def test_a_letter_that_is_not_utf_8_does_not_hide_the_policy(self):
+        path = Path(".proxy/Caddyfile")
+        before = self._check()["message"]
+        path.write_bytes(b"# caf\xe9\n" + path.read_bytes())
+        self.assertEqual(self._check()["message"], before)
 
     def test_composer_check_reports_it_without_failing(self):
         launcher = DockerComposeLauncher()

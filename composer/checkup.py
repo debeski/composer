@@ -1,8 +1,10 @@
+import copy
 import json
 import os
 import re
 import stat
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,13 +14,16 @@ from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
-from .secrets_manager import SecretsMixin
+from .safe_files import read_stack_text
+from .secrets_manager import PLAINTEXT_ENV_CANDIDATES, SecretsMixin
 from . import (
+    agent_installer,
     agent_temp,
     app_permissions,
     django_advisories,
     dlux_key_env,
     edge,
+    env_file,
     fetch_metadata,
     front_proxy,
     guidance,
@@ -28,6 +33,7 @@ from . import (
     orphan_containers,
     redis_persistence,
     relay_env,
+    safe_files,
     send_files,
     signin_env,
     stack_files,
@@ -36,7 +42,7 @@ from . import (
     stack_owner,
     worker_migration,
 )
-from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings
+from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings, read_stamps
 from .stack_cleanup import OBSOLETE_SERVICES
 
 # First DjangoLux whose inline updates Composer can drive end to end.
@@ -85,6 +91,23 @@ PREDATES_PIN_RECOVERY = (
 )
 
 
+#: Seconds after which a temporary file beside a stack file is no running operation's.
+LEFTOVER_AGE = 600
+
+
+def _stopped(exc: OSError) -> Dict[str, Any]:
+    """The finding for a fix the filesystem stopped: a full disk, a folder Composer cannot write."""
+    if isinstance(exc, safe_files.NotUtf8Error):
+        return _result(FAIL, "check-fix", f"The fix stopped: {exc}", fix="Save that file as UTF-8, then run it again.")
+    where = f" ({exc.filename})" if exc.filename else ""
+    return _result(
+        FAIL, "check-fix",
+        f"The fix stopped: {exc.strerror or exc}{where}. A file it had not finished is as it was, and nothing was restarted.",
+        fix="Free some disk space, or make the project folder and .xclude/ writable for the user that runs ./start.sh, "
+        "then run './start.sh check --fix' again.",
+    )
+
+
 def _proxy_complaint(text: str) -> str:
     """What a proxy says about its file, without the JSON Caddy logs it in and its warnings."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -99,6 +122,24 @@ def _proxy_complaint(text: str) -> str:
             errors.append(str(entry.get("msg") or line))
     said = " ".join((errors or lines)[-2:])[:500]
     return said if said.endswith(".") else said + "."
+
+
+def _file_at_fault(text: str, volumes, label: str) -> str:
+    """The project file a proxy's complaint names (``/etc/caddy/sites/bad.caddy:2``), else ``label``."""
+    root = Path(".").resolve()
+    mounts = sorted(
+        ((str(volume.get("target") or "").rstrip("/"), str(volume.get("source") or "")) for volume in volumes or []
+         if isinstance(volume, dict) and volume.get("type") == "bind"),
+        key=lambda mount: len(mount[0]), reverse=True,
+    )
+    for place in re.findall(r"(/[^\s:'\"]+):\d+", text):
+        for target, source in mounts:
+            if target and source and (place == target or place.startswith(target + "/")):
+                try:
+                    return "./" + str((Path(source).resolve() / place[len(target):].lstrip("/")).resolve().relative_to(root))
+                except ValueError:
+                    break
+    return label
 
 
 class CheckupMixin(ConfigMixin, SecretsMixin):
@@ -289,6 +330,26 @@ class CheckupMixin(ConfigMixin, SecretsMixin):
             manual=f"chmod 600 {path}",
         )
 
+    def _check_secret_quotes(self) -> Optional[Dict[str, Any]]:
+        """WARN on a secrets value in quotes: the containers get the quotes too. Names it, never shows it."""
+        for path in self.plaintext_env_candidates()[:1]:
+            try:
+                names = env_file.quoted(self.parse_env_file(path))
+            except (OSError, ValueError):
+                return None
+            if names:
+                one = len(names) == 1
+                return _result(
+                    WARN, "secret-quotes",
+                    f"{path} has {stack_lifecycle.join(names)} in quotes, and the quotes are part of the value{'' if one else 's'}: "
+                    f"Docker does not remove them, so the containers get {'it' if one else 'them'} with the quotes.",
+                    fix="On a stack that never ran, remove the quotes. On a running one, keep them around a password or a "
+                    "key (the database and the stored data were made with them), and remove them only where the value "
+                    "does not work, such as an address or a switch. Then run './start.sh'.",
+                    manual=f"check the quotes around {', '.join(names)} in {path}",
+                )
+        return None
+
     def _stack_never_started(self) -> bool:
         """True when Docker answers and none of the stack's containers has ever started."""
         ok, out, _err = self.run_docker_compose(["ps", "--all", "--quiet"], timeout=20)
@@ -432,6 +493,16 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 # Hardened: Docker authority is isolated in the executor; the
                 # network-facing agent has none. The proxy, if present, is the
                 # agent's read-only path (health/availability).
+                seen = agent_installer.readable_secrets(self.compose_config_json() or {}, Path("."))
+                if seen:
+                    return _result(
+                        WARN, "topology",
+                        f"composer-agent, which talks to the network, can read {stack_lifecycle.join(seen)}. It never needs "
+                        "the secrets file: composer-executor does every deploy.",
+                        fix="Run './start.sh check --fix': it hides the file from composer-agent. composer-executor keeps "
+                        "reading it.",
+                        manual=f"cover {', '.join(seen)} in composer-agent's volumes (docs/executor-hardening.md)",
+                    )
                 note = (
                     "Hardened topology: composer-executor holds Docker authority and answers "
                     "composer-agent's reads; composer-agent has no Docker access."
@@ -877,6 +948,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self._invalid_compose_stamp = invalid
             schema, why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
             values = ", ".join(f'"{value}"' for value in dict.fromkeys(invalid))
+            if all(value.isdigit() and 0 < int(value) - stack_layout.NEWEST_KNOWN <= 10 for value in invalid):
+                return _result(
+                    FAIL, "stack-schema",
+                    f"{compose} is on stack schema {values}, and this Composer knows schemas up to "
+                    f"{stack_layout.NEWEST_KNOWN}: a newer Composer brought it there.",
+                    fix="Update this Composer ('./start.sh update self') and leave DLUX_STACK_SCHEMA as it is.",
+                    manual="update Composer ('./start.sh update self'); do not change DLUX_STACK_SCHEMA",
+                )
             target = (
                 f'DLUX_STACK_SCHEMA: "{schema}", the schema its files follow' if schema is not None
                 else f"the schema the stack follows ({why})"
@@ -926,6 +1005,20 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"{schema}: " + ", ".join(sorted(p for p, s in lowest.items() if s == schema))
                 for schema in schemas
             )
+            behind = sorted(path for path, schema in lowest.items() if schema < schemas[-1])
+            if behind == [worker_migration.DEV_OVERRIDE]:
+                line = next(
+                    (number for number, text in enumerate(read_stack_text(behind[0]).splitlines(), 1) if read_stamps(text)), 1)
+                waits = stack_layout.dev_waits(Path("."))
+                return _result(
+                    WARN, "stack-schema",
+                    f"{behind[0]}, which only './start.sh -d' uses, is stamped {schemas[0]} and the other files {schemas[-1]}"
+                    + (": it still overrides celery and not worker." if waits else "."),
+                    fix=("Run './start.sh -d check --fix': it gives worker the same override and restamps the file."
+                         if waits else "Run './start.sh check --fix' to restamp it.")
+                    + f" Where nobody develops, changing the {schemas[0]} in line {line} to {schemas[-1]} is enough.",
+                    manual=f"change the stamp in {behind[0]} line {line} from {schemas[0]} to {schemas[-1]}",
+                )
             return _result(
                 WARN,
                 "stack-schema",
@@ -1051,12 +1144,24 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 + "), so anyone who can reach this site can download stored files by URL without signing in.",
                 fix=self._stored_files_way_out(),
             )
+        named = media_migration.describe_open(state)
+        if set(state["open"]) - set(state["custom"]):
+            return _result(
+                FAIL,
+                "stored-files",
+                f"SECURITY: the proxy hands out the whole media folder without asking the app: {named}. Anyone who can "
+                "reach that address can download stored files without signing in.",
+                fix="Remove that route, or give it the access check of the /media/* route in a fresh 'python -m dlux "
+                "startproject'; Composer does not change it. Then run './start.sh restart' for the proxy.",
+                manual=f"remove or protect the public route to stored files: {named}",
+            )
         if state["custom"]:
             return _result(
                 WARN,
                 "stored-files",
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
-                "alone; make sure private stored files are not served to signed-out visitors.",
+                "alone; make sure private stored files are not served to signed-out visitors."
+                + (f" The whole folder is served at {named}." if named else ""),
                 fix="Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
             )
@@ -1115,6 +1220,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         DjangoLux 1.19, and without a proxy file."""
         state = send_files.inspect(Path("."))
         ready, custom = state[send_files.READY], state[send_files.CUSTOM]
+        misplaced = ", ".join(sorted(state[send_files.MISPLACED]))
+        if misplaced:
+            return _result(
+                FAIL, "send-files",
+                f"SECURITY: {misplaced} lets a service other than the app name the stored files Caddy sends "
+                f"({send_files.HEADER} is set on a route that does not lead to {send_files.APP_SERVICE}), so that "
+                "service can hand out any of them.",
+                fix=f"In {misplaced}, make that route a plain reverse_proxy line again and keep the {send_files.ROUTE} "
+                f"part on the route to {send_files.APP_SERVICE} only, as in a fresh 'python -m dlux startproject'; "
+                "then run './start.sh restart caddy'.",
+                manual=f"move the {send_files.HEADER} route in {misplaced} to the app's own route, then "
+                "./start.sh restart caddy",
+            )
         if not any(state.values()) or not self._stack_on_dlux(send_files.FLOOR):
             return None
         if not ready and not custom:
@@ -1223,6 +1341,26 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 fix="Run './start.sh check --fix'"
                 + (": port 443 of this server must be free." if choice["secure"] else "."),
             )
+        if choice["bind"]:
+            with self._deployment_environment():
+                model = self.compose_config_json()
+            if not model:
+                return _result(
+                    WARN, name, f"The secrets file asks for {what}; which addresses the ports listen on cannot be read "
+                    "while Compose does not read the stack's files.",
+                    fix="Correct the Compose files first, then run './start.sh check'.",
+                )
+            wide = edge.unbound_ports(model, choice["bind"])
+            if wide:
+                one = len(wide) == 1
+                return _result(
+                    WARN, name,
+                    f"The secrets file asks for {what}, and caddy also publishes port{'' if one else 's'} "
+                    f"{stack_lifecycle.join(wide)} on other addresses of this server.",
+                    fix=f"In the caddy service, begin {'that port line' if one else 'those port lines'} with "
+                    f'"${{{edge.BIND}:+${{{edge.BIND}}}:}}" as the generated lines do, then run \'./start.sh\'.',
+                    manual=f"publish caddy's port{'' if one else 's'} {stack_lifecycle.join(wide)} on {choice['bind']} only",
+                )
         base = str(environment.get("BASE_URL") or "").strip().strip("'\"")
         if choice["secure"] and not base.startswith("https://"):
             return _result(
@@ -1240,7 +1378,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         choice = edge.read(self._compose_env_with_secrets())
         if choice["secure"] and not choice["problems"]:
             switched = front_proxy.CADDYFILE.is_file() and edge.classify_caddyfile(
-                front_proxy.CADDYFILE.read_text(encoding="utf-8")) == "switch"
+                read_stack_text(front_proxy.CADDYFILE)) == "switch"
             if switched and not front_proxy.read_setting(Path("."), self.build_compose_env())["value"]:
                 return _result(OK, name, "HTTPS ends in this Caddy, so it takes no client address from another proxy.")
         try:
@@ -1420,7 +1558,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         not validated) and nothing created but the throwaway container.
         """
         from .proxy_cleanup import PROXY_ROUTE_FILES
-        from .stack_cleanup import DOCKER_RUN_ERRORS, StackCleanupError, proxy_validation_command
+        from .stack_cleanup import StackCleanupError, judge_proxy_file
 
         name = "proxy-config"
         with self._deployment_environment():
@@ -1462,21 +1600,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
         if getattr(self, "resident_check", False) or not checks:
             return _result(OK, name, f"Every proxy file {', '.join(proxies)} mounts is present.")
-        validated, skipped = [], []
+        validated, skipped, outside = [], [], {}
         for proxy, source, target, kind, label in checks:
+            values = (services[proxy].get("environment") or {})
+
+            def run(argv, keys):
+                run_env = {**environment, **{key: str(values[key]) for key in keys}}
+                ok, out, err = self.run_command(argv, timeout=60, env=run_env)
+                return 0 if ok else 1, str(err or out or "").strip()
+
             try:
-                argv, keys = proxy_validation_command(config, proxy, source, target, kind, pull="never")
+                code, text, hosts = judge_proxy_file(run, config, proxy, source, target, kind, pull="never")
             except StackCleanupError:
                 skipped.append(label)
                 continue
-            values = (services[proxy].get("environment") or {})
-            run_env = dict(environment)
-            run_env.update({key: str(values[key]) for key in keys})
-            ok, out, err = self.run_command(argv, timeout=60, env=run_env)
-            if ok:
+            if code == 0:
                 validated.append(label)
+                if hosts:
+                    outside[label] = (proxy, hosts)
                 continue
-            text = str(err or out or "").strip()
             if any(marker in text for marker in ("No such image", "Unable to find image")) or not text:
                 skipped.append(label)
                 continue
@@ -1484,8 +1626,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 FAIL, name,
                 f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
                 f"{proxy} down, and the site with it.",
-                fix=f"Fix {label} (the originals Composer replaced are under .xclude/composer-check/), then run "
+                fix=f"Fix {_file_at_fault(text, services[proxy].get('volumes'), label)} (the originals Composer replaced are under .xclude/composer-check/), then run "
                 f"'./start.sh restart {proxy}'.",
+            )
+        if outside:
+            named = "; ".join(f"{label} leads to {stack_lifecycle.join(hosts)}" for label, (_proxy, hosts) in outside.items())
+            proxy = next(iter(outside.values()))[0]
+            return _result(
+                WARN, name,
+                f"{named}, outside this stack. The file is right otherwise, but {proxy} looks that name up when it "
+                "starts and does not start while it finds none. Composer checks the file without a network, so it "
+                "cannot tell.",
+                fix=f"Nothing to do if the name is right and this server resolves it. To make {proxy} start without it, "
+                "give the address in extra_hosts, or use a variable in proxy_pass with a resolver.",
             )
         message = f"Every proxy file {', '.join(proxies)} mounts is present"
         if validated:
@@ -1703,6 +1856,33 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "say) cannot overwrite or move them. Composer up to 1.11.1 left files it wrote this way." + note,
             fix=fix,
             manual=manual,
+        )
+
+    def _check_file_encoding(self) -> Optional[Dict[str, Any]]:
+        """Name a stack file with a byte that is not UTF-8, and its line: Compose refuses one, Caddy accepts it."""
+        compose = self._maintenance_compose_files()
+        wrong = {}
+        for name in dict.fromkeys([
+            *compose, "compose.dev.yml", ".proxy/Caddyfile", ".proxy/default.conf.template",
+            *sorted(str(path) for path in Path(".proxy/sites").glob("*.caddy")),
+        ]):
+            try:
+                line = safe_files.not_utf8_line(name) if Path(name).is_file() else 0
+            except OSError:
+                continue
+            if line:
+                wrong[name] = line
+        if not wrong:
+            return None
+        named = ", ".join(f"{name} line {line}" for name, line in wrong.items())
+        return _result(
+            FAIL if set(wrong) & set(compose) else WARN,
+            "file-encoding",
+            f"{named}: a letter there is not UTF-8 (the file was saved in another encoding). "
+            + ("Compose does not read such a file, and " if set(wrong) & set(compose) else "")
+            + "'check --fix' does not change it.",
+            fix="Save the file as UTF-8 in your editor, or type that letter again, then run './start.sh check'.",
+            manual=f"save {', '.join(wrong)} as UTF-8",
         )
 
     def _check_line_endings(self) -> Optional[Dict[str, Any]]:
@@ -2101,13 +2281,29 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         return {name for name, body in services.items() if KEY in _environment(body)} | set(added)
 
     def _dlux_key_value(self) -> str:
-        return str(self._compose_env_with_secrets().get(dlux_key_env.KEY, "") or "").strip().strip("'\"").strip()
+        return str(self._compose_env_with_secrets().get(dlux_key_env.KEY, "") or "").strip()
 
     def _dlux_key_state(self) -> Dict[str, Any]:
         """What DjangoLux says locks its stored secrets, from the runtime volume; {} when it says nothing."""
         if "_dlux_key_state_cache" not in self.__dict__:
             self._dlux_key_state_cache = self.runtime_state(self.runtime_volume()).get("secrets_key") or {}
         return self._dlux_key_state_cache
+
+    @staticmethod
+    def _add_or_by_hand(missing, preview, adds: str, by_hand) -> Dict[str, str]:
+        """``fix`` and ``manual`` for the services in ``missing``: ``--fix`` only where it can edit every one."""
+        from .stack_cleanup import StackCleanupError
+
+        try:
+            edits = set(preview()["services"])
+        except (OSError, ValueError, StackCleanupError):
+            edits = set()
+        left = [name for name in missing if name not in edits]
+        line = by_hand(left or list(missing))
+        if not left:
+            return {"fix": f"Run './start.sh check --fix': {adds}", "manual": line[0].lower() + line[1:]}
+        run = "Run './start.sh check --fix' for the rest. " if edits else ""
+        return {"fix": f"{run}{line}", "manual": line[0].lower() + line[1:]}
 
     def _check_dlux_key(self) -> Optional[Dict[str, Any]]:
         """Is there a ``DLUX_KEY``, is it the one the stored secrets need, and do their readers get it?"""
@@ -2116,6 +2312,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         name, value, state = "dlux-key", self._dlux_key_value(), self._dlux_key_state()
         if state.get("locked"):
             problem = ""
+            if env_file.is_quoted(value) and state.get("fingerprint") == dlux_key_env.fingerprint(value[1:-1]):
+                return _result(
+                    FAIL, name,
+                    "DLUX_KEY is in quotes, and the stored secrets were locked with it without them: after the next "
+                    "start two-factor sign-in, mail and the server-key backups cannot be opened.",
+                    fix="Remove the quotes around DLUX_KEY in the secrets file, then run './start.sh'.",
+                    manual="remove the quotes around DLUX_KEY in the secrets file",
+                )
             if not value:
                 problem = "DLUX_KEY is not set, and the stored secrets are locked with it"
             elif state.get("fingerprint") and state["fingerprint"] != dlux_key_env.fingerprint(value):
@@ -2134,7 +2338,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN, name,
                 f"The stack does not pass DLUX_KEY to {stack_lifecycle.join(missing)}, so "
                 f"{'it' if len(missing) == 1 else 'they'} cannot open what the key locks.",
-                fix="Run './start.sh check --fix': it adds the line beside DJANGO_SECRET_KEY.",
+                **self._add_or_by_hand(
+                    missing, lambda: dlux_key_env.preview(".", self._maintenance_compose_files()),
+                    "it adds the line beside DJANGO_SECRET_KEY.", dlux_key_env.by_hand),
             )
         if not value:
             return _result(
@@ -2176,8 +2382,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"The secrets file sets {stack_lifecycle.join(wanted)}, and the stack does not pass "
                 f"{'it' if len(wanted) == 1 else 'them all'} to {stack_lifecycle.join(missing)}: that sign-in does "
                 "not work.",
-                fix="Run './start.sh check --fix': it adds the lines beside DLUX_KEY in web and worker.",
-                manual="pass each DLUX_GOOGLE_ and DLUX_APPLE_ variable to web and worker, as in DjangoLux's generated compose.yml",
+                **self._add_or_by_hand(
+                    missing, lambda: signin_env.preview(".", self._maintenance_compose_files(), environment),
+                    "it adds the lines beside DLUX_KEY in web and worker.", lambda _missing: signin_env.by_hand()),
             )
         path = signin_env.key_path(environment)
         if signin_env.KEY_FILE in wanted:
@@ -2788,7 +2995,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 continue
             path = Path(candidate)
             if path.is_file():
-                return path.read_text(encoding="utf-8")
+                return read_stack_text(path)
         return ""
 
     def _switch_channel(self, args, channel: str) -> List[Dict[str, Any]]:
@@ -2886,9 +3093,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return self._collect_checkup(args)
         try:
             with check_lock.hold(".") as interrupted:
+                leftovers = self._clear_leftovers(everything=bool(interrupted))
                 results, fixed = self._collect_checkup(args)
         except check_lock.CheckFixLockError as exc:
             return [_result(FAIL, "check-fix", str(exc))], []
+        except OSError as exc:
+            reading = copy.copy(args)
+            reading.fix = reading.beta = reading.stable = False
+            return self._collect_checkup(reading)[0], [_stopped(exc)]
+        fixed[:0] = leftovers
         if interrupted:
             fixed.insert(0, _result(
                 WARN,
@@ -2898,6 +3111,35 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "the originals of what each fix changed are under .xclude/composer-check/.",
             ))
         return results, fixed
+
+    @staticmethod
+    def _clear_leftovers(everything: bool) -> List[Dict[str, Any]]:
+        """Remove the temporary copies a killed run left beside the stack files; one can hold the secrets.
+
+        A start may be writing one now, so only old ones go unless the last run is known to have died.
+        """
+        removed, kept = [], []
+        for folder in (".", ".proxy", ".proxy/sites", ".nginx", *sorted({str(Path(name).parent) for name in PLAINTEXT_ENV_CANDIDATES} - {"."})):
+            for path in sorted(Path(folder).glob(".*.composer-*.tmp")):
+                try:
+                    status = path.lstat()
+                    if not stat.S_ISREG(status.st_mode) or (not everything and time.time() - status.st_mtime < LEFTOVER_AGE):
+                        continue
+                    path.unlink()
+                    removed.append(str(path))
+                except OSError:
+                    kept.append(str(path))
+        results = []
+        if removed:
+            results.append(_result(
+                OK, "fix:leftover-files", f"Removed {', '.join(removed)}, which a stopped run left behind.",
+            ))
+        if kept:
+            results.append(_result(
+                WARN, "fix:leftover-files", f"{', '.join(kept)}: left by a stopped run, may hold secrets, and cannot be removed.",
+                fix="Delete them by hand.", manual=f"delete {', '.join(kept)}",
+            ))
+        return results
 
     def _collect_checkup(self, args) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         self.compose_file = args.file
@@ -2929,11 +3171,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         results: List[Dict[str, Any]] = []
         results.extend(self._check_docker())
         results.append(self._check_compose_files())
+        encoding = self._check_file_encoding()
+        if encoding is not None:
+            results.append(encoding)
         results.append(self._check_compose_parses())
         project_name = self._check_project_name()
         if project_name is not None:
             results.append(project_name)
         results.append(self._check_secrets())
+        quotes = self._check_secret_quotes()
+        if quotes is not None:
+            results.append(quotes)
         results.extend(self._check_wrappers())
         owners = self._check_stack_owners()
         if owners is not None:
@@ -3026,7 +3274,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         owner, problem = stack_files.read(".")
         if problem:
             results.append(_result(
-                WARN, "stack-files", f"{problem}. Composer takes the server as the owner of the stack files.",
+                WARN, "stack-files", f"{problem}.",
                 fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
                 manual=f"correct {stack_files.FILENAME}",
             ))
@@ -3164,7 +3412,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 return 2
             results, fixed = file_check.inspect(args.files, args.dlux), []
         else:
-            results, fixed = self.collect_checkup(args)
+            try:
+                results, fixed = self.collect_checkup(args)
+            except OSError as exc:
+                where = f" ({exc.filename})" if exc.filename else ""
+                results, fixed = [_result(FAIL, "check", f"The check could not finish: {exc.strerror or exc}{where}.")], []
 
         if args.json:
             import json
@@ -3236,7 +3488,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             else:
                 choices[guidance.DLUX_KEY] = key
                 self._created_dlux_key = created
-        if found.get("redis-persistence") == WARN and found.get("redis-aof-corrupt") != FAIL:
+        if (
+            found.get("redis-persistence") == WARN and found.get("redis-aof-corrupt") != FAIL
+            and not redis_persistence.stops_writing((self._redis_definition() or {}).get("command"))
+        ):
             if not guidance.ask_redis(reader=reader, stream=stream):
                 choices["redis"] = "keep"
                 skipped.append({"name": "redis-persistence", "command": guidance.ASK_AGAIN})
@@ -3549,12 +3804,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             for key in ("DLUX_FRONT_PROXY", "DLUX_UPDATE_POLICY", guidance.ADMIN_KEY, guidance.DLUX_KEY) if key in choices
         }
         redis_files: List[str] = []
+        redis_aof = False
         if redis_persistence.SERVICE in set(self.services) and choices.get("redis") != "keep":
             try:
                 redis_plan = redis_persistence.preview(".", self._maintenance_compose_files())
             except (OSError, ValueError, StackCleanupError) as exc:
                 redis_plan = {"files": [], "note": f"Cannot plan the redis command rewrite: {exc}"}
-            redis_files = redis_plan["files"]
+            redis_files, redis_aof = redis_plan["files"], bool(redis_plan.get("aof"))
             if not redis_files and redis_plan["note"]:
                 fixes.append(_result(WARN, "redis-persistence", redis_plan["note"]))
             elif not redis_files and any(
@@ -3565,8 +3821,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     "Composer cannot rewrite this redis service's command: it edits a block-style service whose "
                     "command is a list or a plain string, and this one is written another way (a flow mapping "
                     "such as 'redis: {...}', for example). Nothing was changed.",
-                    manual="edit redis's command in the Compose file by hand: replace --appendonly yes with "
-                    "--appendonly no --save 60 1 and keep its other flags, then run './start.sh'",
+                    manual=next(
+                        str(result.get("manual") or "") for result in results if result.get("name") == "redis-persistence"),
                 ))
         redis_corrupt = any(
             result.get("name") == "redis-aof-corrupt" and result.get("level") == FAIL for result in results
@@ -3643,6 +3899,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             grant_access=grant_access,
             stamp_repair=stamp_repair,
             redis_files=redis_files,
+            redis_aof=redis_aof,
             redis_corrupt=redis_corrupt,
             secret_writes=secret_writes,
             owner_heal=(
@@ -3721,6 +3978,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         fixes = plan["fixes"]
         if plan["refused"] or not plan["pending"]:
             return fixes
+        try:
+            return self._apply_fixes(args, results, plan)
+        except OSError as exc:
+            # Nothing is recreated on files a stopped run left halfway through its list.
+            self._fix_confirmed = False
+            return [*fixes, _stopped(exc)]
+
+    def _apply_fixes(self, args, results: List[Dict[str, Any]], plan: Dict[str, Any]) -> List[Dict[str, Any]]:
+        fixes = plan["fixes"]
         legacy = plan["legacy"]
         needs_hardening = plan["needs_hardening"]
         needs_agent_block_migration = plan["needs_agent_block_migration"]
@@ -3821,7 +4087,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "volume aside into aof-archive/<UTC time>/ on the same volume (kept, not deleted) with a one-off "
                 "container that has no network, switch it to snapshots and recreate it. Users sign in once more."
             )
-        if redis_files:
+        if redis_files and not plan.get("redis_aof", True):
+            consequences.append(
+                f"Add --stop-writes-on-bgsave-error no to redis's command ({', '.join(redis_files)}): with a full disk Redis "
+                "goes on from memory instead of refusing every write. The original is archived under "
+                ".xclude/composer-check/ and redis is recreated."
+            )
+        elif redis_files:
             consequences.append(
                 "Switch Redis from an append-only file to RDB snapshots (" + ", ".join(redis_files) + "): "
                 "--appendonly no --save 60 1, its other flags kept. A hard stop can leave a half-written "
@@ -4220,7 +4492,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = update_policy_env.migrate(".", self._maintenance_compose_files())
+                outcome = update_policy_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:update-policy",
@@ -4235,7 +4508,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = dlux_key_env.migrate(".", self._maintenance_compose_files())
+                outcome = dlux_key_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:dlux-key",
@@ -4265,7 +4539,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = admin_pass_env.migrate(".", self._maintenance_compose_files())
+                outcome = admin_pass_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:admin-pass-default",
@@ -4280,7 +4555,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = celery_env.migrate(".", self._maintenance_compose_files())
+                outcome = celery_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:celery-env",
@@ -4328,7 +4604,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:redis-persistence",
-                        "Redis keeps RDB snapshots (--appendonly no --save 60 1, its other flags kept): "
+                        ("Redis keeps RDB snapshots (--appendonly no --save 60 1, its other flags kept): "
+                         if plan.get("redis_aof", True) else
+                         "Redis keeps taking writes when a snapshot fails (--stop-writes-on-bgsave-error no): ")
                         + ", ".join(outcome["files"]) + f". Backup: {outcome['backup_root']}",
                     ))
             except (OSError, StackCleanupError) as exc:
@@ -4688,7 +4966,16 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "place only when complete; after a crash up to about a minute of cache and sessions is lost, so a "
                 "few users sign in again. At a terminal it asks first: answer no to keep the append-only file.",
                 manual="edit redis's command in the Compose file by hand: replace --appendonly yes with "
-                "--appendonly no --save 60 1 and keep its other flags, then run './start.sh'",
+                "--appendonly no --save 60 1 --stop-writes-on-bgsave-error no and keep its other flags, then run './start.sh'",
+            )
+        if redis_persistence.stops_writing(definition.get("command")):
+            return _result(
+                WARN, name,
+                "When Redis cannot write a snapshot, on a full disk for example, it refuses every write: the app loses its "
+                "cache and nobody can sign in until there is space again.",
+                fix="Run './start.sh check --fix': it adds --stop-writes-on-bgsave-error no to redis's command and "
+                "recreates redis, so Redis goes on from memory.",
+                manual="add --stop-writes-on-bgsave-error no to redis's command in the Compose file, then run './start.sh'",
             )
         if state == redis_persistence.CUSTOM:
             return _result(
@@ -5203,7 +5490,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         header = re.compile(r"(?m)^x-environment:[^\n]*\n")
         for index, name in enumerate(files):
             try:
-                contents = Path(name).read_text(encoding="utf-8")
+                contents = read_stack_text(name)
             except OSError:
                 continue
             match = header.search(contents)

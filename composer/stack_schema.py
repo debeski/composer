@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional
 
 from . import safe_files
+from .safe_files import read_stack_text
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES
 
 STACK_SCHEMA_ENV = "DLUX_STACK_SCHEMA"
@@ -204,15 +205,16 @@ def preview_diff(root, updates: Mapping[Path, str]) -> str:
     """Unified diffs of ``updates``, leaving out the secrets file's lines."""
     base = Path(root).resolve()
     secrets = secrets_file(base)
-    return "".join(
+    diff = "".join(
         "".join(difflib.unified_diff(
-            path.read_text(encoding="utf-8").splitlines(keepends=True),
+            read_stack_text(path).splitlines(keepends=True),
             updates[path].splitlines(keepends=True),
             fromfile=f"a/{name}", tofile=f"b/{name}",
         ))
         for name, path in sorted((str(path.relative_to(base)), path) for path in updates)
         if path != secrets
     )
+    return diff.encode("utf-8", "replace").decode("utf-8")
 
 
 def secrets_note(root, updates: Mapping[Path, str], target: int) -> str:
@@ -305,10 +307,14 @@ def ensure_writable(root, paths: Iterable[Path]) -> None:
 
     Migrations call it before they validate or archive anything, so a read-only
     file stops the fix with nothing changed and a message that says what to do.
+    So does a file that is not UTF-8 throughout (``safe_files.NotUtf8Error``).
     """
+    paths = list(paths)
     blocked = read_only_files(paths)
     if blocked:
         raise PermissionError(read_only_message(root, blocked))
+    secrets = secrets_file(Path(root).resolve())
+    safe_files.ensure_utf8(path for path in paths if path != secrets)
 
 
 def write_updates(root, updates: Mapping[Path, str], backup: Path) -> None:

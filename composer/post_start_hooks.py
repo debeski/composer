@@ -10,6 +10,7 @@ from .constants import (
     POST_START_LABEL,
     SERVICE_HEALTHY,
 )
+from .safe_files import read_stack_text
 
 
 class PostStartHooksMixin:
@@ -88,7 +89,7 @@ class PostStartHooksMixin:
             if not p.exists():
                 continue
 
-            lines = p.read_text().splitlines()
+            lines = read_stack_text(p).splitlines()
             current_service = None
             in_post_start = False
 

@@ -4,12 +4,14 @@ import json
 import os
 import shutil
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 from composer import admin_pass_env
 from composer import worker_migration as wm
 from composer.checkup import OK, WARN
+from tests import compose_model
 from tests.test_check_round2 import _FixRun, _in, _Project
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -76,7 +78,7 @@ class TransformTests(unittest.TestCase):
 class MigrateTests(_Clean):
     def test_the_original_is_archived_and_the_file_keeps_its_line_endings(self):
         self.write("compose.yml", SCHEMA_4_COMPOSE.replace("\n", "\r\n"))
-        outcome = admin_pass_env.migrate(self.root, ["compose.yml"])
+        outcome = admin_pass_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)
         self.assertTrue(outcome["applied"])
         self.assertEqual(outcome["files"], ["compose.yml"])
         data = (self.root / "compose.yml").read_bytes()
@@ -86,13 +88,13 @@ class MigrateTests(_Clean):
         archived = list(Path(outcome["backup_root"]).glob("admin-pass/compose.yml"))
         self.assertEqual(len(archived), 1)
         self.assertIn(b"${ADMIN_PASS:-admin}", archived[0].read_bytes())
-        self.assertFalse(admin_pass_env.migrate(self.root, ["compose.yml"])["applied"])
+        self.assertFalse(admin_pass_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)["applied"])
 
     def test_the_secrets_file_is_not_touched(self):
         self.write("compose.yml", SCHEMA_4_COMPOSE)
         secrets = self.write(".secrets/.env", f"ADMIN_PASS={SECRET}\n")
         before = secrets.stat()
-        admin_pass_env.migrate(self.root, ["compose.yml"])
+        admin_pass_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)
         after = secrets.stat()
         self.assertEqual((before.st_mtime_ns, before.st_ino), (after.st_mtime_ns, after.st_ino))
         self.assertNotIn(SECRET, admin_pass_env.preview(self.root, ["compose.yml"])["diff"])
@@ -158,6 +160,7 @@ class FixRunTests(_FixRun, _Clean):
         args = __import__("types").SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
                 patch("composer.checkup.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
+                patch.object(admin_pass_env, "migrate", partial(admin_pass_env.migrate, command_runner=compose_model.docker)), \
                 patch.object(self.launcher, "_container_states", return_value=[]):
             self.launcher._capture_lifecycle = False
             fixes = self.launcher._maybe_fix(args, [])

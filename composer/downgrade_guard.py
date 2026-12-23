@@ -630,8 +630,10 @@ def migration_refusal(image: str, unknown: List[Tuple[str, str]], why: str = "")
 
 
 def refusal(
-    image: str, found: List[Tuple[str, str, str]], unlabeled: bool, extra: Optional[List[str]] = None
+    image: str, found: List[Tuple[str, str, str]], unlabeled: bool, extra: Optional[List[str]] = None,
+    database_fits: bool = False,
 ) -> str:
+    """The refusal by version. ``database_fits``: the database was read and holds nothing ``image`` does not know."""
     if unlabeled:
         reasons = [
             "it carries no app or DjangoLux version label, so nothing shows it is not "
@@ -641,6 +643,16 @@ def refusal(
         reasons = [f"{label} {wanted} is older than {recorded}" for label, wanted, recorded in found]
     reasons += list(extra or [])
     lines = [f"Refusing to deploy {image}: " + "; ".join(reasons) + "."]
+    if database_fits:
+        lines.append(
+            "Composer read the database: it holds no migration this image does not know, so the newer release left "
+            "no newer schema behind (its migrations did not run, or it had none)."
+        )
+        lines.append(
+            "To go back to this image, run './start.sh --force'. No database backup has to be restored for it, and "
+            "restoring one would lose what was written since."
+        )
+        return "\n".join(lines)
     lines.append(
         "The database was migrated by the newer release. Migrations do not run "
         "backwards, and older code on a newer schema can fail or write data the "
@@ -1045,7 +1057,9 @@ class DowngradeGuardMixin:
                 extra.append(f"the database has {len(unknown)} migration(s) it does not know")
             if why and (unknown or found):
                 extra.append(why)
-            message = refusal(image, found, unlabeled, extra)
+            # An app the image does not ship may be the newer release's, so it counts here.
+            fits = applied is not None and all(name in known.get(app, ()) for app, name in applied)
+            message = refusal(image, found, unlabeled, extra, database_fits=fits)
         else:
             message = migration_refusal(image, unknown, why)
         if getattr(self, "force", False):

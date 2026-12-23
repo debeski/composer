@@ -492,6 +492,36 @@ class ProxyValidationCommandTests(unittest.TestCase):
         self.assertIn("shop-caddy", argv)
         self.assertEqual(argv[argv.index("--pull") + 1], "never")
 
+    NOT_FOUND = 'nginx: [emerg] host not found in upstream "%s" in /etc/nginx/conf.d/default.conf:4'
+
+    def test_the_names_the_stack_gives_the_proxy_resolve(self):
+        from composer.stack_cleanup import proxy_validation_command
+
+        self.model["services"]["caddy"]["extra_hosts"] = ["files.example.com=192.0.2.4", "old.example.com:192.0.2.5"]
+        self.model["services"]["web"]["networks"] = {"front": {"aliases": ["shop"]}, "back": None}
+        argv, _keys = proxy_validation_command(self.model, "caddy", self.candidate, "/x", "nginx")
+        for name in ("files.example.com", "old.example.com", "shop", "web"):
+            self.assertIn(f"{name}:127.0.0.1", argv)
+
+    def test_a_host_outside_the_stack_is_not_a_fault_and_a_real_one_still_is(self):
+        from composer.stack_cleanup import StackCleanupError, _validate_proxy_candidates
+
+        def nginx(ending):
+            def run(argv, **_kwargs):
+                for host in ("a.example.com", "b.example.com"):
+                    if f"{host}:127.0.0.1" not in argv:
+                        return _completed(1, stderr=self.NOT_FOUND % (host + ":8080"))
+                return ending
+            return run
+
+        source = self.root / "Caddyfile"
+        mounts = [("caddy", source, "/etc/nginx/conf.d/default.conf", "nginx")]
+        good, bad = _completed(0), _completed(1, stderr='nginx: [emerg] unknown directive "bogus"')
+        self.assertEqual(
+            _validate_proxy_candidates(nginx(good), self.root, [], {}, mounts, {source: self.candidate}, self.model), ["caddy"])
+        with self.assertRaisesRegex(StackCleanupError, "unknown directive"):
+            _validate_proxy_candidates(nginx(bad), self.root, [], {}, mounts, {source: self.candidate}, self.model)
+
     def test_a_docker_failure_is_not_reported_as_a_rejected_file(self):
         from composer.stack_cleanup import StackCleanupError, _validate_proxy_candidates
 

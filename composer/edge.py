@@ -26,7 +26,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import front_proxy
+from . import compose_edit, front_proxy
+from .env_file import is_quoted
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _active_proxy_mounts,
@@ -66,6 +68,8 @@ SITES_IMPORT = "import sites/*.caddy"
 _IMPORT = re.compile(r"^[ \t]*import dlux_https_\{\$CADDY_HTTPS:off\}[ \t]*$", re.M)
 _HOST = re.compile(r"(?=.{1,253}$)(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}", re.I)
 
+_SHORT_HOST = re.compile(r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?", re.I)
+
 
 class EdgeError(StackCleanupError):
     """The stack is not in a shape this rewrite recognizes."""
@@ -80,17 +84,24 @@ def read(environment: Mapping[str, Any]) -> Dict[str, Any]:
     https, bind = _value(environment, HTTPS), _value(environment, BIND)
     problems: List[str] = []
     if https and https not in MODES:
-        problems.append(f"{HTTPS}={https}: use off, on or internal, without quotes")
+        problems.append(
+            f"{HTTPS} is in quotes, which Caddy gets as part of the value: remove them" if is_quoted(https)
+            else f"{HTTPS}={https}: use off, on or internal"
+        )
     if bind and not _valid_bind(bind):
-        problems.append(f"{BIND}={bind}: use one address of this server, an IPv6 address in square brackets, without quotes")
+        problems.append(
+            f"{BIND} is in quotes, which Docker gets as part of the address: remove them" if is_quoted(bind)
+            else f"{BIND}={bind}: use one address of this server, an IPv6 address in square brackets"
+        )
     secure = https in (ON, INTERNAL)
     if secure:
         site = _value(environment, SITE)
         names = [name for name in re.split(r"[\s,]+", site) if name]
-        wrong = [name for name in names if not _serves_https(name)]
+        wrong = [name for name in names if not _serves_https(name, https)]
         if not names or wrong:
             problems.append(
                 f"{SITE} is {site or 'empty'}: HTTPS needs the hostname people open, without a scheme or a port"
+                + ("" if https == ON else "; an address or a short name is fine too")
             )
     return {"https": https or OFF, "secure": secure, "bind": bind, "wanted": secure or bool(bind), "problems": problems}
 
@@ -104,8 +115,12 @@ def _valid_bind(value: str) -> bool:
     return (address.version == 6) == bracketed
 
 
-def _serves_https(name: str) -> bool:
-    return bool(_HOST.fullmatch(name.removeprefix("https://")))
+def _serves_https(name: str, mode: str = ON) -> bool:
+    """A public certificate needs a full hostname; Caddy's own authority signs an address or a short name too."""
+    name = name.removeprefix("https://")
+    if _HOST.fullmatch(name):
+        return not name.replace(".", "").isdigit()
+    return mode == INTERNAL and (_valid_bind(name) or bool(_SHORT_HOST.fullmatch(name)))
 
 
 def _caddy_entries(contents: str):
@@ -154,6 +169,24 @@ def migrate_compose(contents: str, *, secure: bool, bind: bool) -> str:
         if "/etc/caddy/sites" not in volumes[1]:
             volumes[1] = volumes[1].replace(CADDYFILE_MOUNT, CADDYFILE_MOUNT + SITES_MOUNT, 1)
     return contents[:start] + header + "".join(text for _key, text in entries) + trailer + contents[end:]
+
+
+def unbound_ports(model: Mapping[str, Any], bind: str) -> List[str]:
+    """The ports Caddy publishes beyond ``bind`` in the resolved Compose model, as ``443`` or ``443/udp``."""
+    services = model.get("services") if isinstance(model.get("services"), dict) else {}
+    wanted = ipaddress.ip_address(bind.strip("[]"))
+    found = []
+    for port in (services.get(SERVICE) or {}).get("ports") or ():
+        if not isinstance(port, dict):
+            continue
+        try:
+            bound = ipaddress.ip_address(str(port.get("host_ip") or "").strip("[]")) == wanted
+        except ValueError:
+            bound = False
+        if not bound:
+            protocol = str(port.get("protocol") or "tcp")
+            found.append(str(port.get("published") or port.get("target")) + ("" if protocol == "tcp" else f"/{protocol}"))
+    return list(dict.fromkeys(found))
 
 
 def _live(text: str) -> str:
@@ -273,12 +306,12 @@ def _plan(project_root: Path, compose_files: Sequence[str], environment: Mapping
     updates: Dict[Path, str] = {}
     if not choice["wanted"] or choice["problems"]:
         return sources, updates, "; ".join(choice["problems"])
-    defining = next((path for path in sources if _span(path.read_text(encoding="utf-8"), SERVICE) is not None
-                     and "ports" in path.read_text(encoding="utf-8")[slice(*_span(path.read_text(encoding="utf-8"), SERVICE))]), None)
+    defining = next((path for path in sources if _span(read_stack_text(path), SERVICE) is not None
+                     and "ports" in read_stack_text(path)[slice(*_span(read_stack_text(path), SERVICE))]), None)
     if defining is None:
         return sources, updates, "The stack has no caddy service that publishes a port."
     try:
-        text = defining.read_text(encoding="utf-8")
+        text = read_stack_text(defining)
         candidate = migrate_compose(text, secure=choice["secure"], bind=bool(choice["bind"]))
         if candidate != text:
             updates[defining] = candidate
@@ -286,7 +319,7 @@ def _plan(project_root: Path, compose_files: Sequence[str], environment: Mapping
             path = (project_root / CADDYFILE).resolve()
             if not path.is_file():
                 raise EdgeError(f"There is no {CADDYFILE}.")
-            text = path.read_text(encoding="utf-8")
+            text = read_stack_text(path)
             candidate = migrate_caddyfile(text)
             if candidate != text:
                 updates[path] = candidate
@@ -305,6 +338,14 @@ def inspect(project_root, compose_files: Sequence[str], environment: Mapping[str
         "diff": preview_diff(root, updates) if updates else "",
         "blocked": blocked,
     }
+
+
+def _only_caddy(change) -> bool:
+    """Caddy's ports, its ``.proxy/sites`` mount and the HTTPS variables."""
+    path = change[0]
+    if len(path) >= 3 and path[:2] == ("services", SERVICE) and path[2] in ("ports", "volumes"):
+        return True
+    return compose_edit.variable(change)[1] in {key for key, _value in ENVIRONMENT} and path[1] == SERVICE
 
 
 def migrate(
@@ -341,8 +382,13 @@ def migrate(
                 staged[path] = _stage_candidate(path, updates[path])
         candidates = [staged.get(path, path) for path in sources]
         model = _compose_model(command_runner, root, candidates, environment, "The updated Compose configuration")
+        if any(path in updates for path in sources):
+            compose_edit.compare(
+                _compose_model(command_runner, root, sources, environment, "The Compose configuration as it is"),
+                model, _only_caddy,
+            )
         if caddyfile.is_file():
-            proxy = {caddyfile: updates.get(caddyfile) or caddyfile.read_text(encoding="utf-8")}
+            proxy = {caddyfile: updates.get(caddyfile) or read_stack_text(caddyfile)}
             mounts = [mount for mount in _active_proxy_mounts(model, root, proxy) if mount[0] == SERVICE]
             if mounts:
                 staged[caddyfile] = _stage_candidate(caddyfile, proxy[caddyfile])

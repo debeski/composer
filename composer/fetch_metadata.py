@@ -20,6 +20,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict
 
+from .safe_files import read_stack_text
+
 MARKER = "cross_site_request"
 CADDYFILE = Path(".proxy") / "Caddyfile"
 NGINX_TEMPLATE = Path(".proxy") / "default.conf.template"
@@ -48,5 +50,5 @@ def inspect(project_root: Path) -> Dict[str, Any]:
     for relative, kind in ((CADDYFILE, "caddy"), (NGINX_TEMPLATE, "nginx")):
         path = Path(project_root) / relative
         if path.is_file():
-            files[str(relative)] = classify(path.read_text(encoding="utf-8"), kind)
+            files[str(relative)] = classify(read_stack_text(path), kind)
     return {"files": files, "missing": [name for name, state in files.items() if state == MISSING]}

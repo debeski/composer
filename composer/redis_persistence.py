@@ -8,9 +8,14 @@ An RDB snapshot is written to a temporary file and renamed only when complete, s
 a crash leaves the previous good one. The cost is up to about a minute of cache
 and sessions after a crash; the application's data is in Postgres.
 
+Redis refuses every write once a snapshot fails, a full disk for example, and the
+app then loses its cache and sign-in. The generated command turns that off
+(``--stop-writes-on-bgsave-error no``); ``check --fix`` adds it to a generated
+command that lacks it, and leaves an explicit value alone.
+
 ``check`` reads the resolved ``redis`` command (``classify``); ``check --fix``
 rewrites it in the Compose file that sets it (``--appendonly no``, ``--save 60 1``
-unless the command already has a ``--save``, every other flag kept), validated
+unless the command already has a ``--save``, and ``KEEP_WRITING``, every other flag kept), validated
 and archived, and the lifecycle step recreates ``redis``. A Redis already
 crash-looping on a damaged file has its append-only files moved aside, on its own
 volume, by a one-off container with no network (``move_aside_argv``).
@@ -26,6 +31,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from . import compose_edit
+from .safe_files import read_stack_text
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -39,6 +46,7 @@ from .worker_migration import WorkerMigrationError, _KEY, _span, _split_block
 SERVICE = "redis"
 AOF, RDB, CUSTOM, DEFAULT = "aof", "rdb", "custom", "default"
 SNAPSHOT = ("--save", "60", "1")
+KEEP_WRITING = ("--stop-writes-on-bgsave-error", "no")
 #: Flags that only mean something with an append-only file; dropped with it.
 AOF_FLAGS = ("--appendfsync",)
 ARCHIVE_DIR = "aof-archive"
@@ -100,6 +108,26 @@ def classify(command) -> str:
     return AOF if value.strip().lower() == "yes" else RDB
 
 
+def stops_writing(command) -> bool:
+    """Does a generated snapshot command leave out what to do when a snapshot fails? Redis then refuses writes."""
+    tokens = command_tokens(command) or []
+    return (
+        classify(tokens) == RDB and _option(tokens, "--appendonly") is not None
+        and bool((_option(tokens, "--save") or "").strip()) and KEEP_WRITING[0] not in tokens
+    )
+
+
+def _keep_writing(tokens: Sequence[str]) -> List[str]:
+    """``tokens`` with ``KEEP_WRITING`` after the last ``--save`` and its values, unless they already say."""
+    tokens = list(tokens)
+    if not stops_writing(tokens):
+        return tokens
+    end = len(tokens) - tokens[::-1].index("--save")
+    while end < len(tokens) and not tokens[end].startswith("--"):
+        end += 1
+    return tokens[:end] + list(KEEP_WRITING) + tokens[end:]
+
+
 def rdb_tokens(tokens: Sequence[str]) -> List[str]:
     """``tokens`` with the append-only file off and a snapshot every minute, every other flag kept."""
     result: List[str] = []
@@ -120,7 +148,7 @@ def rdb_tokens(tokens: Sequence[str]) -> List[str]:
             skip = 1
             continue
         result.append(token)
-    return result
+    return _keep_writing(result)
 
 
 def aof_names(tokens: Optional[Sequence[str]]) -> Tuple[str, str]:
@@ -269,7 +297,7 @@ def rewrite_block(block: str) -> str:
     except ValueError as exc:
         raise RedisPersistenceError(f"Composer cannot read the redis command ({exc}).") from exc
     tokens = command_tokens(value)
-    if classify(tokens) != AOF:
+    if classify(tokens) != AOF and not stops_writing(tokens):
         return block
     after_key = body[0].split("command:", 1)[1].strip()
     style = "string" if isinstance(value, str) else ("flow" if after_key.startswith("[") else "block")
@@ -296,7 +324,7 @@ def plan(project_root: Path, compose_files: Sequence[str], strict: bool = True):
     updates: Dict[Path, str] = {}
     notes: List[str] = []
     for path in sources:
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         span = _span(text, SERVICE)
         if span is None:
             continue
@@ -311,6 +339,10 @@ def plan(project_root: Path, compose_files: Sequence[str], strict: bool = True):
     return sources, updates, notes
 
 
+WRITES_NOTE = (
+    "Redis then keeps taking writes when a snapshot fails, on a full disk for example, instead of refusing every one "
+    "(--stop-writes-on-bgsave-error no, its other flags kept). redis is recreated after the repairs."
+)
 NOTE = (
     "Redis then keeps RDB snapshots (--appendonly no --save 60 1, its other flags kept): a hard stop can no longer "
     "leave a half-written append-only file it refuses to start from. Up to about a minute of cache and sessions "
@@ -318,16 +350,27 @@ NOTE = (
 )
 
 
+def _has_aof(text: str) -> bool:
+    span = _span(text, SERVICE)
+    if span is None:
+        return False
+    _header, entries, _trailer = _split_block(text[span[0]:span[1]])
+    lines = next(body for key, body in entries if key == "command").splitlines(keepends=True)
+    return classify(parse_command(lines[next(i for i, line in enumerate(lines) if _KEY.match(line)):])) == AOF
+
+
 def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
     """What ``migrate`` would change, as unified diffs. Writes nothing."""
     project_root = Path(project_dir).resolve()
     _sources_, updates, notes = plan(project_root, compose_files, strict=False)
     if not updates:
-        return {"files": [], "diff": "", "note": " ".join(notes)}
+        return {"files": [], "diff": "", "note": " ".join(notes), "aof": False}
+    aof = any(_has_aof(read_stack_text(path)) for path in updates)
     return {
         "files": sorted(str(path.relative_to(project_root)) for path in updates),
         "diff": preview_diff(project_root, updates),
-        "note": " ".join([NOTE] + notes),
+        "note": " ".join([NOTE if aof else WRITES_NOTE] + notes),
+        "aof": aof,
     }
 
 
@@ -361,6 +404,10 @@ def migrate(
         model = _compose_model(
             command_runner, project_root, [staged.get(path, path) for path in sources],
             environment, "The Compose configuration with the new redis command",
+        )
+        compose_edit.compare(
+            _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
+            model, lambda change: change[0][:3] == ("services", SERVICE, "command"),
         )
     finally:
         for candidate in staged.values():

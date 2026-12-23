@@ -3,6 +3,7 @@
 import shutil
 import types
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from composer import celery_env
 from composer import worker_migration as wm
 from composer.agent_installer import _service_block_span
 from composer.checkup import OK, WARN
+from tests import compose_model
 from tests.test_check_round2 import _FixRun, _in, _Project
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -98,7 +100,7 @@ class MigrateTests(_Project):
         self.assertEqual(state["services"], ["x-environment"])
         self.assertEqual(state["held"], [])
         self.assertIn("-  CELERY_BROKER_URL", celery_env.preview(self.root, ["compose.yml"])["diff"])
-        outcome = celery_env.migrate(self.root, ["compose.yml"])
+        outcome = celery_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)
         self.assertTrue(outcome["applied"])
         data = (self.root / "compose.yml").read_bytes()
         self.assertNotIn(b"CELERY_", data)
@@ -106,14 +108,14 @@ class MigrateTests(_Project):
         archived = list(Path(outcome["backup_root"]).glob("celery-env/compose.yml"))
         self.assertEqual(len(archived), 1)
         self.assertIn(b"CELERY_BROKER_URL", archived[0].read_bytes())
-        self.assertFalse(celery_env.migrate(self.root, ["compose.yml"])["applied"])
+        self.assertFalse(celery_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)["applied"])
 
     def test_a_read_only_file_stops_with_nothing_changed(self):
         path = self.write("compose.yml", WALKED_DB_APART)
         path.chmod(0o444)
         self.addCleanup(path.chmod, 0o644)
         with self.assertRaises(PermissionError):
-            celery_env.migrate(self.root, ["compose.yml"])
+            celery_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)
         self.assertEqual(path.read_text(encoding="utf-8"), WALKED_DB_APART)
         self.assertFalse((self.root / ".xclude").exists())
 
@@ -139,6 +141,7 @@ class FixRunTests(_FixRun):
         args = types.SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
                 patch("composer.checkup.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
+                patch.object(celery_env, "migrate", partial(celery_env.migrate, command_runner=compose_model.docker)), \
                 patch.object(self.launcher, "_container_states", return_value=[]):
             self.launcher._capture_lifecycle = False
             fixes = self.launcher._maybe_fix(args, [])

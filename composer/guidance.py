@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import env_file
 from .confirmation import assume_yes_from_env
 from .stack_schema import secrets_file, write_updates
 
@@ -385,20 +386,11 @@ def secret_values(root) -> Optional[Dict[str, str]]:
     path = secrets_file(root)
     if path is None:
         return None
-    values: Dict[str, str] = {}
     try:
         text = path.read_bytes().decode("utf-8", "surrogateescape")
     except OSError:
         return None
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("export "):
-            line = line[len("export "):].lstrip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip()
-    return values
+    return {name.removeprefix("export ").strip(): value.strip() for name, value in env_file.parse(text).items()}
 
 
 def set_secret_values(root, values: Mapping[str, str]) -> Path:

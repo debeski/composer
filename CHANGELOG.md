@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.13.0b4
+
+- **Repairs Change Only What They Mean To**: every repair of a Compose file compares the resolved configuration before and after, and writes nothing when anything else would change. A repair that passes a variable to a service works from the structure of its `environment:` block; for a form it does not read, `check` names the line to add by hand. This holds for the repairs before a start too.
+- **The Download Route Goes Only To `web`**: `check --fix` adds the stored-file route to the one generated route that leads to `web`, whatever other services the Caddyfile has. `send-files` is a FAIL when the route is on another service.
+- **Public Stored Files Are Found In Every Proxy File**: `stored-files` names the file and line of a route that hands out the media folder without asking the app, in `.proxy/sites/` too. A comment no longer counts as the access check.
+- **The Agent Sees No Secrets File, Wherever It Is Kept**: `check --fix` covers `.env` and `secrets/` in `composer-agent` as well as `.secrets/`, for the places the project has. `topology` warns while the agent can read one.
+- **One Reading Of The Secrets File**: `composer-executor` reads it as Docker does for a start at the terminal, so an update from the Updates card gives the containers the same values. The new `secret-quotes` finding names a value written in quotes, without showing it, because the quotes are part of the value.
+- **An Outside Host In Nginx Does Not Stop A Start**: a host the stack does not define is a `proxy-config` warning. Real faults are still refused, and the message names the file at fault.
+- **`https` Judges The Published Ports**: a port of Caddy open on another address than `CADDY_BIND` is a warning with its number. `CADDY_HTTPS=internal` takes an IP address or a one-word name, and a value in quotes is told to lose them.
+- **Going Back Without A Database Change**: when the database holds nothing the older image does not know, the downgrade guard says so and names `--force`. It asks for a backup only when there is something to restore, or when the database could not be read.
+- **Redis Works On When The Disk Is Full (pairs with DjangoLux 1.19.0)**: `redis-persistence` warns when a generated `redis` command lacks `--stop-writes-on-bgsave-error no`, and `check --fix` adds it. Redis refuses every write without it once a snapshot fails.
+- **`dlux rollback --version` Is Never Ignored**: a version that cannot be used is refused with exit `1`, also when the image's own release runs or `active.json` is unusable. It answered "Nothing to roll back" with exit `0`.
+- **A Letter That Is Not UTF-8**: the new `file-encoding` finding names the file and line. Such a file is never rewritten, and it no longer ends the report.
+- **`check --files` Reads More**: it reports a tab in the indentation, a key given twice and wrong encoding in the Compose file, reads the long form of mounts, and refuses a `--dlux` that is not a version.
+- **`pre-check` Answers As The Start Would**: it follows `COMPOSER_PRE_CHECK`, accepts `-d`, and exits `64` for a wrong option, so a pipeline does not take a typing error for a refused start.
+- **An Unknown Word In `.composer-files` Changes Nothing**: any other word than `repository` or `server` used to count as `server`. Now no stack file is changed until it is corrected. Case does not matter.
+- **What A Stopped `check --fix` Leaves**: the next run removes the temporary copies, one of which can hold the secrets. A copy that a full disk cut short is removed at once. A full disk or a folder that cannot be written ends the run with a `check-fix` FAIL instead of an error trace, and `--json` still prints its report.
+- **Schema Stamps**: `check --fix` restamps a `compose.dev.yml` that is only behind the other files, and otherwise `check` names the command and the line. A schema newer than this Composer knows is answered with "update Composer", never with a lower number. Composer 1.12.7 and earlier tell a schema 6 stack to go back to `5`: update Composer instead.
+- **`start.sh` And `start.ps1` Say When Docker Is Missing (wrapper 9)**: they exit `127` with one sentence. `check --fix` brings the new wrappers to a project.
+- **What The Resident Pair Gets**: the documentation says which service receives the secrets: `composer-executor` opens the file, `composer-agent` gets nothing.
+- **Pairs With DjangoLux 1.19.0b5**. The vulnerable-Django list was read again on 23 December 2026: nothing new since 2 December.
+
 ## v1.13.0b3
 
 - **Release Notes For The Composer Row**: `agent-check` also reports the resident release's notes (`notes`) and, when an update is offered, that release's notes from its image's `org.dlux.composer.release-manifest` label (`published_notes`: summary, highlights, release page). DjangoLux 1.19 shows them behind a notes button on the Composer row of the Updates card. Every Composer image since 1.7.0 carries the label, so the notes of any offered update show.

@@ -52,7 +52,8 @@ DEFAULT_RESIDENT_SERVICE = "composer-updater"
 # info, the agent snapshot; celery is the worker before DjangoLux 1.16) and the
 # resident agent (deployer_version; composer-updater before the pair). Given to
 # any other service, every Composer upgrade would change its config hash and
-# recreate db, redis and the proxy with it.
+# recreate db, redis and the proxy with it. The secrets go only to the service
+# DEFAULT_RESIDENT_SERVICE names, never to composer-agent.
 COMPOSER_VERSION_SERVICES = ("web", "worker", "celery", "composer-agent", "composer-updater")
 # The privileged Docker-authority role; the network-facing agent holds none.
 EXECUTOR_SERVICE = "composer-executor"

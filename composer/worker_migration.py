@@ -32,7 +32,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import maintenance_migration, media_migration
+from . import compose_edit, maintenance_migration, media_migration
+from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
     ensure_writable,
@@ -47,9 +48,7 @@ from .stack_schema import (
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
-    _compose_model,
     _project_file,
-    _stage_candidate,
 )
 
 #: The first DjangoLux with ``manage.py dlux_worker``.
@@ -353,7 +352,7 @@ def declared_dlux(project_root: Path) -> Optional[Tuple[int, int, int]]:
     found = []
     for name in ("requirements.txt", "pyproject.toml"):
         try:
-            text = (project_root / name).read_text(encoding="utf-8")
+            text = read_stack_text(project_root / name)
         except OSError:
             continue
         found += [tuple(int(part or 0) for part in match) for match in _REQUIREMENT.findall(text)]
@@ -398,8 +397,8 @@ def pending(project_dir: str, compose_files: Sequence[str]) -> Dict[str, bool]:
         base, dev = _sources(project_root, compose_files)
     except StackCleanupError:
         return nothing
-    base_services = _services(base.read_text(encoding="utf-8"))
-    dev_services = _services(dev.read_text(encoding="utf-8")) if dev else set()
+    base_services = _services(read_stack_text(base))
+    dev_services = _services(read_stack_text(dev)) if dev else set()
     result = {
         "compose": CELERY in base_services and WORKER not in base_services,
         "dev": CELERY in dev_services and WORKER not in dev_services,
@@ -427,20 +426,20 @@ def _stamps(project_root, compose_files, sources, base, updates, notes) -> None:
     comment is updated with it, and a compose file stamped 5 by a comment only
     gains the value DjangoLux reads.
     """
-    base_text = updates.get(base) or base.read_text(encoding="utf-8")
+    base_text = updates.get(base) or read_stack_text(base)
     if not updates and not set(read_stamps(base_text)) <= {LEGACY_SCHEMA, TARGET_SCHEMA}:
         return
     # compose.dev.yml keeps its stamp while it still lacks the worker override.
     dev_file = (project_root / DEV_OVERRIDE).resolve()
     dev_waits = False
     if dev_file.is_file() and dev_file not in updates:
-        dev_services = _services(dev_file.read_text(encoding="utf-8"))
+        dev_services = _services(read_stack_text(dev_file))
         dev_waits = CELERY in dev_services and WORKER not in dev_services
     for path in (*sources, *(project_root / relative for relative in STAMPED_FILES)):
         path = path.resolve()
         if not path.is_file() or (path == dev_file and dev_waits):
             continue
-        restamped = restamp_step(updates.get(path, path.read_text(encoding="utf-8")), LEGACY_SCHEMA, TARGET_SCHEMA)
+        restamped = restamp_step(updates.get(path, read_stack_text(path)), LEGACY_SCHEMA, TARGET_SCHEMA)
         if restamped is not None:
             updates[path] = restamped
     restamp_secrets(project_root, updates, LEGACY_SCHEMA, TARGET_SCHEMA)
@@ -470,7 +469,7 @@ def _stamps(project_root, compose_files, sources, base, updates, notes) -> None:
         relative for relative in STAMPED_FILES
         if (project_root / relative).is_file()
         and (_lowest_stamp(updates.get((project_root / relative).resolve())
-                           or (project_root / relative).read_text(encoding="utf-8")) or TARGET_SCHEMA)
+                           or read_stack_text(project_root / relative)) or TARGET_SCHEMA)
         < TARGET_SCHEMA
     ]
     if not reason and lagging:
@@ -493,14 +492,14 @@ def _plan(project_root: Path, compose_files: Sequence[str]):
     sources = [base] + ([dev] if dev else [])
     updates: Dict[Path, str] = {}
     notes: List[str] = []
-    base_text = base.read_text(encoding="utf-8")
+    base_text = read_stack_text(base)
     migrated = migrate_compose(base_text)
     if migrated != base_text:
         updates[base] = migrated
     if WORKER not in _services(migrated):
         return sources, updates, notes
     if dev is not None:
-        dev_text = dev.read_text(encoding="utf-8")
+        dev_text = read_stack_text(dev)
         mirrored = migrate_dev_override(dev_text)
         if mirrored != dev_text:
             updates[dev] = mirrored
@@ -526,19 +525,11 @@ def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
 
 
 def _validate(command_runner, project_root, sources, updates, environment) -> None:
-    staged: Dict[Path, Path] = {}
-    try:
-        for path in sources:
-            if path in updates:
-                staged[path] = _stage_candidate(path, updates[path])
-        model = _compose_model(
-            command_runner, project_root, [staged.get(path, path) for path in sources],
-            environment, "The migrated Compose configuration",
-        )
-    finally:
-        for candidate in staged.values():
-            if candidate.exists():
-                candidate.unlink()
+    _before, model = compose_edit.checked_model(
+        project_root, sources, updates,
+        compose_edit.only((WORKER,), (CELERY,), variables={"COMPOSER_AGENT_RESTART_SERVICES"}),
+        environment=environment, command_runner=command_runner,
+    )
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     worker = services.get(WORKER)
     if not isinstance(worker, dict):
@@ -612,7 +603,7 @@ def _celery_plan(project_root: Path, compose_files: Sequence[str]):
     """``(sources, updates)``: celery dropped from the base file and any development override."""
     base, dev = _sources(project_root, compose_files)
     sources = [base] + ([dev] if dev else [])
-    base_services = _services(base.read_text(encoding="utf-8"))
+    base_services = _services(read_stack_text(base))
     if WORKER not in base_services or CELERY not in base_services:
         return sources, {}
     # compose.dev.yml loses its celery override even when this run is not -d:
@@ -623,7 +614,7 @@ def _celery_plan(project_root: Path, compose_files: Sequence[str]):
         paths.append(dev_file)
     updates: Dict[Path, str] = {}
     for path in paths:
-        text = path.read_text(encoding="utf-8")
+        text = read_stack_text(path)
         # A development override of celery alone carries the settings worker
         # needs too (platform, URLs): it moves to worker rather than going.
         updated = without_celery(migrate_dev_override(text) if path != base else text)
@@ -668,19 +659,11 @@ def retire_celery(
     ensure_writable(project_root, updates)
     if not shutil.which("docker"):
         raise WorkerMigrationError("Docker is required to validate the Compose configuration without celery.")
-    staged: Dict[Path, Path] = {}
-    try:
-        for path in sources:
-            if path in updates:
-                staged[path] = _stage_candidate(path, updates[path])
-        model = _compose_model(
-            command_runner, project_root, [staged.get(path, path) for path in sources],
-            environment, "The Compose configuration without celery",
-        )
-    finally:
-        for candidate in staged.values():
-            if candidate.exists():
-                candidate.unlink()
+    _before, model = compose_edit.checked_model(
+        project_root, sources, updates,
+        compose_edit.only((WORKER,), (CELERY,), variables={"COMPOSER_AGENT_RESTART_SERVICES"}),
+        environment=environment, command_runner=command_runner,
+    )
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     if CELERY in services:
         raise WorkerMigrationError("Another Compose file still defines celery; remove it there by hand.")

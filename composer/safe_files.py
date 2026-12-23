@@ -17,7 +17,7 @@ import shutil
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Optional, Tuple, Union
+from typing import Any, Iterable, Optional, Tuple, Union
 
 from .app_permissions import SHARED_FILE_MODE
 
@@ -136,6 +136,39 @@ def _read_all(descriptor: int) -> bytes:
         if not chunk:
             return b"".join(chunks)
         chunks.append(chunk)
+
+
+class NotUtf8Error(OSError):
+    """A stack file with a byte that is not UTF-8: Composer reads it and never rewrites it."""
+
+
+def read_stack_text(path: PathLike) -> str:
+    """A stack file's text, its line ends as ``\\n``. A byte that is not UTF-8 is kept as it is, never an error.
+
+    Caddy accepts such a byte in a comment. ``ensure_utf8`` stops a rewrite of the file.
+    """
+    text = Path(path).read_bytes().decode("utf-8", "surrogateescape")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def not_utf8_line(path: PathLike) -> int:
+    """The first line, from 1, with a byte that is not UTF-8; 0 when there is none."""
+    data = Path(path).read_bytes()
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return data.count(b"\n", 0, exc.start) + 1
+    return 0
+
+
+def ensure_utf8(paths: Iterable[PathLike]) -> None:
+    for path in paths:
+        line = not_utf8_line(path) if Path(path).is_file() else 0
+        if line:
+            raise NotUtf8Error(
+                f"{Path(path).name} line {line} has a letter that is not UTF-8, so Composer does not change the file. "
+                "Save it as UTF-8, then run './start.sh check --fix' again."
+            )
 
 
 def _refuse_link(path: Path, exc: OSError) -> OSError:

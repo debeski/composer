@@ -8,9 +8,10 @@ line after that one, in the same block and form, as DjangoLux's scaffold has it:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local_secret}
       DLUX_KEY: ${DLUX_KEY:-}
 
-``preview`` and ``migrate`` touch nothing else, archive the original under
-``.xclude/composer-check/<UTC>/dlux-key/`` and recreate nothing. Nothing here
-reads the secrets file or writes a key.
+Only a service's own ``environment:`` is edited, in a form ``compose_edit`` reads, and
+``migrate`` writes nothing unless the resolved stack gains ``DLUX_KEY`` and is otherwise
+the same. The original is archived under ``.xclude/composer-check/<UTC>/dlux-key/`` and
+nothing is recreated. Nothing here reads the secrets file or writes a key.
 
 DjangoLux's worker publishes ``state/secrets-key.json`` on the runtime volume:
 whether the stored secrets are locked with ``DLUX_KEY``, the key's one-way
@@ -21,13 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import versions
-from .stack_cleanup import StackCleanupError, _archive_root, _project_file
-from .stack_schema import ensure_writable, preview_diff, write_updates
+from . import compose_edit, versions
+from .safe_files import read_stack_text
+from .stack_cleanup import StackCleanupError, _project_file
+from .stack_schema import preview_diff
 from .worker_migration import _services, _span
 
 KEY = "DLUX_KEY"
@@ -39,9 +40,6 @@ FIRST_RELEASE = "1.19.0b1"
 MIN_LENGTH = 32
 STATE_FILE = "secrets-key.json"
 REVERT = "./start.sh run -m web dlux_key revert"
-
-_BESIDE_LINE = re.compile(rf"""(?m)^([ \t]+)(-[ \t]*)?["']?{BESIDE}["']?[ \t]*[:=][^\n]*$""")
-_KEY_LINE = re.compile(rf"""(?m)^[ \t]+(?:-[ \t]*)?["']?{KEY}["']?[ \t]*[:=]""")
 
 
 def fingerprint(key: str) -> str:
@@ -90,18 +88,30 @@ def missing_services(model: Mapping[str, Any]) -> List[str]:
     )
 
 
-def _apply(contents: str) -> Tuple[str, List[str]]:
-    """``(contents, services)`` with the line added to each service block that lacks it. Idempotent."""
+def _passed(contents: str) -> set:
+    """The services whose own ``environment:`` in ``contents`` names the key."""
+    return {
+        name for name in _services(contents)
+        if (span := _span(contents, name)) is not None
+        and (found := compose_edit.environment(contents[span[0]:span[1]])) is not None and KEY in found.names
+    }
+
+
+def _apply(contents: str, passed: Sequence[str] = ()) -> Tuple[str, List[str]]:
+    """``(contents, services)`` with the line added to each service that lacks it. Idempotent.
+
+    ``passed``: the services another file of the stack already gives the key.
+    """
     spans = sorted((span, name) for name in _services(contents) if (span := _span(contents, name)) is not None)
     added: List[str] = []
     for (start, end), name in reversed(spans):
         block = contents[start:end]
-        beside = _BESIDE_LINE.search(block)
-        if beside is None or _KEY_LINE.search(block):
+        found = compose_edit.environment(block)
+        beside = found.get(BESIDE) if found else None
+        if beside is None or not beside.plain or KEY in found.names or name in passed:
             continue
-        indent, dash = beside.group(1), beside.group(2)
-        line = f'{indent}{dash}{KEY}={VALUE}' if dash else f"{indent}{KEY}: {VALUE}"
-        contents = contents[:start] + block[:beside.end()] + "\n" + line + block[beside.end():] + contents[end:]
+        block = compose_edit.insert_after(block, beside, [found.line(KEY, VALUE)])
+        contents = contents[:start] + block + contents[end:]
         added.insert(0, name)
     return contents, added
 
@@ -113,6 +123,7 @@ def transform(contents: str) -> str:
 def _plan(project_root: Path, compose_files: Sequence[str], strict: bool) -> Tuple[Dict[Path, str], List[str]]:
     updates: Dict[Path, str] = {}
     services: List[str] = []
+    originals: Dict[Path, str] = {}
     for value in compose_files:
         try:
             path = _project_file(project_root, value)
@@ -120,8 +131,10 @@ def _plan(project_root: Path, compose_files: Sequence[str], strict: bool) -> Tup
             if strict:
                 raise
             continue
-        original = path.read_text(encoding="utf-8")
-        candidate, added = _apply(original)
+        originals[path] = read_stack_text(path)
+    passed = set().union(*(_passed(text) for text in originals.values())) if originals else set()
+    for path, original in originals.items():
+        candidate, added = _apply(original, passed)
         if candidate != original:
             updates[path] = candidate
             services += [name for name in added if name not in services]
@@ -138,7 +151,14 @@ def preview(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
 
 
-def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
+def _only_gains(change) -> bool:
+    _service, name = compose_edit.variable(change)
+    return name == KEY and change[1] is compose_edit.ABSENT
+
+
+def migrate(
+    project_root, compose_files: Sequence[str], *, environment: Optional[Mapping[str, str]] = None, command_runner=None,
+) -> Dict[str, Any]:
     root = Path(project_root).resolve()
     updates, services = _plan(root, compose_files, strict=True)
     result: Dict[str, Any] = {
@@ -149,9 +169,16 @@ def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
     if not updates:
         return result
-    ensure_writable(root, updates)
-    archive = _archive_root(root)
-    write_updates(root, updates, archive / "dlux-key")
-    result["backup_root"] = str(archive)
+    try:
+        result["backup_root"] = compose_edit.guarded_write(
+            root, compose_files, updates, "dlux-key", _only_gains,
+            environment=environment, command_runner=command_runner,
+        )
+    except StackCleanupError as exc:
+        raise StackCleanupError(f"{exc} {by_hand(services)}") from exc
     result["applied"] = True
     return result
+
+
+def by_hand(services: Sequence[str]) -> str:
+    return compose_edit.by_hand(KEY, VALUE, services, BESIDE)

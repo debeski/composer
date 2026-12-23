@@ -10,7 +10,6 @@ import io
 import shutil
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -19,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.compose_model import docker_ok
 from composer.version_gate import IMAGE_REQUIREMENTS_SCRIPT
 from composer import agent_installer, channel_config, image_pin
 from composer.agent_installer import COMPOSER_AGENT_END, COMPOSER_AGENT_START
@@ -281,8 +281,7 @@ services:
 """
 
 
-def _compose_ok(argv, **kwargs):
-    return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+_compose_ok = docker_ok
 
 
 class PinBlockTests(unittest.TestCase):

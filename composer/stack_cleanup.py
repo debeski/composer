@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
 from . import safe_files
+from .safe_files import read_stack_text
 from .proxy_cleanup import (
     PROXY_ROUTE_FILES,
     inspect_legacy_proxy_routes,
@@ -174,14 +175,17 @@ def _stage_candidate(source: Path, contents: str) -> Path:
         # In the source's own line endings, as the source will be written.
         from .stack_schema import line_ending
 
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline=line_ending(source)) as stream:
+        with os.fdopen(
+            descriptor, "w", encoding="utf-8", errors="surrogateescape", newline=line_ending(source)
+        ) as stream:
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
         path.chmod(stat.S_IMODE(source.stat().st_mode))
         safe_files.keep_owner(path, safe_files.owner_for(source))
     except Exception:
-        path.rename(path.with_name(f"{path.name}.failed"))
+        # A half-written copy of our own, on a disk that is probably full.
+        path.unlink(missing_ok=True)
         raise
     return path
 
@@ -319,6 +323,25 @@ DOCKER_RUN_ERRORS = {125: "Docker could not run the container", 126: "the valida
                      127: "the validator was not found in the image"}
 
 
+_UNRESOLVED = re.compile(r'host not found in (?:upstream|resolver) "\[?([^"\]]+?)\]?(?::\d+)?"')
+_VALIDATION_ROUNDS = 12
+
+
+def _known_hosts(services: Mapping[str, Any], service: str) -> list[str]:
+    """The names ``service`` can resolve in the running stack: every service, its aliases, and its ``extra_hosts``."""
+    names = set(services)
+    for spec in services.values():
+        if not isinstance(spec, dict):
+            continue
+        names |= {str(spec[key]) for key in ("container_name", "hostname") if spec.get(key)}
+        networks = spec.get("networks")
+        for network in (networks.values() if isinstance(networks, dict) else ()):
+            names |= {str(alias) for alias in (network or {}).get("aliases") or ()}
+    extra = (services.get(service) or {}).get("extra_hosts") or ()
+    names |= {str(entry) if isinstance(extra, dict) else re.split(r"[=:]", str(entry), maxsplit=1)[0] for entry in extra}
+    return sorted(names)
+
+
 def proxy_validation_command(
     model: Mapping[str, Any],
     service: str,
@@ -326,6 +349,7 @@ def proxy_validation_command(
     target: str,
     kind: str,
     pull: str = "missing",
+    hosts: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
     """``(argv, env keys)``: validate ``candidate`` in ``service``'s image, with no network.
 
@@ -334,8 +358,8 @@ def proxy_validation_command(
     address pool then made Caddy look like it rejected the file). This runs the
     image the model names with the service's existing bind mounts (their own
     read-only flags), its environment passed by key (the values stay out of the
-    command line), every service name resolving to 127.0.0.1 (nginx resolves its
-    upstreams at ``nginx -t``), and the candidate over ``target``. Nothing is
+    command line), every name the stack knows, and each of ``hosts``, resolving to
+    127.0.0.1 (nginx resolves its upstreams at ``nginx -t``), and the candidate over ``target``. Nothing is
     created but the throwaway container. ``pull`` is Docker's ``--pull`` policy;
     a build-only proxy is never pulled.
     """
@@ -347,7 +371,7 @@ def proxy_validation_command(
     if not image:
         raise StackCleanupError(f"The Compose model gives {service} no image to validate the proxy configuration in.")
     argv = ["docker", "run", "--rm", "--pull", pull, "--network", "none"]
-    for name in sorted(services):
+    for name in dict.fromkeys([*_known_hosts(services, service), *hosts]):
         argv += ["--add-host", f"{name}:127.0.0.1"]
     for volume in spec.get("volumes") or []:
         if not isinstance(volume, dict) or volume.get("type") != "bind":
@@ -379,6 +403,25 @@ def proxy_validation_command(
     return argv, keys
 
 
+def judge_proxy_file(
+    run, model: Mapping[str, Any], service: str, candidate: Path, target: str, kind: str, pull: str = "missing",
+) -> tuple[int, str, list[str]]:
+    """``(exit code, what the proxy said, hosts outside the stack)`` for one proxy file.
+
+    ``run(argv, env keys)`` returns ``(exit code, output)``. The validation has no network,
+    so nginx cannot find a host outside the stack there; that says nothing about the file.
+    Such a host is given an address and the file is read again, so a real fault still shows.
+    """
+    outside: list[str] = []
+    while True:
+        argv, keys = proxy_validation_command(model, service, candidate, target, kind, pull, outside)
+        code, text = run(argv, keys)
+        found = _UNRESOLVED.search(text) if code and kind == "nginx" else None
+        if not found or found.group(1) in outside or len(outside) >= _VALIDATION_ROUNDS:
+            return code, text, outside
+        outside.append(found.group(1))
+
+
 def _validate_proxy_candidates(
     command_runner,
     project_root: Path,
@@ -400,15 +443,19 @@ def _validate_proxy_candidates(
     validated = []
     for service, source, target, kind in mounts:
         candidate = staged[source]
-        argv, keys = proxy_validation_command(model, service, candidate, target, kind)
         values = (services.get(service) or {}).get("environment") or {}
-        run_env = dict(environment) if environment is not None else dict(os.environ)
-        run_env.update({key: str(values[key]) for key in keys})
-        result = _run(command_runner, argv, project_root, run_env)
-        if result.returncode != 0:
-            detail = str(result.stderr or result.stdout or "").strip()[:1000]
+
+        def run(argv, keys):
+            run_env = dict(environment) if environment is not None else dict(os.environ)
+            run_env.update({key: str(values[key]) for key in keys})
+            result = _run(command_runner, argv, project_root, run_env)
+            return result.returncode, str(result.stderr or result.stdout or "").strip()
+
+        code, said, _outside = judge_proxy_file(run, model, service, candidate, target, kind)
+        if code != 0:
+            detail = said[:1000]
             suffix = f": {detail}" if detail else ""
-            docker = DOCKER_RUN_ERRORS.get(result.returncode)
+            docker = DOCKER_RUN_ERRORS.get(code)
             if docker:
                 raise StackCleanupError(
                     f"Could not validate the {service} configuration ({docker}); the file itself was not "
@@ -533,7 +580,7 @@ def remove_obsolete_services(
     compose_updates: Dict[Path, str] = {}
     removed: set[str] = set()
     for source in sources:
-        contents = source.read_text(encoding="utf-8")
+        contents = read_stack_text(source)
         originals[source] = contents
         updated, file_removed = remove_obsolete_service_blocks(contents, services)
         if file_removed:
@@ -546,7 +593,7 @@ def remove_obsolete_services(
             + ", ".join(unsupported_proxy_files)
         )
     for path in proxy_updates:
-        originals[path] = path.read_text(encoding="utf-8")
+        originals[path] = read_stack_text(path)
     updates = {**compose_updates, **proxy_updates}
 
     result: Dict[str, Any] = {
@@ -572,6 +619,7 @@ def remove_obsolete_services(
     if blocked:
         # The candidate replaces the file by rename, which a read-only file does not stop.
         raise StackCleanupError(read_only_message(project_root, blocked))
+    safe_files.ensure_utf8(updates)
     if not shutil.which("docker"):
         raise StackCleanupError("Docker is required to validate the cleaned Compose configuration.")
 
@@ -630,6 +678,14 @@ def remove_obsolete_services(
             environment,
             "Cleaned candidate",
         )
+        from . import compose_edit
+
+        dropped = OBSOLETE_SERVICES if services is None else set(services)
+        compose_edit.compare(original_model, candidate_model, lambda change: (
+            (change[0][0] in ("networks", "volumes") and len(change[0]) <= 2)
+            or (change[0][0] == "services" and (change[0][1:2] or ("",))[0] in dropped)
+            or change[0][2:3] == ("depends_on",)
+        ))
         result["proxy_candidates_validated"] = _validate_proxy_candidates(
             command_runner,
             project_root,
@@ -749,7 +805,7 @@ def remove_obsolete_services(
         post_volume_declarations = set().union(
             *(
                 _top_level_mapping_keys(
-                    source.read_text(encoding="utf-8"),
+                    read_stack_text(source),
                     "volumes",
                 )
                 for source in sources
