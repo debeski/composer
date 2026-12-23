@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Optional, Tuple
 
-AS_OF = "2026-12-21"
+AS_OF = "2026-12-23"
 #: ``{supported series: the first patch release with every fix published up to AS_OF}``.
 FIXED_IN = {(5, 2): 20, (6, 0): 11, (6, 1): 4}
 

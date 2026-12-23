@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.13.0b4
 
 - **Repairs Change Only What They Mean To**: every repair of a Compose file compares the resolved configuration before and after, and writes nothing when anything else would change. A repair that passes a variable to a service works from the structure of its `environment:` block; for a form it does not read, `check` names the line to add by hand. This holds for the repairs before a start too.
 - **The Download Route Goes Only To `web`**: `check --fix` adds the stored-file route to the one generated route that leads to `web`, whatever other services the Caddyfile has. `send-files` is a FAIL when the route is on another service.
@@ -20,6 +20,7 @@
 - **Schema Stamps**: `check --fix` restamps a `compose.dev.yml` that is only behind the other files, and otherwise `check` names the command and the line. A schema newer than this Composer knows is answered with "update Composer", never with a lower number. Composer 1.12.7 and earlier tell a schema 6 stack to go back to `5`: update Composer instead.
 - **`start.sh` And `start.ps1` Say When Docker Is Missing (wrapper 9)**: they exit `127` with one sentence. `check --fix` brings the new wrappers to a project.
 - **What The Resident Pair Gets**: the documentation says which service receives the secrets: `composer-executor` opens the file, `composer-agent` gets nothing.
+- **Pairs With DjangoLux 1.19.0b5**. The vulnerable-Django list was read again on 23 December 2026: nothing new since 2 December.
 
 ## v1.13.0b3
 
