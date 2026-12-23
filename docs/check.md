@@ -44,6 +44,8 @@ fetched.
 | `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
 | `stored-files` | `/media/` is served to everyone | a protective header is missing |
 | `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
+| `compose-config` | the Compose file has a fault visible in its text (a tab in the indentation, a key given twice) | a brace that is not closed on its line cannot be judged |
+| `file-encoding` | the Compose file has a letter that is not UTF-8 | a proxy file has one |
 | `wrapper:*`, `line-endings`, `stack-files` | | as in `check` |
 
 The project's DjangoLux is read from `requirements.txt` or `pyproject.toml` in the folder
@@ -92,7 +94,10 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    it). The system frees the lock when the holder ends, however it ends. The holder
    records itself in the file and empties it on exit, so a run that was killed
    (SIGKILL, a host crash) is reported by the next one as a `check-fix` WARN: one of
-   its fixes may have stopped halfway, and this run checked everything again. Where
+   its fixes may have stopped halfway, and this run checked everything again. The
+   temporary copies such a run left beside the stack files, one of which can hold the
+   secrets, are removed (`fix:leftover-files`); without that record, only copies older
+   than ten minutes are. Where
    `flock` is unsupported, that record decides: a holder on this host whose process
    is gone, or one older than two hours, is stale.
 1. **Plan and ask.** At a terminal, `--fix` first asks the operator-choice questions
@@ -105,7 +110,11 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    gains one line), so a `db` that merges it is listed too. Declining reports `fix`
    WARN "Changes declined."
 2. **Validate first.** Every repair validates its result with `docker compose config`
-   before writing. A changed proxy file mounted by Caddy or Nginx is validated as
+   before writing. A repair that passes a variable to a service, or edits the `redis` or
+   `caddy` service, also compares the resolved configuration before and after: when
+   anything differs beyond the variables or keys it means to change, it writes nothing
+   and names the line to add by hand. It edits an `environment:` written one entry per
+   line, as a mapping or a list; any other form is left to you. A changed proxy file mounted by Caddy or Nginx is validated as
    well, with `caddy validate` or `nginx -t` in a throwaway `docker run --rm --network
    none` of the proxy's image: the service's existing bind mounts, its environment
    passed by name, every service name resolving to `127.0.0.1`, and the candidate in
@@ -132,6 +141,9 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    Composer install, `agent enable`, `executor enable`, resident block, updater
    runtime, post-start label, restart labels, app permissions, task worker,
    `celery` removal, stamp repair. A failed obsolete-services cleanup stops there.
+   When the filesystem stops a repair (a full disk, a folder Composer cannot write),
+   the run ends with a `check-fix` FAIL naming the path. The file it was writing is as it
+   was, nothing is restarted, and the report, `--json` included, is still printed.
 5. **Finish what changed.** The stack is brought to the files the repairs wrote, in the
    same run ([after the repairs](#after-the-repairs)).
 6. **Re-check.** After a repair the services are discovered again. `app-permissions`
@@ -222,7 +234,7 @@ are never asked: they keep the WARN and its advice, as without the questions.
 | Which updates may the app request? | the secrets file does not set `DLUX_UPDATE_POLICY`, or sets an unknown value | `all`, `inline` or `none`, and `image,composer` and `image` when the running DjangoLux (1.19.0+) and the resident pair (Composer 1.12.0b2+) read them ([older readers](updates.md#image-only-policies-and-older-readers)); a number or the value's name (a list in any order, case or spacing); the default is the policy in force (`all` when unset) |
 | A password for the first admin account? | [`admin-pass`](#admin-pass) is a WARN (`ADMIN_PASS` empty or `admin`) | the password, typed twice and not shown, at least 8 characters; Enter skips. It is written to the secrets file through a new `0600` file renamed over it, and never shown in the plan, the fixes or the summary |
 | This stack has no `DLUX_KEY` yet. Create one? | [`dlux-key`](#dlux-key) is a WARN because the key is missing, on DjangoLux 1.19.0 or later | `1` (default) creates a random key, writes it to the secrets file and shows it once; `2` takes a key you have (this stack's own, or that of the server whose backup you will restore), typed and not shown; `s` skips. Never asked when the stored secrets are already locked with a key that is gone |
-| Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
+| Switch Redis to snapshots? | [`redis-persistence`](#redis-persistence) is a WARN about the append-only file and Redis is not crash-looping on a damaged file | `y` (default) rewrites its command; `n` keeps the append-only file |
 
 An answer that sets a value adds it to the plan: the confirmation lists the line, and
 after it the line is written to the secrets file, before any other repair but the
@@ -337,6 +349,17 @@ FAIL, the fix, and what `--fix` does.
   the `DAC_OVERRIDE` capability it needs to read it
   ([executor hardening](executor-hardening.md#capabilities)).
 
+#### `secret-quotes`
+
+- **Checks:** whether a value in the secrets file is written in quotes. No finding
+  otherwise, and the value is never shown.
+- **WARN** it is: the quotes are part of the value. Docker's `--env-file` keeps them, so
+  the containers get them too ([how the file is read](deploying.md#secrets)).
+- **Fix:** on a stack that never ran, remove the quotes. On a running one, keep them
+  around a password or a key, because the database and the stored data were made with
+  them; remove them where the value does not work, such as an address or a switch.
+- **`--fix`:** nothing.
+
 #### `wrapper:start.sh`, `wrapper:start.ps1`
 
 - **Checks:** each wrapper against the copy baked into the image (`/app/wrappers/`)
@@ -428,6 +451,7 @@ FAIL, the fix, and what `--fix` does.
 | legacy `composer-updater` | WARN | migrates it to the hardened pair (`agent enable`) |
 | `composer-agent` and `composer-updater` together | FAIL | nothing: review by hand |
 | no Composer service | FAIL | installs `composer-executor` and `composer-agent` |
+| the hardened pair, and `composer-agent` can read a secrets file | WARN | covers the places the file is kept in ([capabilities](executor-hardening.md#capabilities)); a block with its own mounts is yours to change |
 
 Details: [topology migrations](stack-migrations.md#topology-migrations).
 
@@ -531,6 +555,14 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   the newest Composer knows (`"99"`, `"0"`, `"5x"`, `"-1"`, empty), named as written.
   Such a value counts as no schema for the inline-update floor, and `--fix` adds no
   `worker` and restamps nothing until it is set by hand.
+- **`compose.dev.yml` alone is behind** (only `./start.sh -d` uses it): `check --fix`
+  restamps it. While it overrides `celery` and not `worker`, it is `./start.sh -d check
+  --fix` that gives `worker` the same override and restamps the file; where nobody
+  develops, change the number in the line the message names.
+- **A schema newer than this Composer knows** was written by a newer Composer. Update
+  Composer (`./start.sh update self`) and leave the value as it is. Composer 1.12.7 and
+  earlier say to set `DLUX_STACK_SCHEMA` back to `5` on a schema 6 stack: do not. The
+  files are schema 6, and a lower stamp hides that from DjangoLux.
 - **Fix:** for a file at odds with itself, `check --fix`, which names the schema the
   stack's layout follows; otherwise bring the older files up to date using
   DjangoLux's `docs/stack-schema.md`, then restamp, or add `DLUX_STACK_SCHEMA: "<n>"`
@@ -538,6 +570,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **`--fix`:** each schema migration restamps every stamp in the files it moves on.
   A file whose own stamps disagree is restamped to the schema the stack's layout
   follows, last of all repairs. Details: [stamps](stack-migrations.md#stamps).
+
+#### `file-encoding`
+
+- **Checks:** that the Compose files, `compose.dev.yml` and the proxy files, those in
+  `.proxy/sites/` included, are UTF-8. No finding when they are.
+- **FAIL** a Compose file is not: Compose refuses it. **WARN** a proxy file is not: the
+  proxy accepts it, and no repair changes it. The message names the file and the line.
+- **Fix:** save the file as UTF-8 in your editor.
+- **`--fix`:** nothing; it never rewrites such a file.
 
 #### `line-endings`
 
@@ -561,9 +602,13 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   ([guarded](#how---fix-is-guarded)), with `--pull never`. No finding without either
   proxy.
 - **OK** present and accepted, or present and not validated because the image is not
-  on this host (named). **FAIL** a mounted proxy file is missing: Docker creates an
+  on this host (named). **WARN** Nginx leads to a host the stack does not define: the
+  validation has no network, so it cannot tell whether the name resolves on the server.
+  The rest of the file is accepted, and a start is not stopped. Names from `extra_hosts`,
+  network aliases, `container_name` and `hostname` count as known. **FAIL** a mounted proxy file is missing: Docker creates an
   empty directory in its place and the proxy does not start on the next deploy; or the
-  proxy rejects the file (a truncated Caddyfile, for example), quoting its words.
+  proxy rejects the file (a truncated Caddyfile, for example), quoting its words and
+  naming the file at fault, also when it is one in `.proxy/sites/`.
 - **Fix:** put the file back (originals Composer replaced are under
   `.xclude/composer-check/`; a fresh `python -m dlux startproject` has the generated
   one), then `./start.sh restart caddy` (or `nginx`).
@@ -592,9 +637,11 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   `Content-Disposition: attachment` on the `/media/` routes, and the maintenance
   page's `Content-Security-Policy`.
 - **OK** no `/media/` route, or private with every header. **WARN** custom `/media/`
-  rules, or only the maintenance page's CSP missing. **FAIL** (security) the legacy
-  public `/media/` route, or a private proxy file missing a `/media/` header; the
-  message names each missing header and file.
+  rules, or only the maintenance page's CSP missing. **FAIL** (security) a route that
+  hands out the whole media folder without asking the app, in `.proxy/Caddyfile`, the
+  nginx template or a file in `.proxy/sites/` (the message names the file and line), or a
+  private proxy file missing a `/media/` header (it names each one). In a file with
+  custom rules such a route is a WARN. Text in a comment counts for nothing.
 - **Fix:** on DjangoLux 1.15.3+, `check --fix` (stack schema 4). On an older one, the
   way there, worked out from the release data: `./start.sh dlux update --version X`
   with X the newest release this stack still takes inline, or, when none reaches
@@ -614,19 +661,21 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   holds one of its few threads until it ends. Not shown before DjangoLux 1.19, or
   without a proxy file.
 - **OK** both proxy files carry the route. **WARN** one does not; the message names it.
+  **FAIL** (security) the route is on a service other than `web`, on any DjangoLux: whoever
+  answers there chooses which stored file Caddy sends.
 - **Fix:** `check --fix`. For a proxy file with its own route to the app, copy the route
   from a fresh `python -m dlux startproject`, run `./start.sh restart caddy` (or
   `nginx`), then `check --fix` for the stamps.
-- **`--fix`:** rewrites the generated route, recreates the proxy and brings a schema 5
-  stack to 6. Waits for DjangoLux 1.19. Details:
+- **`--fix`:** rewrites the generated route to `web`, recreates the proxy and brings a
+  schema 5 stack to 6. With no such route, or more than one, it changes nothing. Waits for DjangoLux 1.19. Details:
   [downloads](proxy.md#downloads-sent-by-the-proxy).
 
 #### `stack-files`
 
 - **Checks:** who owns the stack files, from `.composer-files`. No finding without the
   file: the server owns them.
-- **OK** it says `repository`. **WARN** it says something else (the server then counts as
-  the owner), or, with `--fix`, the repairs left for the repository.
+- **OK** it says `repository` or `server` (any case). **WARN** it says something else or
+  cannot be read: until it is corrected no stack file is changed here; or, with `--fix`, the repairs left for the repository.
 - **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
   Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
 
@@ -645,8 +694,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Checks:** that Caddy does what `CADDY_HTTPS` (`on`, `internal`) and `CADDY_BIND` in the
   secrets file ask for. No finding while neither is set.
 - **OK** it does. **WARN** the Compose file or Caddyfile lacks the lines, Composer does not
-  recognise them, or `BASE_URL` is not an https address. **FAIL** a value Caddy or Compose
-  cannot use: a wrong word, quotes, or HTTPS without a hostname in `CADDY_SITE_ADDRESS`.
+  recognise them, `caddy` publishes a port on another address than `CADDY_BIND` (the port
+  is named), or `BASE_URL` is not an https address. **FAIL** a value Caddy or Compose
+  cannot use: a wrong word, quotes, or HTTPS without a name in `CADDY_SITE_ADDRESS`. `on`
+  needs a public hostname; `internal` also takes an IP address or a one-word name.
 - **Fix:** `check --fix`, or correct the value the message names.
 - **`--fix`:** adds the bind address to Caddy's ports, and with HTTPS port 443, the three
   variables, `.proxy/sites/` and the certificate switch, then recreates `caddy`. It fails,
@@ -739,11 +790,13 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   DjangoLux.
 - **OK** set and passed on. **WARN** missing, shorter than 32 characters, or not passed
   to a service. **FAIL** the stored secrets are locked with a `DLUX_KEY` that is missing
-  or another one: two-factor sign-in, mail and those backups cannot be opened.
+  or another one: two-factor sign-in, mail and those backups cannot be opened. When it is
+  the same key and only the quotes around it are new, the message says to remove them.
 - **Fix:** after a FAIL, put the key this stack had back in the secrets file and run
   `./start.sh`. A new key does not open them, so Composer creates none.
 - **`--fix`:** adds `DLUX_KEY: ${DLUX_KEY:-}` beside `DJANGO_SECRET_KEY` in the services
-  that lack it, archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and
+  that lack it (where their `environment:` is one entry per line; otherwise the WARN names
+  the line to add by hand), archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and
   recreates those services. At a terminal it also asks for the key
   ([questions](#questions-at-a-terminal)). A created key is shown once, on that terminal
   only: it is in no message, report or log. An Operations panel apply creates none.
@@ -817,19 +870,23 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   finding when the stack has no `redis` service.
 - **OK** RDB snapshots: `--appendonly no`, or no `--appendonly` (Redis's default),
   or a command or configuration file of the project's own, which Composer leaves
-  alone. **WARN** `--appendonly yes`: a hard power-off or a killed Docker can leave
+  alone. **WARN** a generated snapshot command without `--stop-writes-on-bgsave-error`:
+  when a snapshot cannot be written, on a full disk for example, Redis refuses every write,
+  and nobody can sign in. A value you set yourself, `yes` included, is left alone.
+  **WARN** `--appendonly yes`: a hard power-off or a killed Docker can leave
   the append-only file half-written, and Redis then refuses to start and restarts in
   a loop ([`redis-aof-corrupt`](#redis-aof-corrupt)).
 - **Fix:** `check --fix`; at a terminal it asks first, and `n` keeps the append-only
   file. A command Composer cannot read (a YAML alias, a comment inside it) or a
   `redis` service written in flow style is a `redis-persistence` WARN under the fixes,
-  and the summary names the edit by hand: `--appendonly no --save 60 1`, other flags
-  kept.
+  and the summary names the edit by hand: `--appendonly no --save 60 1
+  --stop-writes-on-bgsave-error no`, other flags kept.
 - **`--fix`:** rewrites the `redis` command in the Compose file that sets it, in that
   file's own style (flow list, block list or string): `--appendonly no`, then
-  `--save 60 1` unless the command already has a `--save`, `--appendfsync` dropped and
+  `--save 60 1` unless the command already has a `--save`, then
+  `--stop-writes-on-bgsave-error no` unless it says otherwise, `--appendfsync` dropped and
   every other flag kept, so the previous scaffold's line becomes
-  `["redis-server", "--appendonly", "no", "--save", "60", "1", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
+  `["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
   It validates the result with `docker compose config`, refuses when another file
   still turns the append-only file on, archives the original under
   `.xclude/composer-check/<UTC>/redis-persistence/`, and `redis` is recreated

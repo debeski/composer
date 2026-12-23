@@ -140,10 +140,10 @@ the services the repairs drop and recreates the running services they change
 
 ### `pre-check`
 
-`composer pre-check [-f FILE]`
+`composer pre-check [-f FILE] [-d]`
 
 Says what the next start would repair first, warn about or refuse, and changes nothing.
-Exit `2` when a start would be refused. See
+Exit `2` when a start would be refused, `64` for a wrong option. See
 [the check before a start](deploying.md#the-check-before-a-start).
 
 ### `app-permissions revert`

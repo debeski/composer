@@ -64,10 +64,19 @@ network-facing agent never deploys and keeps no file capabilities. Dropping that
 `cap_add` breaks every inline deploy, and the stack tests assert it.
 
 The agent does not see the secrets file either. Root can read a file root owns without
-any capability, so the generated block covers `.secrets/` in `composer-agent` with an
-empty `tmpfs`. `composer check --fix` adds it (resident-block repair) when the project
-has the folder: Docker cannot create a mount point inside the read-only project mount,
-so without the folder the agent would not start.
+any capability, so `composer-agent` gets a cover over each place the file is read from:
+
+| Place | Cover |
+| --- | --- |
+| `.secrets/`, `secrets/` | an empty `tmpfs` |
+| `.env` in the project root | `/dev/null`, read-only |
+
+The generated block covers `.secrets/`. `composer check --fix` adds the cover for each
+place the project has (resident-block repair), and only for those: Docker cannot create a
+mount point inside the read-only project mount, so with a cover over a missing place the
+agent would not start. When a covered place is gone, `check --fix` and a start take its
+cover off again. [`topology`](check.md#topology) warns while the agent can read a secrets
+file.
 
 Never `DAC_READ_SEARCH`, which stacks generated through 1.5.3 carried. Docker leaves
 it out of the default set because it also unlocks `open_by_handle_at`, which can

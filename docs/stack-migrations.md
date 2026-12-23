@@ -52,12 +52,14 @@ Composer 1.10 and earlier restamped only the first stamp in a file, so after 3 â
 "3"`. `check --fix` repairs any file whose own stamps disagree, after every other
 repair: it reads the schema the stack's layout follows from the files themselves (no
 `tools/` runtime modules: 2; the published maintenance page: 3; private stored files:
-4; a `worker` service: 5) and restamps every stamp in that file to it. The Compose
+4; a `worker` service: 5; downloads sent by the proxy: 6) and restamps every stamp in that file to it. The Compose
 configuration is validated first and the originals archived under
 `.xclude/composer-check/<UTC>/stack-schema/` (the secrets file is restamped by rename
 and not copied). It leaves a file alone when the layout cannot be read (the proxy has
 its own `/media/` rules) or a stamp is newer than any schema this Composer knows (a
-newer Composer wrote it: update Composer first).
+newer Composer wrote it: update Composer first, and never lower the stamp by hand).
+A `compose.dev.yml` that is only behind the other files is restamped too, unless it
+still overrides `celery` and not `worker` ([`stack-schema`](check.md#stack-schema)).
 
 The stack schema an inline update compares with its release's floor is compose.yml's
 lowest stamp, so a half-restamped stack is never taken for further along than it is.
@@ -160,6 +162,9 @@ writes the repository's files back. So such a deployment ships `.composer-files`
 one word `repository`, beside `compose.yml` in the folder it deploys (for example
 `deploy/`). It does not belong in the project root: in a developer's checkout
 `check --fix` then still repairs the files, and the developer commits them.
+
+The word is read in any case. A file that says anything else, or cannot be read, counts as
+`repository`, with a warning: until it is corrected, no stack file is changed on the server.
 
 With `repository`:
 

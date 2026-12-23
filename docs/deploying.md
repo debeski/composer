@@ -12,7 +12,7 @@ once; Composer owns them from then on and `check --fix` keeps them current.
 
 Every line in them is Composer's own invocation contract: the self image, `-i`/`-t`,
 the `--env-file` secrets handoff, the `update self` route and the deployer refresh
-before `update`. Composer is the only component still running in a project after
+before `update`. Without a `docker` command they say so and exit `127`. Composer is the only component still running in a project after
 it is created: the DLUX scaffold writes the wrappers once and then refuses to
 overwrite them. DLUX's `scaffold_templates/project/` copies are mirrors of the files
 here, not the source. The wrappers also read the persisted `.composer-channel` file
@@ -24,7 +24,7 @@ Both carry a marker (line 2 of `start.sh`, after the shebang; line 1 of
 `start.ps1`):
 
 ```bash
-# composer-wrapper: 8
+# composer-wrapper: 9
 ```
 
 It is a plain integer, bumped only when the wrapper bytes change, deliberately
@@ -79,15 +79,17 @@ through a new `0600` file renamed over the old one with its owner and line endin
 and it is never copied
 ([questions](check.md#questions-at-a-terminal)).
 
-### The resident pair keeps the values
+### The resident pair
 
-A resident `composer-agent` must retain the same values for later image-update
-runs. The `start.sh`/`start.ps1` wrappers pass the selected file to the one-shot
-Composer container with Docker's `--env-file`; when Composer creates or recreates
-`composer-agent`, its private mode-`0600` runtime override forwards those values
-and a key manifest only to that service. The agent and its update children then use
-the inherited environment instead of reopening the host bind-mounted file. Host
-mode-`0600` secrets therefore need no ACL or capability exception.
+`composer-executor` deploys, so it opens the secrets file itself, on every run. It reads
+it exactly as Docker's `--env-file` does for a start at the terminal: quotes and spaces at
+the end stay part of the value, a `#` starts a comment only at the start of a line, and
+the last of two lines with the same name counts. Both routes therefore give the containers
+the same values. [`check`](check.md#secret-quotes) names a value in quotes.
+
+`composer-agent` receives none of these values and cannot read the file
+([capabilities](executor-hardening.md#capabilities)). Only a legacy `composer-updater`
+gets them from Composer's runtime override, because it deploys without an executor.
 
 ### When the executor cannot read the file
 
@@ -281,7 +283,9 @@ then reads wrongly. The guard is always on; it does not need the opt-in
 - **Refused**: the run stops before anything is recreated and names each older
   version, or the migrations the target does not know. To go back on purpose,
   restore a database backup taken before the newer release, then deploy with
-  `--force`; a forced deploy becomes the new record.
+  `--force`; a forced deploy becomes the new record. When the database was read and holds
+  no migration the target lacks, the refusal says so: no backup is needed, and `--force`
+  is the way back.
 - **Not compared**: `-d` and `-b` runs (local builds carry no labels) and scoped
   runs that do not touch the app services.
 - **What was deployed**: the record also names the image `up` used, by tag
@@ -342,6 +346,10 @@ about to run, after the pull and the downgrade guard and before anything is recr
   starts when its DjangoLux runs on this stack.
 - **Below stack schema 4** an image that needs more is a warning: there the way on is to
   deploy the image first ([the way out](stack-migrations.md#the-way-out-of-an-old-stack)).
+- **A repair that fails does not stop a start** that would have worked: the files are as
+  they were, and the start goes on with a warning.
+- **A host outside the stack** that Nginx leads to never stops a start; `check` warns
+  ([`proxy-config`](check.md#proxy-config)).
 - The Updates card and the agent see the project read-only. They repair nothing, and a
   stop shows its reason on the card.
 - Not judged: `-d` and `-b` (the image is built from the source), `restart`, `pull`,
@@ -354,8 +362,10 @@ about to run, after the pull and the downgrade guard and before anything is recr
 | `--force` | nothing is repaired and nothing is stopped; what would have stopped it is printed |
 | `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found. Any other value is refused before anything is deployed. |
 
-`./start.sh pre-check` gives the same answer without starting anything, exit `2` when a
-start would be refused. Use it as the step before the start in a pipeline that can put the
+`./start.sh pre-check` gives the same answer without starting anything, by the same
+`COMPOSER_PRE_CHECK`: exit `2` when a start would be refused, `0` when it would go ahead
+(with `report` or `off` also when it would then fail, which is printed), and `64` for an
+option it does not know. With `-d` nothing is judged, as in a development start. Use it as the step before the start in a pipeline that can put the
 old files back. It may fetch the app image, when that is not on the host yet.
 
 ### One operation at a time

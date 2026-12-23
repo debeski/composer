@@ -478,7 +478,9 @@ activated and never run. Composer reads the baked version from the image in a fr
 `web` container (`docker compose run --rm --no-deps`, `DLUX_BAKED_VERSION` else
 `dlux.__version__`); when it cannot, it takes the newest staged release below the
 active one. When the image's own release is already running, there is nothing older
-to return to: it says so and exits `0` without a backup or a restart.
+to return to: it says so and exits `0` without a backup or a restart. A `--version` below
+the image's release is refused then, exit `1`: only an older project image runs it. So is
+one given while `active.json` is unusable, unless it names the image's release.
 
 A rollback runs older DjangoLux code on the newer database schema. It is refused
 when the release being left, or a staged release between it and the target,

@@ -17,7 +17,8 @@ rewrites.
 have a proxy that serves every `/media/` file straight from disk, so anyone who can
 reach the site can download stored files by URL without signing in. `composer
 check` reports this as a `stored-files` **FAIL** (a hand-edited `/media/` section is
-a WARN instead).
+a WARN instead). The finding covers every proxy file, those in `.proxy/sites/` included,
+and names the line of a route that hands out the whole folder without asking the app.
 
 Once the running DjangoLux is 1.15.3 or later (the active inline release, or the
 image's), `composer check --fix` rewrites an unmodified generated `.proxy/Caddyfile`
@@ -96,8 +97,10 @@ proxy sends that file with the app's own headers, ranges included.
   gets an empty download, whichever side is updated first.
 - The proxy overwrites a value a client sends. `/_dlux_send/` answers 404 from outside:
   in Caddy only the app's response leads there, in nginx the location is `internal`.
+- The route belongs on `web` and on no other service, because whoever answers there names
+  the file that is sent.
 - `composer check --fix` adds it to the generated shape: the one bare `reverse_proxy`
-  line to the app in `.proxy/Caddyfile`, and `location / {` with its own
+  line to `web` in `.proxy/Caddyfile`, and `location / {` with its own
   `proxy_set_header` lines in `.proxy/default.conf.template`. Anything else is `custom`:
   reported by [`send-files`](check.md#send-files), never rewritten.
 
