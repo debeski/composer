@@ -171,6 +171,34 @@ class MigrationComparisonTests(GuardHarness, unittest.TestCase):
         self.applied -= set(NEW_EXTRA)
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
 
+    def refused_over_a_newer_record(self):
+        downgrade_guard.write_record(
+            downgrade_guard.label_versions(NEW), "debeski/archive:next", replace=False,
+            database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
+        )
+        ok, message = self.launcher.downgrade_guard()
+        self.assertFalse(ok)
+        self.assertIn("--force", message)
+        return message
+
+    def test_going_back_after_a_release_that_migrated_nothing_needs_no_backup(self):
+        self.applied -= set(NEW_EXTRA)
+        message = self.refused_over_a_newer_record()
+        self.assertIn("holds no migration this image does not know", message)
+        self.assertIn("run './start.sh --force'. No database backup has to be restored", message)
+        self.assertNotIn("restore a database backup", message)
+
+    def test_a_newer_schema_keeps_the_backup_advice(self):
+        self.assertIn("restore a database backup taken before", self.refused_over_a_newer_record())
+        self.applied -= set(NEW_EXTRA)
+        self.applied.add(("newapp", "0001_initial"))
+        self.assertIn("restore a database backup taken before", self.refused_over_a_newer_record())
+
+    def test_a_database_that_was_not_read_keeps_the_backup_advice(self):
+        self.applied -= set(NEW_EXTRA)
+        self.image_scans.clear()
+        self.assertIn("restore a database backup taken before", self.refused_over_a_newer_record())
+
     def test_an_app_the_target_does_not_ship_is_not_compared(self):
         self.applied -= set(NEW_EXTRA)
         self.applied.add(("health_check_db", "0001_initial"))
