@@ -1,5 +1,6 @@
 import os
 import shlex
+import stat
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -58,7 +59,8 @@ class SecretsMixin(SubprocessRunnerMixin):
         for name in PLAINTEXT_ENV_CANDIDATES:
             path = Path(name)
             try:
-                path.stat()
+                if stat.S_ISCHR(path.stat().st_mode):
+                    continue  # /dev/null: composer-agent's cover over the file
             except FileNotFoundError:
                 continue
             except OSError:

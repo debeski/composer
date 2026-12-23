@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from . import (
+    agent_installer,
     dlux_key_env,
     edge,
     media_migration,
@@ -99,6 +100,8 @@ def _on_dlux(launcher, floor, files: List[str]) -> List[str]:
 
 
 _STEPS: Tuple[Step, ...] = (
+    Step("needs_agent_block_migration", lambda l: agent_installer.drop_stale_masks(".", _compose(l))["files"],
+         lambda l: agent_installer.drop_stale_masks(".", _compose(l), apply=True, environment=l._compose_env_with_secrets())),
     Step("needs_worker", _worker_files,
          lambda l: worker_migration.migrate(".", _compose(l), environment=l.build_compose_env())),
     Step("media_headers", _header_files,

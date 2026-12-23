@@ -15,6 +15,7 @@ from .proxy_cleanup import inspect_legacy_proxy_routes
 from .safe_files import read_stack_text
 from .secrets_manager import SecretsMixin
 from . import (
+    agent_installer,
     agent_temp,
     app_permissions,
     django_advisories,
@@ -473,6 +474,16 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 # Hardened: Docker authority is isolated in the executor; the
                 # network-facing agent has none. The proxy, if present, is the
                 # agent's read-only path (health/availability).
+                seen = agent_installer.readable_secrets(self.compose_config_json() or {}, Path("."))
+                if seen:
+                    return _result(
+                        WARN, "topology",
+                        f"composer-agent, which talks to the network, can read {stack_lifecycle.join(seen)}. It never needs "
+                        "the secrets file: composer-executor does every deploy.",
+                        fix="Run './start.sh check --fix': it hides the file from composer-agent. composer-executor keeps "
+                        "reading it.",
+                        manual=f"cover {', '.join(seen)} in composer-agent's volumes (docs/executor-hardening.md)",
+                    )
                 note = (
                     "Hardened topology: composer-executor holds Docker authority and answers "
                     "composer-agent's reads; composer-agent has no Docker access."
