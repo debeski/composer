@@ -40,6 +40,19 @@ class WrapperGuardTests(unittest.TestCase):
         calls = self.args.read_text().splitlines() if self.args.exists() else []
         return result, calls
 
+    def test_without_docker_it_says_so(self):
+        bare = Path(self.tmp.name) / "bare"
+        bare.mkdir()
+        for tool in ("dirname", "cat"):
+            (bare / tool).symlink_to(shutil.which(tool))
+        result = subprocess.run(
+            [shutil.which("bash"), str(self.project / "start.sh")], cwd=self.project, env={**self.env, "PATH": str(bare)},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 127)
+        self.assertIn("Docker is not installed", result.stderr)
+        self.assertNotIn("fetching", result.stdout)
+
     # R2-024 -----------------------------------------------------------------
     def test_a_leading_blank_line_still_reads_the_lock(self):
         (self.project / ".composer-image").write_text(f"\n  {B2}\r\n")
