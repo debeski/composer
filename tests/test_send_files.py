@@ -99,9 +99,37 @@ class RewriteTests(unittest.TestCase):
         self.assertIn("\t\t\treverse_proxy web:8000\n\t\t}\n", text)
         self.assertEqual(send_files.classify(text, "caddy"), send_files.SENDS)
 
-    def test_caddy_keeps_the_stack_s_own_upstream(self):
-        text = send_files.migrate_caddyfile(CADDY.replace("\t\treverse_proxy web:8000\n\t}", "\t\treverse_proxy app:9000\n\t}"))
-        self.assertIn("reverse_proxy app:9000 {\n\t\t\theader_up", text)
+    def test_the_route_never_goes_on_another_upstream(self):
+        app = "\t\treverse_proxy web:8000\n\t}"
+        options = "\t\treverse_proxy web:8000 {\n\t\t\tflush_interval -1\n\t\t}\n\t}"
+        for name, text in (
+            ("another service instead of web", CADDY.replace(app, "\t\treverse_proxy app:9000\n\t}")),
+            ("a second site", CADDY.replace(app, options) + "other.example.com {\n\treverse_proxy tool:9000\n}\n"),
+            ("a commented handle", CADDY.replace(
+                app, "\t\thandle /api/* { # the other service\n\t\t\treverse_proxy tool:9000\n\t\t}\n" + options)),
+            ("a snippet", CADDY.replace(app, options) + "(tool) {\n\treverse_proxy tool:9000\n}\n"),
+            ("a snippet to the app", CADDY.replace(app, "\t\timport app\n\t}") + "(app) {\n\treverse_proxy web:8000\n}\n"),
+            ("a second site to the app", CADDY.replace(app, options) + "b.example.com {\n\treverse_proxy web:8000\n}\n"),
+        ):
+            with self.subTest(name):
+                self.assertNotEqual(text, CADDY)
+                self.assertEqual(send_files.classify(text, "caddy"), send_files.CUSTOM)
+
+    def test_other_upstreams_beside_the_app_s_route_are_left_as_they_are(self):
+        others = ("other.example.com {\n\treverse_proxy tool:9000\n}\n(tool) {\n\treverse_proxy tool:9000\n}\n")
+        text = CADDY.replace("\t\t# Primary", "\t\thandle /api/* { # own\n\t\t\treverse_proxy tool:9000\n\t\t}\n\t\t# Primary")
+        result = send_files.migrate_caddyfile(text + others)
+        self.assertEqual(result, send_files.migrate_caddyfile(text) + others)
+        self.assertEqual(result.count(send_files.HEADER + " /app/media"), 1)
+        self.assertIn("reverse_proxy web:8000 {\n\t\t\theader_up", result)
+
+    def test_a_route_already_on_another_upstream_is_reported(self):
+        done = send_files.migrate_caddyfile(CADDY)
+        foreign = done.replace("reverse_proxy web:8000 {", "reverse_proxy tool:9000 {")
+        self.assertEqual(send_files.classify(foreign, "caddy"), send_files.MISPLACED)
+        # A stack whose app has another name asks that same name about stored files.
+        renamed = done.replace("web:8000", "app:9000")
+        self.assertEqual(send_files.classify(renamed, "caddy"), send_files.SENDS)
 
     def test_nginx_adds_the_header_beside_the_others_and_an_internal_location(self):
         text = send_files.migrate_nginx(NGINX)

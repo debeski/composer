@@ -1115,6 +1115,19 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         DjangoLux 1.19, and without a proxy file."""
         state = send_files.inspect(Path("."))
         ready, custom = state[send_files.READY], state[send_files.CUSTOM]
+        misplaced = ", ".join(sorted(state[send_files.MISPLACED]))
+        if misplaced:
+            return _result(
+                FAIL, "send-files",
+                f"SECURITY: {misplaced} lets a service other than the app name the stored files Caddy sends "
+                f"({send_files.HEADER} is set on a route that does not lead to {send_files.APP_SERVICE}), so that "
+                "service can hand out any of them.",
+                fix=f"In {misplaced}, make that route a plain reverse_proxy line again and keep the {send_files.ROUTE} "
+                f"part on the route to {send_files.APP_SERVICE} only, as in a fresh 'python -m dlux startproject'; "
+                "then run './start.sh restart caddy'.",
+                manual=f"move the {send_files.HEADER} route in {misplaced} to the app's own route, then "
+                "./start.sh restart caddy",
+            )
         if not any(state.values()) or not self._stack_on_dlux(send_files.FLOOR):
             return None
         if not ready and not custom:

@@ -68,7 +68,7 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
     if worker_migration.WORKER not in worker_migration._services(contents):
         return 4, "it has no worker service"
     sending = send_files.inspect(project_root)
-    if sending[send_files.READY] or sending[send_files.CUSTOM]:
+    if sending[send_files.READY] or sending[send_files.CUSTOM] or sending[send_files.MISPLACED]:
         return 5, "the app still sends stored files itself instead of the proxy"
     return 6, ""
 
