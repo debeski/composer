@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from composer import admin_pass_env, compose_edit, dlux_key_env, signin_env, update_policy_env
 from composer.checkup import WARN
-from composer.stack_cleanup import StackCleanupError
+from composer.stack_cleanup import StackCleanupError, _stage_candidate
 from tests import compose_model
 from tests.test_check_round2 import _in, _Project
 
@@ -59,6 +59,17 @@ class _Repair(_Project):
 
     def model(self, environ=None):
         return compose_model.resolve([self.root / "compose.yml"], environ)["services"]
+
+
+class StagedCopyTests(_Project):
+    def test_a_copy_a_full_disk_cut_short_is_removed(self):
+        source = self.root / "compose.yml"
+        source.write_text("services: {}\n", encoding="utf-8")
+        before = sorted(path.name for path in self.root.iterdir())
+        with patch("composer.stack_cleanup.os.fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                _stage_candidate(source, "services: {web: {}}\n")
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), before)
 
 
 class DluxKeyTests(_Repair):

@@ -184,7 +184,8 @@ def _stage_candidate(source: Path, contents: str) -> Path:
         path.chmod(stat.S_IMODE(source.stat().st_mode))
         safe_files.keep_owner(path, safe_files.owner_for(source))
     except Exception:
-        path.rename(path.with_name(f"{path.name}.failed"))
+        # A half-written copy of our own, on a disk that is probably full.
+        path.unlink(missing_ok=True)
         raise
     return path
 
