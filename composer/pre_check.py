@@ -107,7 +107,7 @@ _STEPS: Tuple[Step, ...] = (
          lambda l: relay_env.migrate(".", _compose(l), environment=l.build_compose_env())),
     Step("dlux_key_files",
          lambda l: _on_dlux(l, dlux_key_env.FLOOR, dlux_key_env.preview(".", _compose(l))["files"]),
-         lambda l: dlux_key_env.migrate(".", _compose(l))),
+         lambda l: dlux_key_env.migrate(".", _compose(l), environment=l._compose_env_with_secrets())),
     Step("signin_env_files",
          lambda l: _on_dlux(l, signin_env.FLOOR, signin_env.preview(".", _compose(l), l._compose_env_with_secrets())["files"]),
          lambda l: signin_env.migrate(".", _compose(l), l._compose_env_with_secrets())),

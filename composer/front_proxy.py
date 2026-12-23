@@ -32,6 +32,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import compose_edit
 from .stack_cleanup import (
     StackCleanupError,
     _active_proxy_mounts,
@@ -403,6 +404,11 @@ def migrate(
             raise FrontProxyError(
                 "Another Compose file replaces caddy's environment, so it would not receive DLUX_FRONT_PROXY; "
                 "add it there by hand."
+            )
+        if any(path in updates for path in sources):
+            compose_edit.compare(
+                _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
+                model, compose_edit.variables_only([VARIABLE], [SERVICE]),
             )
         proxy = {caddyfile: updates.get(caddyfile) or caddyfile.read_text(encoding="utf-8")}
         mounts = [mount for mount in _active_proxy_mounts(model, project_root, proxy) if mount[0] == SERVICE]

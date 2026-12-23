@@ -7,8 +7,9 @@ scaffold passes ``${ADMIN_PASS:-}``: the migrator then gets an empty value and
 creates no admin account, and the ``admin-pass`` check says how to add one.
 
 ``inspect`` names the files and services that still carry the default;
-``preview`` and ``migrate`` drop only that default, archive the original under
-``.xclude/composer-check/<UTC>/admin-pass/`` and recreate nothing themselves:
+``preview`` and ``migrate`` drop only that default: ``migrate`` writes nothing when
+anything but ``ADMIN_PASS`` would differ in the resolved stack. It archives the original under
+``.xclude/composer-check/<UTC>/admin-pass/`` and recreates nothing itself:
 ``check --fix`` recreates each running service whose resolved definition
 changed, which happens only when the secrets file does not set ``ADMIN_PASS``.
 Nothing here reads the secrets file.
@@ -18,10 +19,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .stack_cleanup import StackCleanupError, _archive_root, _project_file
-from .stack_schema import ensure_writable, preview_diff, write_updates
+from . import compose_edit
+from .stack_cleanup import StackCleanupError, _project_file
+from .stack_schema import preview_diff
 from .worker_migration import _services, _span
 
 KEY = "ADMIN_PASS"
@@ -90,7 +92,9 @@ def preview(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
 
 
-def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
+def migrate(
+    project_root, compose_files: Sequence[str], *, environment: Optional[Mapping[str, str]] = None, command_runner=None,
+) -> Dict[str, Any]:
     root = Path(project_root).resolve()
     updates = _plan(root, compose_files)
     result: Dict[str, Any] = {
@@ -100,9 +104,9 @@ def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
     if not updates:
         return result
-    ensure_writable(root, updates)
-    archive = _archive_root(root)
-    write_updates(root, updates, archive / "admin-pass")
-    result["backup_root"] = str(archive)
+    result["backup_root"] = compose_edit.guarded_write(
+        root, compose_files, updates, "admin-pass", compose_edit.variables_only([KEY]),
+        environment=environment, command_runner=command_runner,
+    )
     result["applied"] = True
     return result

@@ -2109,6 +2109,22 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             self._dlux_key_state_cache = self.runtime_state(self.runtime_volume()).get("secrets_key") or {}
         return self._dlux_key_state_cache
 
+    @staticmethod
+    def _add_or_by_hand(missing, preview, adds: str, by_hand) -> Dict[str, str]:
+        """``fix`` and ``manual`` for the services in ``missing``: ``--fix`` only where it can edit every one."""
+        from .stack_cleanup import StackCleanupError
+
+        try:
+            edits = set(preview()["services"])
+        except (OSError, ValueError, StackCleanupError):
+            edits = set()
+        left = [name for name in missing if name not in edits]
+        line = by_hand(left or list(missing))
+        if not left:
+            return {"fix": f"Run './start.sh check --fix': {adds}", "manual": line[0].lower() + line[1:]}
+        run = "Run './start.sh check --fix' for the rest. " if edits else ""
+        return {"fix": f"{run}{line}", "manual": line[0].lower() + line[1:]}
+
     def _check_dlux_key(self) -> Optional[Dict[str, Any]]:
         """Is there a ``DLUX_KEY``, is it the one the stored secrets need, and do their readers get it?"""
         if not self._stack_on_dlux(dlux_key_env.FLOOR):
@@ -2134,7 +2150,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN, name,
                 f"The stack does not pass DLUX_KEY to {stack_lifecycle.join(missing)}, so "
                 f"{'it' if len(missing) == 1 else 'they'} cannot open what the key locks.",
-                fix="Run './start.sh check --fix': it adds the line beside DJANGO_SECRET_KEY.",
+                **self._add_or_by_hand(
+                    missing, lambda: dlux_key_env.preview(".", self._maintenance_compose_files()),
+                    "it adds the line beside DJANGO_SECRET_KEY.", dlux_key_env.by_hand),
             )
         if not value:
             return _result(
@@ -2176,8 +2194,9 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"The secrets file sets {stack_lifecycle.join(wanted)}, and the stack does not pass "
                 f"{'it' if len(wanted) == 1 else 'them all'} to {stack_lifecycle.join(missing)}: that sign-in does "
                 "not work.",
-                fix="Run './start.sh check --fix': it adds the lines beside DLUX_KEY in web and worker.",
-                manual="pass each DLUX_GOOGLE_ and DLUX_APPLE_ variable to web and worker, as in DjangoLux's generated compose.yml",
+                **self._add_or_by_hand(
+                    missing, lambda: signin_env.preview(".", self._maintenance_compose_files(), environment),
+                    "it adds the lines beside DLUX_KEY in web and worker.", lambda _missing: signin_env.by_hand()),
             )
         path = signin_env.key_path(environment)
         if signin_env.KEY_FILE in wanted:
@@ -4220,7 +4239,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = update_policy_env.migrate(".", self._maintenance_compose_files())
+                outcome = update_policy_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:update-policy",
@@ -4235,7 +4255,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = dlux_key_env.migrate(".", self._maintenance_compose_files())
+                outcome = dlux_key_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:dlux-key",
@@ -4265,7 +4286,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = admin_pass_env.migrate(".", self._maintenance_compose_files())
+                outcome = admin_pass_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:admin-pass-default",
@@ -4280,7 +4302,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             from .stack_cleanup import StackCleanupError
 
             try:
-                outcome = celery_env.migrate(".", self._maintenance_compose_files())
+                outcome = celery_env.migrate(
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets())
                 if outcome["applied"]:
                     fixes.append(_result(
                         OK, "fix:celery-env",

@@ -36,6 +36,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import compose_edit
 from .stack_cleanup import (
     StackCleanupError,
     _archive_root,
@@ -479,6 +480,10 @@ def migrate(
             command_runner, project_root, candidates, environment, "The updated Compose configuration"
         )
         _check_model(model)
+        compose_edit.compare(
+            _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
+            model, compose_edit.variables_only(MANAGED_KEYS),
+        )
     finally:
         for candidate in staged.values():
             if candidate.exists():

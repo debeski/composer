@@ -17,7 +17,8 @@ service but the scaffold's (``web``, ``worker``, ``smtp-relay``), so ``db`` is n
 recreated for it. Every other leftover is held for the operator.
 
 ``inspect`` reads the Compose files only; ``preview`` and ``migrate`` drop the
-removable lines, archive the original under
+removable lines (``migrate`` only when nothing else differs in the resolved stack),
+archive the original under
 ``.xclude/composer-check/<UTC>/celery-env/`` and recreate nothing themselves.
 """
 
@@ -25,10 +26,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .stack_cleanup import StackCleanupError, _archive_root, _project_file
-from .stack_schema import ensure_writable, preview_diff, write_updates
+from . import compose_edit
+from .stack_cleanup import StackCleanupError, _project_file
+from .stack_schema import preview_diff
 from .update_policy_env import SCAFFOLD_MERGERS, _block_span, _merges
 from .worker_migration import _services
 
@@ -174,7 +176,9 @@ def preview(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
 
 
-def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
+def migrate(
+    project_root, compose_files: Sequence[str], *, environment: Optional[Mapping[str, str]] = None, command_runner=None,
+) -> Dict[str, Any]:
     root = Path(project_root).resolve()
     updates = _plan(root, compose_files)
     result: Dict[str, Any] = {
@@ -184,9 +188,9 @@ def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
     if not updates:
         return result
-    ensure_writable(root, updates)
-    archive = _archive_root(root)
-    write_updates(root, updates, archive / "celery-env")
-    result["backup_root"] = str(archive)
+    result["backup_root"] = compose_edit.guarded_write(
+        root, compose_files, updates, "celery-env", compose_edit.variables_only(SCAFFOLD_VALUES),
+        environment=environment, command_runner=command_runner,
+    )
     result["applied"] = True
     return result

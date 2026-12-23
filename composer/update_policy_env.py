@@ -16,7 +16,8 @@ The readers are ``web``, ``worker`` (``celery`` on a stack with no ``worker``),
 ``composer-agent`` and ``composer-executor``. A reader passes the policy when its
 own block names it or merges an ``x-`` block that does, so a stack that already
 carries it in ``x-environment`` is left as it is. ``preview`` and ``migrate`` name
-the services they change, archive the original under
+the services they change; ``migrate`` writes nothing when anything but the policy would
+differ in the resolved stack. They archive the original under
 ``.xclude/composer-check/<UTC>/update-policy/`` and recreate nothing: the next
 ``./start.sh`` recreates what changed. A reader with no ``environment:`` key to
 add the line to is left alone with a note to add it by hand.
@@ -28,10 +29,10 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from . import update_policy
-from .stack_cleanup import _archive_root, _project_file
+from . import compose_edit, update_policy
+from .stack_cleanup import _project_file
 from .stack_lifecycle import join
-from .stack_schema import ensure_writable, preview_diff, write_updates
+from .stack_schema import preview_diff
 
 KEY = update_policy.ENV_KEY
 VALUE = "${DLUX_UPDATE_POLICY:-all}"
@@ -280,7 +281,9 @@ def preview(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
 
 
-def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
+def migrate(
+    project_root, compose_files: Sequence[str], *, environment: Optional[Mapping[str, str]] = None, command_runner=None,
+) -> Dict[str, Any]:
     root = Path(project_root).resolve()
     updates, added, _left = _plan(root, compose_files)
     result: Dict[str, Any] = {
@@ -291,9 +294,9 @@ def migrate(project_root, compose_files: Sequence[str]) -> Dict[str, Any]:
     }
     if not updates:
         return result
-    ensure_writable(root, updates)
-    archive = _archive_root(root)
-    write_updates(root, updates, archive / "update-policy")
-    result["backup_root"] = str(archive)
+    result["backup_root"] = compose_edit.guarded_write(
+        root, compose_files, updates, "update-policy", compose_edit.variables_only([KEY]),
+        environment=environment, command_runner=command_runner,
+    )
     result["applied"] = True
     return result

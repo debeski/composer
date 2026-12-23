@@ -13,6 +13,7 @@ from composer.agent import ComposerAgent
 from composer.checkup import CheckupMixin
 from composer.watcher import WatchRuntime, run_watch
 
+from tests import compose_model
 from tests.test_agent import agent_args
 from tests.test_watcher import watch_args
 
@@ -293,7 +294,7 @@ class ComposeMappingTests(unittest.TestCase):
             self.assertEqual(preview["files"], ["compose.yml"])
             self.assertEqual(preview["services"], ["web", "composer-agent", "composer-executor"])
             self.assertIn(f"+      {LINE}", preview["diff"])
-            outcome = update_policy_env.migrate(root, ["compose.yml"])
+            outcome = update_policy_env.migrate(root, ["compose.yml"], command_runner=compose_model.docker)
             self.assertTrue(outcome["applied"])
             self.assertEqual(outcome["services"], ["web", "composer-agent", "composer-executor"])
             self.assertEqual((root / "compose.yml").read_text(encoding="utf-8").count(LINE), 3)

@@ -11,6 +11,7 @@ from composer import dlux_key_env, guidance
 from composer import worker_migration as wm
 from composer.checkup import FAIL, OK, WARN
 from composer.confirmation import confirm  # noqa: F401 - patched where checkup imports it
+from tests import compose_model
 from tests.test_check_round2 import SCHEMA_4, _in, _Project
 
 COMPOSE = wm.migrate_compose((SCHEMA_4 / "compose.yml").read_text(encoding="utf-8"))
@@ -60,14 +61,14 @@ class MigrateTests(_Project):
         self.write("compose.yml", COMPOSE.replace("\n", "\r\n"))
         secrets = self.write(".secrets/.env", f"DLUX_KEY={KEY}\n")
         before = secrets.stat().st_mtime_ns
-        outcome = dlux_key_env.migrate(self.root, ["compose.yml"])
+        outcome = dlux_key_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)
         self.assertTrue(outcome["applied"])
         data = (self.root / "compose.yml").read_bytes()
         self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
         self.assertNotIn(KEY.encode(), data)
         self.assertEqual(secrets.stat().st_mtime_ns, before)
         self.assertEqual(len(list(Path(outcome["backup_root"]).glob("dlux-key/compose.yml"))), 1)
-        self.assertFalse(dlux_key_env.migrate(self.root, ["compose.yml"])["applied"])
+        self.assertFalse(dlux_key_env.migrate(self.root, ["compose.yml"], command_runner=compose_model.docker)["applied"])
 
 
 class _Stack(_Project):

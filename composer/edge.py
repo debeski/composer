@@ -26,7 +26,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import front_proxy
+from . import compose_edit, front_proxy
 from .stack_cleanup import (
     StackCleanupError,
     _active_proxy_mounts,
@@ -307,6 +307,14 @@ def inspect(project_root, compose_files: Sequence[str], environment: Mapping[str
     }
 
 
+def _only_caddy(change) -> bool:
+    """Caddy's ports, its ``.proxy/sites`` mount and the HTTPS variables."""
+    path = change[0]
+    if len(path) >= 3 and path[:2] == ("services", SERVICE) and path[2] in ("ports", "volumes"):
+        return True
+    return compose_edit.variable(change)[1] in {key for key, _value in ENVIRONMENT} and path[1] == SERVICE
+
+
 def migrate(
     project_root,
     compose_files: Sequence[str],
@@ -341,6 +349,11 @@ def migrate(
                 staged[path] = _stage_candidate(path, updates[path])
         candidates = [staged.get(path, path) for path in sources]
         model = _compose_model(command_runner, root, candidates, environment, "The updated Compose configuration")
+        if any(path in updates for path in sources):
+            compose_edit.compare(
+                _compose_model(command_runner, root, sources, environment, "The Compose configuration as it is"),
+                model, _only_caddy,
+            )
         if caddyfile.is_file():
             proxy = {caddyfile: updates.get(caddyfile) or caddyfile.read_text(encoding="utf-8")}
             mounts = [mount for mount in _active_proxy_mounts(model, root, proxy) if mount[0] == SERVICE]
