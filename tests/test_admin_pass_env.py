@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -159,6 +160,7 @@ class FixRunTests(_FixRun, _Clean):
         args = __import__("types").SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
                 patch("composer.checkup.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
+                patch.object(admin_pass_env, "migrate", partial(admin_pass_env.migrate, command_runner=compose_model.docker)), \
                 patch.object(self.launcher, "_container_states", return_value=[]):
             self.launcher._capture_lifecycle = False
             fixes = self.launcher._maybe_fix(args, [])

@@ -3,6 +3,7 @@
 import shutil
 import types
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -140,6 +141,7 @@ class FixRunTests(_FixRun):
         args = types.SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
                 patch("composer.checkup.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
+                patch.object(celery_env, "migrate", partial(celery_env.migrate, command_runner=compose_model.docker)), \
                 patch.object(self.launcher, "_container_states", return_value=[]):
             self.launcher._capture_lifecycle = False
             fixes = self.launcher._maybe_fix(args, [])
