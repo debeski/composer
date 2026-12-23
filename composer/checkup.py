@@ -1,8 +1,10 @@
+import copy
 import json
 import os
 import re
 import stat
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,7 +15,7 @@ from .config import ConfigMixin
 from .confirmation import confirm
 from .proxy_cleanup import inspect_legacy_proxy_routes
 from .safe_files import read_stack_text
-from .secrets_manager import SecretsMixin
+from .secrets_manager import PLAINTEXT_ENV_CANDIDATES, SecretsMixin
 from . import (
     agent_installer,
     agent_temp,
@@ -87,6 +89,23 @@ PREDATES_PIN_RECOVERY = (
     "release, rewrites the lock and the block, and recreates the pair. "
     "Stay on beta until Composer 1.11.0 stable is published. See docs/updates.md, 'Releases before signing'."
 )
+
+
+#: Seconds after which a temporary file beside a stack file is no running operation's.
+LEFTOVER_AGE = 600
+
+
+def _stopped(exc: OSError) -> Dict[str, Any]:
+    """The finding for a fix the filesystem stopped: a full disk, a folder Composer cannot write."""
+    if isinstance(exc, safe_files.NotUtf8Error):
+        return _result(FAIL, "check-fix", f"The fix stopped: {exc}", fix="Save that file as UTF-8, then run it again.")
+    where = f" ({exc.filename})" if exc.filename else ""
+    return _result(
+        FAIL, "check-fix",
+        f"The fix stopped: {exc.strerror or exc}{where}. A file it had not finished is as it was, and nothing was restarted.",
+        fix="Free some disk space, or make the project folder and .xclude/ writable for the user that runs ./start.sh, "
+        "then run './start.sh check --fix' again.",
+    )
 
 
 def _proxy_complaint(text: str) -> str:
@@ -3052,9 +3071,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return self._collect_checkup(args)
         try:
             with check_lock.hold(".") as interrupted:
+                leftovers = self._clear_leftovers(everything=bool(interrupted))
                 results, fixed = self._collect_checkup(args)
         except check_lock.CheckFixLockError as exc:
             return [_result(FAIL, "check-fix", str(exc))], []
+        except OSError as exc:
+            reading = copy.copy(args)
+            reading.fix = reading.beta = reading.stable = False
+            return self._collect_checkup(reading)[0], [_stopped(exc)]
+        fixed[:0] = leftovers
         if interrupted:
             fixed.insert(0, _result(
                 WARN,
@@ -3064,6 +3089,35 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "the originals of what each fix changed are under .xclude/composer-check/.",
             ))
         return results, fixed
+
+    @staticmethod
+    def _clear_leftovers(everything: bool) -> List[Dict[str, Any]]:
+        """Remove the temporary copies a killed run left beside the stack files; one can hold the secrets.
+
+        A start may be writing one now, so only old ones go unless the last run is known to have died.
+        """
+        removed, kept = [], []
+        for folder in (".", ".proxy", ".proxy/sites", ".nginx", *sorted({str(Path(name).parent) for name in PLAINTEXT_ENV_CANDIDATES} - {"."})):
+            for path in sorted(Path(folder).glob(".*.composer-*.tmp")):
+                try:
+                    status = path.lstat()
+                    if not stat.S_ISREG(status.st_mode) or (not everything and time.time() - status.st_mtime < LEFTOVER_AGE):
+                        continue
+                    path.unlink()
+                    removed.append(str(path))
+                except OSError:
+                    kept.append(str(path))
+        results = []
+        if removed:
+            results.append(_result(
+                OK, "fix:leftover-files", f"Removed {', '.join(removed)}, which a stopped run left behind.",
+            ))
+        if kept:
+            results.append(_result(
+                WARN, "fix:leftover-files", f"{', '.join(kept)}: left by a stopped run, may hold secrets, and cannot be removed.",
+                fix="Delete them by hand.", manual=f"delete {', '.join(kept)}",
+            ))
+        return results
 
     def _collect_checkup(self, args) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         self.compose_file = args.file
@@ -3336,7 +3390,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 return 2
             results, fixed = file_check.inspect(args.files, args.dlux), []
         else:
-            results, fixed = self.collect_checkup(args)
+            try:
+                results, fixed = self.collect_checkup(args)
+            except OSError as exc:
+                where = f" ({exc.filename})" if exc.filename else ""
+                results, fixed = [_result(FAIL, "check", f"The check could not finish: {exc.strerror or exc}{where}.")], []
 
         if args.json:
             import json
@@ -3893,6 +3951,15 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         fixes = plan["fixes"]
         if plan["refused"] or not plan["pending"]:
             return fixes
+        try:
+            return self._apply_fixes(args, results, plan)
+        except OSError as exc:
+            # Nothing is recreated on files a stopped run left halfway through its list.
+            self._fix_confirmed = False
+            return [*fixes, _stopped(exc)]
+
+    def _apply_fixes(self, args, results: List[Dict[str, Any]], plan: Dict[str, Any]) -> List[Dict[str, Any]]:
+        fixes = plan["fixes"]
         legacy = plan["legacy"]
         needs_hardening = plan["needs_hardening"]
         needs_agent_block_migration = plan["needs_agent_block_migration"]

@@ -5,13 +5,16 @@ An old Decrees stack went from stack schema 3 and DjangoLux 1.15.1 to schema 5 a
 (``pkg-django-lux/main/.xclude/validation/staging-migration-breakit-2026-11-25/FINDINGS.md``).
 """
 
+import contextlib
 import errno
+import io
 import json
 import os
 import shutil
 import socket
 import stat
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -521,6 +524,71 @@ class CheckFixLockTests(_Project):
             _results, fixed = launcher.collect_checkup(SimpleNamespace(fix=True))
         self.assertEqual(fixed[0]["name"], "check-fix")
         self.assertIn("pid 4242", fixed[0]["message"])
+
+
+class StoppedFixTests(_Project):
+    """C-19, C-20: what a killed run leaves behind, and a disk that takes no more."""
+
+    def arguments(self, **changes):
+        return SimpleNamespace(fix=True, files=None, json=True, beta=False, stable=False, **changes)
+
+    def leftover(self, name, age):
+        path = self.write(name, "DLUX_KEY=fake\n")
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    def test_old_copies_are_removed_and_a_running_start_s_is_not(self):
+        old = self.leftover(".secrets/..env.composer-ab12.tmp", 3600)
+        proxy = self.leftover(".proxy/.Caddyfile.composer-check-ab12.tmp", 3600)
+        new = self.leftover(".compose.yml.composer-ab12.tmp", 5)
+        other = self.leftover(".notes.tmp", 3600)
+        launcher = DockerComposeLauncher()
+        with _in(self.root), patch.object(launcher, "_collect_checkup", return_value=([], [])):
+            fixed = launcher.collect_checkup(self.arguments())[1]
+            self.assertEqual([old.exists(), proxy.exists(), new.exists(), other.exists()], [False, False, True, True])
+            self.assertEqual([entry["name"] for entry in fixed], ["fix:leftover-files"])
+            self.assertIn(".secrets/..env.composer-ab12.tmp", fixed[0]["message"])
+            (self.root / check_lock.LOCK_PATH).write_text(json.dumps({"pid": 4242, "host": "abc", "started": 1.0}))
+            launcher.collect_checkup(self.arguments())
+        self.assertFalse(new.exists(), "the run before this one was killed")
+
+    def run_json(self, launcher):
+        out = io.StringIO()
+        with _in(self.root), contextlib.redirect_stdout(out):
+            code = launcher.run_checkup(self.arguments())
+        return code, json.loads(out.getvalue())
+
+    def test_a_full_disk_is_a_finding_and_the_report_is_still_json(self):
+        launcher = DockerComposeLauncher()
+        full = OSError(errno.ENOSPC, "No space left on device", ".xclude/x")
+
+        def collect(args):
+            if args.fix:
+                raise full
+            return [{"level": OK, "name": "docker", "message": "", "fix": ""}], []
+
+        with patch.object(launcher, "_collect_checkup", side_effect=collect):
+            code, report = self.run_json(launcher)
+        self.assertEqual((code, report["results"][0]["name"]), (1, "docker"))
+        self.assertIn("No space left on device (.xclude/x)", report["fixes"][0]["message"])
+        with patch.object(launcher, "_collect_checkup", side_effect=full):
+            code, report = self.run_json(launcher)
+        self.assertEqual((code, report["results"][0]["level"]), (1, FAIL))
+
+    def test_a_repair_the_disk_stops_keeps_what_was_done_and_restarts_nothing(self):
+        launcher = DockerComposeLauncher()
+        launcher._fix_confirmed = True
+        done = {"level": OK, "name": "fix:one", "message": ""}
+
+        def apply(_args, _results, plan):
+            plan["fixes"].append(done)
+            raise PermissionError(errno.EACCES, "Permission denied", ".xclude")
+
+        plan = {"fixes": [], "refused": False, "pending": True}
+        with patch.object(launcher, "_fix_plan", return_value=plan), patch.object(launcher, "_apply_fixes", side_effect=apply):
+            fixes = launcher._maybe_fix(self.arguments(), [])
+        self.assertEqual([entry["name"] for entry in fixes], ["fix:one", "check-fix"])
+        self.assertFalse(launcher._fix_confirmed)
 
 
 # --- #12 a missing secrets file ---------------------------------------------------
