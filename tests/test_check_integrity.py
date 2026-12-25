@@ -733,7 +733,7 @@ class SteppingStoneTests(_Project):
 
     def _find(self, running, image=None, **kwargs):
         with self._index(image):
-            return dlux_upgrade_path.stepping_stone(running, **kwargs)
+            return dlux_upgrade_path.stone_search.stepping_stone(running, **kwargs)
 
     def test_the_newest_release_this_stack_takes_inline(self):
         self.assertEqual(self._find("1.15.1", below="1.16.5"), "1.15.5")
@@ -788,7 +788,7 @@ class SteppingStoneTests(_Project):
         )
         message = ("DjangoLux 1.16.5 needs stack schema 5 (this stack is on 3): run "
                    "'./start.sh check --fix' with Composer 1.10 or later, first.")
-        with patch("composer.dlux_upgrade_path.stepping_stone", return_value="1.15.5") as stone:
+        with patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value="1.15.5") as stone:
             text = stack_schema_way_out(message, runtime, channel="stable")
         self.assertTrue(text.startswith("DjangoLux 1.16.5 needs stack schema 5 (this stack is on 3)."))
         self.assertIn("--version 1.15.5", text)
@@ -804,7 +804,7 @@ class SteppingStoneTests(_Project):
             patch("composer.checkup.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 1)),
             patch.object(launcher, "_baked_dlux_release", return_value="1.15.1"),
-            patch("composer.dlux_upgrade_path.stepping_stone", return_value="1.15.5"),
+            patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value="1.15.5"),
         ):
             result = launcher._check_media_privacy()
         self.assertEqual(result["level"], FAIL)

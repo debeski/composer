@@ -791,7 +791,7 @@ class OldProxyFolderTests(unittest.TestCase):
             for self.running, stone, first in (("1.16.2", None, "'check --fix' cannot"), ("1.4.8", "1.15.5", "dlux update --version 1.15.5' first"),
                                                ("1.4.8", None, "Put the project image on DjangoLux 1.15.3 or later first")):
                 with self.subTest(why=why, running=self.running, stone=stone), \
-                        patch("composer.dlux_upgrade_path.stepping_stone", return_value=stone):
+                        patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value=stone):
                     advice = stack_schema_way_out(message, runtime, channel="stable")
                     self.assertIn(why, advice)
                     self.assertIn(first, advice)
@@ -799,7 +799,7 @@ class OldProxyFolderTests(unittest.TestCase):
         self.new_folder()
         self.compose("- ./.proxy/Caddyfile:/etc/caddy/Caddyfile:ro")
         self.running = "1.16.2"
-        with patch("composer.dlux_upgrade_path.stepping_stone", return_value=None):
+        with patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value=None):
             self.assertIn("(it brings this stack to schema 5)", stack_schema_way_out(message, runtime, channel="stable"))
             self.write_compose("services:\n  nginx:\n    volumes: [./.nginx/default.conf.template:/etc/nginx/templates/x]\n", "compose.prod.yml")
             self.assertIn("has to be replaced by hand",
