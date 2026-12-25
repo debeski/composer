@@ -422,13 +422,15 @@ class ServingHeaderTests(unittest.TestCase):
                       "\t\t\t\tfile_server\n", hardened)
 
     def test_the_snippet_goes_above_an_address_written_over_several_lines(self):
-        for address in ("a.example.com,\nb.example.com {", "a.example.com, www.example.com,\n\tb.example.com,\nc.example.com {"):
+        for address in ("a.example.com,\nb.example.com {", "a.example.com, www.example.com,\n\tb.example.com,\nc.example.com {",
+                        "a.example.com,\n# other\nb.example.com {", "a.example.com, # first\nb.example.com {",
+                        "a.example.com,\n\nb.example.com {"):
             with self.subTest(address=address):
                 source = SCHEMA_4_CADDY.replace("{$CADDY_SITE_ADDRESS::80} {", address)
                 hardened = media.harden(source, "caddy")
                 self.assertIn(media.caddy_media_snippet() + "\n" + address + "\n", hardened)
                 sites = [entry.words for entry in proxy_syntax.caddy(hardened) if not entry.parents and entry.words]
-                self.assertEqual(sites, [(f"({media.CADDY_SNIPPET})",), tuple(address.split()[:-1])])
+                self.assertEqual(sites, [(f"({media.CADDY_SNIPPET})",), tuple(re.sub("#.*", "", address).split()[:-1])])
 
     def test_nginx_gets_the_maps_and_headers_in_every_media_location(self):
         hardened = media.harden(SCHEMA_4_NGINX, "nginx")
