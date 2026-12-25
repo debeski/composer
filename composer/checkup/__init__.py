@@ -18,12 +18,14 @@ from .docker_authority import DockerAuthorityMixin
 from .findings import FAIL, OK, WARN
 from .fix_plan import FixPlanMixin
 from .launch_wrappers import LaunchWrappersMixin
+from .layout_repairs import LayoutRepairsMixin
 from .leftover_services import LeftoverServicesMixin
 from .lifecycle_forecast import LifecycleForecastMixin
 from .mail_relay import MailRelayMixin
 from .operator_answers import OperatorAnswersMixin
 from .passwords import PasswordsMixin
 from .proxy_files import _proxy_complaint, ProxyFilesMixin
+from .proxy_repairs import ProxyRepairsMixin
 from .published_page import PublishedPageMixin
 from .recheck import RecheckMixin
 from .recreation import RecreationMixin
@@ -32,7 +34,10 @@ from .registry_access import RegistryAccessMixin
 from .resident_pair import ResidentPairMixin
 from .running_services import RunningServicesMixin
 from .scaffold_drift import ScaffoldDriftMixin
+from .schema_repairs import SchemaRepairsMixin
 from .secrets_access import SecretsAccessMixin
+from .server_repairs import ServerRepairsMixin
+from .setting_repairs import SettingRepairsMixin
 from .shared_environment import SharedEnvironmentMixin
 from .stack_file_state import StackFileStateMixin
 from .stored_files import StoredFilesMixin
@@ -73,6 +78,11 @@ class CheckupMixin(
     LifecycleForecastMixin,
     FixPlanMixin,
     OperatorAnswersMixin,
+    ServerRepairsMixin,
+    ProxyRepairsMixin,
+    SettingRepairsMixin,
+    LayoutRepairsMixin,
+    SchemaRepairsMixin,
     ApplyFixesMixin,
     RecheckMixin,
     CheckRunMixin,
