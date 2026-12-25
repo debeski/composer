@@ -150,12 +150,13 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
 6. **Re-check.** After a repair the services are discovered again. `app-permissions`
    (deep) and `redis-persistence` are always checked again. After a run that applied
    repairs, every check a repair can change is checked again, whatever it reported
-   before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
+   before: `resident-commands`, `docker-proxy`, `stored-files`, `send-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `https`, `admin-pass`, `admin-pass-default`, `scaffold-drift`,
+   `stack-file-owner`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
    `topology`, `compose-config`, `celery`, `maintenance-page`, `dlux-updater-executor`, the `wrapper:` findings and
-   `pending-recreate`. A run that applied nothing checks again only the first nine of
+   `pending-recreate`. A run that applied nothing checks again only the first ten of
    those that failed. The new results replace the old, and a
    finding whose service the run removed (`docker-socket-proxy`, `celery`), or an
    `admin-pass-default` or deploy-folder `scaffold-drift` the run repaired, leaves the report, as from a fresh `check`,
@@ -617,7 +618,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   empty directory in its place and the proxy does not start on the next deploy; or the
   proxy rejects the file (a truncated Caddyfile, for example), quoting its words and
   naming the file at fault, also when it is one in `.proxy/sites/`. That folder itself may
-  be missing: git keeps no empty folder, and an empty one is what Docker then creates.
+  be missing: git keeps no empty folder, and an empty one is what Docker then creates. Docker
+  creates it as root, so to add a site there as the deploy user, create the folder before the
+  first start, or give it back with `sudo chown`.
 - **Fix:** put the file back (originals Composer replaced are under
   `.xclude/composer-check/`; a fresh `python -m dlux startproject` has the generated
   one), then `./start.sh restart caddy` (or `nginx`).
