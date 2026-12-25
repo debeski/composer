@@ -121,10 +121,14 @@ try:
 except Exception:
     pass
 manifests = {}
-try:
-    for release in sorted((root / "releases").iterdir()):
-        name = release.name
-        if "/" in name or name.startswith("."):
+# An update that was rolled back by itself is moved to failed/, and its migrations stay in the database.
+for folder in ("releases", "failed"):
+    try:
+        found = sorted((root / folder).iterdir())
+    except Exception:
+        continue
+    for release in found:
+        if release.name.startswith("."):
             continue
         try:
             manifest = json.loads((release / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
@@ -132,12 +136,10 @@ try:
             continue
         if isinstance(manifest, dict):
             compatible = (manifest.get("migrations") or {}).get("rollback_compatible")
-            manifests[name] = {
-                "version": str(manifest.get("version") or name),
+            manifests[folder + "/" + release.name] = {
+                "version": str(manifest.get("version") or release.name),
                 "rollback_compatible": compatible if isinstance(compatible, bool) else None,
             }
-except Exception:
-    pass
 if manifests:
     out["manifests"] = manifests
 print(json.dumps(out))
@@ -933,8 +935,8 @@ class DowngradeGuardMixin:
                           unknown: List[Tuple[str, str]]) -> List[Dict[str, object]]:
         """Every DjangoLux release Composer can read for the rollback rule.
 
-        The releases on the runtime volume (their manifests; their migrations
-        too when ``unknown`` needs them), and the images this deployment ran:
+        The releases on the runtime volume, failed updates included (their manifests; their
+        migrations too when ``unknown`` needs them), and the images this deployment ran:
         the records' images and the app containers' images, when they are local.
         """
         releases: List[Dict[str, object]] = []
@@ -944,9 +946,9 @@ class DowngradeGuardMixin:
         if unknown and manifests and volume:
             from .dlux_runtime_access import self_image
 
-            roots = tuple(f"{RUNTIME_ROOT}/releases/{name}" for name in manifests)
+            roots = tuple(f"{RUNTIME_ROOT}/{name}" for name in manifests)
             for group in self.scan_migrations(self_image(self.run_command), roots, volume, only=True) or []:
-                listed[group["root"].rsplit("/", 1)[-1]] = group["known"]
+                listed["/".join(group["root"].rsplit("/", 2)[-2:])] = group["known"]
         for name, entry in manifests.items():
             releases.append({**entry, "known": listed.get(name) if unknown else None})
         candidates: List[str] = []
