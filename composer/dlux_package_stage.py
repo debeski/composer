@@ -78,6 +78,10 @@ def stage_release(runtime_root, target_version="", *, source=release_source) -> 
     channel, _policy_error = dlux_channel.read_policy(runtime.state_dir)
     extra = {}
     if not target_version:
+        # As `dlux check` and `dlux update` do; the executor would refuse one.
+        quarantined = runtime.quarantined_versions()
+        if quarantined:
+            extra["exclude"] = quarantined
         try:
             running = runtime.read_active().get("version")
         except DluxRuntimeError:

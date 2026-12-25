@@ -170,6 +170,15 @@ class StageReleaseTests(unittest.TestCase):
             stage_release(self.runtime.root, source=source)
             self.assertNotIn("installed", describe.call_args.kwargs)
 
+    def test_an_unpinned_request_skips_a_quarantined_release(self):
+        (self.runtime.failed / "1.8.8").mkdir(parents=True)
+        source = self._source()
+        with patch.object(source, "describe", wraps=source.describe) as describe:
+            stage_release(self.runtime.root, source=source)
+            self.assertEqual(describe.call_args.kwargs.get("exclude"), ["1.8.8"])
+            stage_release(self.runtime.root, "1.8.7", source=source)
+            self.assertNotIn("exclude", describe.call_args.kwargs, "a pin is judged by the update")
+
     def test_a_missing_runtime_volume_is_a_staging_error(self):
         with self.assertRaises(StagingError):
             stage_release(Path(self._tmp.name) / "absent", source=self._source())
