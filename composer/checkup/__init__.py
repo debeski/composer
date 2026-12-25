@@ -13,6 +13,7 @@ from .composer_channel import ComposerChannelMixin
 from .composer_switch import ComposerSwitchMixin
 from .container_states import ContainerStatesMixin
 from .deployment_environment import DeploymentEnvironmentMixin
+from .diagnosis import DiagnosisMixin
 from .dlux_release import DluxReleaseMixin
 from .docker_authority import DockerAuthorityMixin
 from .findings import FAIL, OK, WARN
@@ -29,7 +30,6 @@ from .proxy_files import _proxy_complaint, ProxyFilesMixin
 from .proxy_plan import ProxyPlanMixin
 from .proxy_repairs import ProxyRepairsMixin
 from .published_page import PublishedPageMixin
-from .recheck import RecheckMixin
 from .recreation import RecreationMixin
 from .redis_data import RedisDataMixin
 from .registry_access import RegistryAccessMixin
@@ -90,7 +90,7 @@ class CheckupMixin(
     LayoutRepairsMixin,
     SchemaRepairsMixin,
     ApplyFixesMixin,
-    RecheckMixin,
+    DiagnosisMixin,
     CheckRunMixin,
     ConfigMixin,
     SecretsMixin,

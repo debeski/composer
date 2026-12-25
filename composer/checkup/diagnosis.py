@@ -1,12 +1,103 @@
-"""Reads the findings again after the repairs, so the report says what stands now."""
+"""Every finding of `check`, in the order of the report, and which of them are read again after a repair. A new check goes into both lists."""
 
 from typing import Any, Dict, List
 
 from .findings import FAIL
 
 
-class RecheckMixin:
-    """The second reading after check --fix."""
+class DiagnosisMixin:
+    def _diagnose(self, args) -> List[Dict[str, Any]]:
+        """All findings, in order. The order is more than the report's: the repair plan reads what some checks
+        leave on ``self``, and what needs the services waits until ``_check_compose_parses`` has found them.
+        A check that has nothing to say answers None and is left out.
+        """
+        results = [finding for finding in self._project_findings() if finding is not None]
+        if self.services:
+            for group in (
+                self._topology_findings(), self._proxy_findings(), self._setting_findings(),
+                self._app_findings(args), self._running_findings(args),
+            ):
+                results.extend(finding for finding in group if finding is not None)
+        return results
+
+    def _project_findings(self) -> List[Any]:
+        """Docker, the project's own files, and the Composer release they name."""
+        return [
+            *self._check_docker(),
+            self._check_compose_files(),
+            self._check_file_encoding(),
+            self._check_compose_parses(),
+            self._check_project_name(),
+            self._check_secrets(),
+            self._check_secret_quotes(),
+            *self._check_wrappers(),
+            self._check_stack_owners(),
+            self._check_composer_channel(),
+        ]
+
+    def _topology_findings(self) -> List[Any]:
+        """Which services there are, who may reach Docker, and what an older stack left behind."""
+        return [
+            self._check_required_vars(),
+            self._check_topology(),
+            self._check_resident_commands(),
+            self._check_docker_proxy(),
+            self._check_removed_services(),
+            self._check_orphan_containers(),
+            self._check_agent_temp(),
+            self._check_dlux_updater_executor(),
+        ]
+
+    def _proxy_findings(self) -> List[Any]:
+        """What visitors reach, and the schema and line endings of the files that say so."""
+        return [
+            self._check_proxy_routes(),
+            self._check_stack_schema(),
+            self._check_line_endings(),
+            self._check_proxy_config(),
+            self._check_maintenance_page(),
+            self._check_media_privacy(),
+            self._check_send_files(),
+            self._check_fetch_metadata(),
+            self._check_https(),
+            self._check_front_proxy(),
+        ]
+
+    def _setting_findings(self) -> List[Any]:
+        """The values the secrets file brings, and whether they reach the services that need them."""
+        return [
+            self._check_relay_env(),
+            self._check_relay_version(),
+            self._check_registry_login(),
+            self._check_update_policy(),
+            self._check_dlux_key(),
+            self._check_signin_env(),
+            self._check_admin_pass(),
+            self._check_admin_pass_default(),
+            self._check_postgres_password(),
+            self._check_redis_persistence(),
+        ]
+
+    def _app_findings(self, args) -> List[Any]:
+        """The app image: its access to the data, its DjangoLux and Django, and the services that run it."""
+        return [
+            self._check_app_permissions(deep=bool(args.deep or args.fix)),
+            self._check_task_worker(),
+            self._check_image_floor(),
+            self._check_django_advisories(),
+            self._check_scaffold_drift(),
+            self._check_celery(),
+        ]
+
+    def _running_findings(self, args) -> List[Any]:
+        """The containers as they run now, and with --deep what the app says of itself."""
+        return [
+            self._check_service_states(),
+            self._check_redis_aof(),
+            self._check_pending_recreate(),
+            self._check_versions(),
+            self._run_deep(args.deep_service, args.deep_command) if args.deep else None,
+        ]
 
     def _recheck_after_fix(self, results: List[Dict[str, Any]]) -> None:
         """Report, in place, what the repairs changed as it now stands.

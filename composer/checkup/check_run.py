@@ -103,6 +103,23 @@ class CheckRunMixin:
             ))
         return results
 
+    @staticmethod
+    def _note_stack_files_owner(results: List[Dict[str, Any]]) -> str:
+        """Add the stack-files finding, when there is one; who owns the files."""
+        owner, problem = stack_files.read(".")
+        if problem:
+            results.append(_result(
+                WARN, "stack-files", f"{problem}.",
+                fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
+                manual=f"correct {stack_files.FILENAME}",
+            ))
+        elif owner == stack_files.REPOSITORY:
+            results.append(_result(
+                OK, "stack-files",
+                f"The repository owns the stack files ({stack_files.FILENAME}): 'check --fix' repairs the server only.",
+            ))
+        return owner
+
     def _collect_checkup(self, args) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         self.compose_file = args.file
         self.dev_mode = args.dev
@@ -130,121 +147,10 @@ class CheckRunMixin:
         if requested:
             switched = self._switch_channel(args, requested)
 
-        results: List[Dict[str, Any]] = []
-        results.extend(self._check_docker())
-        results.append(self._check_compose_files())
-        encoding = self._check_file_encoding()
-        if encoding is not None:
-            results.append(encoding)
-        results.append(self._check_compose_parses())
-        project_name = self._check_project_name()
-        if project_name is not None:
-            results.append(project_name)
-        results.append(self._check_secrets())
-        quotes = self._check_secret_quotes()
-        if quotes is not None:
-            results.append(quotes)
-        results.extend(self._check_wrappers())
-        owners = self._check_stack_owners()
-        if owners is not None:
-            results.append(owners)
-        results.append(self._check_composer_channel())
-        if self.services:
-            results.append(self._check_required_vars())
-            results.append(self._check_topology())
-            resident = self._check_resident_commands()
-            if resident is not None:
-                results.append(resident)
-            proxy = self._check_docker_proxy()
-            if proxy is not None:
-                results.append(proxy)
-            results.append(self._check_removed_services())
-            orphans = self._check_orphan_containers()
-            if orphans is not None:
-                results.append(orphans)
-            leftovers = self._check_agent_temp()
-            if leftovers is not None:
-                results.append(leftovers)
-            results.append(self._check_dlux_updater_executor())
-            results.append(self._check_proxy_routes())
-            results.append(self._check_stack_schema())
-            endings = self._check_line_endings()
-            if endings is not None:
-                results.append(endings)
-            proxy_files = self._check_proxy_config()
-            if proxy_files is not None:
-                results.append(proxy_files)
-            results.append(self._check_maintenance_page())
-            results.append(self._check_media_privacy())
-            sending = self._check_send_files()
-            if sending is not None:
-                results.append(sending)
-            results.append(self._check_fetch_metadata())
-            https = self._check_https()
-            if https is not None:
-                results.append(https)
-            results.append(self._check_front_proxy())
-            results.append(self._check_relay_env())
-            relay_version = self._check_relay_version()
-            if relay_version is not None:
-                results.append(relay_version)
-            registry_check = self._check_registry_login()
-            if registry_check is not None:
-                results.append(registry_check)
-            results.append(self._check_update_policy())
-            for credential in (
-                self._check_dlux_key(), self._check_signin_env(),
-                self._check_admin_pass(), self._check_admin_pass_default(), self._check_postgres_password()
-            ):
-                if credential is not None:
-                    results.append(credential)
-            redis = self._check_redis_persistence()
-            if redis is not None:
-                results.append(redis)
-            permissions = self._check_app_permissions(deep=bool(args.deep or args.fix))
-            if permissions is not None:
-                results.append(permissions)
-            worker = self._check_task_worker()
-            if worker is not None:
-                results.append(worker)
-            floor = self._check_image_floor()
-            if floor is not None:
-                results.append(floor)
-            django = self._check_django_advisories()
-            if django is not None:
-                results.append(django)
-            drift = self._check_scaffold_drift()
-            if drift is not None:
-                results.append(drift)
-            celery = self._check_celery()
-            if celery is not None:
-                results.append(celery)
-            states = self._check_service_states()
-            if states is not None:
-                results.append(states)
-            corrupt = self._check_redis_aof()
-            if corrupt is not None:
-                results.append(corrupt)
-            pending = self._check_pending_recreate()
-            if pending is not None:
-                results.append(pending)
-            results.append(self._check_versions())
-            if args.deep:
-                results.append(self._run_deep(args.deep_service, args.deep_command))
+        results = self._diagnose(args)
 
         before = {result.get("name"): result.get("level") for result in results}
-        owner, problem = stack_files.read(".")
-        if problem:
-            results.append(_result(
-                WARN, "stack-files", f"{problem}.",
-                fix=f"Write one word in {stack_files.FILENAME}, or remove the file.",
-                manual=f"correct {stack_files.FILENAME}",
-            ))
-        elif owner == stack_files.REPOSITORY:
-            results.append(_result(
-                OK, "stack-files",
-                f"The repository owns the stack files ({stack_files.FILENAME}): 'check --fix' repairs the server only.",
-            ))
+        owner = self._note_stack_files_owner(results)
         # The secrets come with the deploy too, so no answer is asked for where it could not last.
         if args.fix and owner != stack_files.REPOSITORY and guidance.interactive(args, resident=self._resident_apply(args)):
             self._ask_operator_questions(results)
