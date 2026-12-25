@@ -90,9 +90,9 @@ def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
     ``body`` starts with the ``command:`` line. Compose files write it as a flow
     list (``["redis-server", "--appendonly", "yes"]``, on one or more lines), a
     block list (``- redis-server`` items), a plain string (on one or more
-    lines) or a quoted one; anything else (block scalars, anchors, nested values)
-    raises ``ValueError``. Every item comes back as a string, as YAML's base loader
-    reads it.
+    lines) or a quoted one; anything else (block scalars, anchors, nested values, a
+    comment inside a flow list) raises ``ValueError``. Every item comes back as a
+    string, as YAML's base loader reads it.
     """
     after_key = body[0].split("command:", 1)[1].strip()
     if after_key.startswith(("|", ">", "&", "*", "!")):
@@ -109,6 +109,8 @@ def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
             else:
                 match = re.match(r"([^,\]]*)", text)
                 value, text = match.group(1).strip(), text[match.end():]
+                if _strip_comment(value) != value:
+                    raise ValueError("a comment inside it")
                 if not value:
                     raise ValueError("an empty item in the flow list")
             items.append(value)

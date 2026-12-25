@@ -61,11 +61,12 @@ class SettingPlanMixin:
             except (OSError, ValueError, StackCleanupError) as exc:
                 redis_plan = {"files": [], "note": f"Cannot plan the redis command rewrite: {exc}"}
             redis_files, redis_aof = redis_plan["files"], bool(redis_plan.get("aof"))
-            if not redis_files and redis_plan["note"]:
-                fixes.append(_result(WARN, "redis-persistence", redis_plan["note"]))
-            elif not redis_files and any(
+            wanted = any(
                 result.get("name") == "redis-persistence" and result.get("level") == WARN for result in results
-            ):
+            )
+            if wanted and not redis_files and redis_plan["note"]:
+                fixes.append(_result(WARN, "redis-persistence", redis_plan["note"]))
+            elif wanted and not redis_files:
                 fixes.append(_result(
                     WARN, "redis-persistence",
                     "Composer cannot rewrite this redis service's command: it edits a block-style service whose "

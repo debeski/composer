@@ -894,10 +894,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   the append-only file half-written, and Redis then refuses to start and restarts in
   a loop ([`redis-aof-corrupt`](#redis-aof-corrupt)).
 - **Fix:** `check --fix`; at a terminal it asks first, and `n` keeps the append-only
-  file. A command Composer cannot read (a YAML alias, a comment inside it) or a
-  `redis` service written in flow style is a `redis-persistence` WARN under the fixes,
-  and the summary names the edit by hand: `--appendonly no --save 60 1
-  --stop-writes-on-bgsave-error no`, other flags kept.
+  file. When the finding is a WARN but Composer cannot read the command (a YAML alias, a
+  comment inside it) or the `redis` service is written in flow style, the fixes hold a
+  `redis-persistence` WARN too and the summary names the edit by hand:
+  `--appendonly no --save 60 1 --stop-writes-on-bgsave-error no`, other flags kept.
 - **`--fix`:** rewrites the `redis` command in the Compose file that sets it, in that
   file's own style (flow list, block list or string; one written over several lines
   comes back on one): `--appendonly no`, then

@@ -78,7 +78,9 @@ def _redis_repairs(launcher, results=None):
     except Exception as exc:
         return entries + [{"name": "redis-persistence", "files": [], "diff": "",
                            "note": redact_text(str(exc))[:MAX_MESSAGE_CHARS]}]
-    if outcome["files"] or outcome["note"]:
+    wanted = any(isinstance(r, dict) and r.get("name") == "redis-persistence" and r.get("level") == "warn"
+                 for r in results or [])
+    if outcome["files"] or (wanted and outcome["note"]):
         entries.append({
             "name": "redis-persistence",
             "files": outcome["files"],

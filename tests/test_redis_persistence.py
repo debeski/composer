@@ -135,6 +135,22 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"][2], "no")
         self.assertIn("      - --appendonly\n", updated)
 
+    def test_a_comment_inside_a_flow_list_is_left_for_a_hand_edit(self):
+        for command in (
+            '["redis-server", "--appendonly", "yes",  # keep the queue\n      "--maxmemory", "500mb"]',
+            '["redis-server",  # main\n      "--appendonly", "yes"]',
+            '[redis-server, --appendonly, "yes", --maxmemory  # a cap\n      , 500mb]',
+        ):
+            with self.subTest(command):
+                updated, notes = self._plan(_compose(f"    command: {command}\n"))
+                self.assertIsNone(updated)
+                self.assertEqual(notes, ["compose.yml: Composer cannot read the redis command (a comment inside it)."])
+
+    def test_a_hash_that_is_no_comment_stays_in_a_flow_list(self):
+        updated, notes = self._plan(_compose('    command: [redis-server, --appendonly, "yes", --user, a#b, "# c"]  # note\n'))
+        self.assertEqual(notes, [])
+        self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"][-3:], ["--user", "a#b", "# c"])
+
     def test_a_stack_on_snapshots_is_left_alone(self):
         updated, notes = self._plan(_compose(NEW_LINE))
 
@@ -405,6 +421,27 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(entries[1]["files"], ["compose.yml"])
         self.assertIn('+    command: ["redis-server", "--appendonly", "no", "--save", "60", "1"', entries[1]["diff"])
         self.assertIn("aof-archive", entries[0]["note"])
+
+    def test_a_command_it_cannot_read_is_named_only_when_it_needs_the_switch(self):
+        from composer.ops import _redis_repairs
+
+        unread = '    command: ["redis-server", "--appendonly", "{}", "--save", "60", "1",  # each minute\n      "--maxmemory", "500mb"]\n'
+        launcher = DockerComposeLauncher()
+        launcher.services = ["redis"]
+        launcher.active_compose_files = ["compose.yml"]
+        with TemporaryDirectory() as root:
+            previous = os.getcwd()
+            os.chdir(root)
+            self.addCleanup(os.chdir, previous)
+            for value, level, wanted in (("no", OK, []), ("yes", WARN, ["redis-persistence"])):
+                with self.subTest(value):
+                    Path("compose.yml").write_text(_compose(unread.format(value)), encoding="utf-8")
+                    results = [{"level": level, "name": "redis-persistence", "message": ""}]
+                    fixes = []
+                    self.assertEqual(launcher._plan_redis(results, {}, fixes)["redis_files"], [])
+                    self.assertEqual([entry["name"] for entry in fixes], wanted)
+                    self.assertTrue(all("a comment inside it" in entry["message"] for entry in fixes))
+                    self.assertEqual([entry["name"] for entry in _redis_repairs(launcher, results)], wanted)
 
 
 
