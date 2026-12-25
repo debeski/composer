@@ -787,3 +787,66 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
             op.assert_not_called()
             ack = json.loads(Path(f"{agent.watch.package_trigger}.ack").read_text(encoding="utf-8"))
             self.assertEqual(ack["exit_code"], 1, "the request is acked, not left pending")
+
+    def test_a_request_that_cannot_be_run_is_acked_and_reported_as_failed(self):
+        for executor in (True, False):
+            for kind in ("image", "package"):
+                if executor and kind == "image":
+                    continue  # the executor runs that one
+                for operation_id in ("x", "\ud800", "a\0b"):
+                    with self.subTest(executor=executor, kind=kind, operation_id=ascii(operation_id)), \
+                         tempfile.TemporaryDirectory() as temp_dir:
+                        agent = self._agent(Path(temp_dir))
+                        agent.watch.child = ["composer-is-not-installed-here"]
+                        trigger = agent.watch.trigger if kind == "image" else agent.watch.package_trigger
+                        trigger.write_text(json.dumps({
+                            "token": "req-1", "operation_id": operation_id, "payload": {"mode": "rollback"},
+                        }), encoding="utf-8")
+                        with patch("composer.executor_client.executor_configured", return_value=executor), \
+                             patch("composer.watcher.update_requests.sys.executable", "not-installed-here"), \
+                             patch.dict(os.environ, {"COMPOSER_EXECUTOR_SOCKET": str(Path(temp_dir) / "no.sock")}):
+                            agent.process_local_update()
+
+                        ack = json.loads(Path(f"{trigger}.ack").read_text(encoding="utf-8"))
+                        self.assertEqual(ack["token"], "req-1")
+                        self.assertNotEqual(ack["exit_code"], 0)
+                        [item] = agent.store.pending_outbox()
+                        self.assertEqual(item["body"]["state"], "failed")
+
+    def test_the_executors_ack_is_reported_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text(
+                json.dumps({"token": "img-1", "exit_code": 0, "operation_id": "\ud800"}), encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+                agent.process_local_update()
+
+            self.assertEqual(agent.store.get_meta("last_reported_ack_token"), "img-1")
+            self.assertEqual(len(agent.store.pending_outbox()), 1)
+
+    def test_a_request_without_a_readable_token_is_acked_by_its_time(self):
+        for name in ("trigger", "package_trigger"):
+            with self.subTest(trigger=name), tempfile.TemporaryDirectory() as temp_dir:
+                agent = self._agent(Path(temp_dir))
+                agent.watch.child = ["composer-is-not-installed-here"]
+                trigger = getattr(agent.watch, name)
+                trigger.write_text(json.dumps({"token": "\ud800", "payload": {"mode": "rollback"}}), encoding="utf-8")
+                with patch("composer.executor_client.executor_configured", return_value=False), \
+                     patch("composer.watcher.update_requests.sys.executable", "not-installed-here"):
+                    agent.process_local_update()
+
+                ack = json.loads(Path(f"{trigger}.ack").read_text(encoding="utf-8"))
+                self.assertEqual(ack["token"], f"mtime:{trigger.stat().st_mtime_ns}")
+
+    def test_an_ack_without_a_readable_token_is_not_reported(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text(json.dumps({"token": "\ud800"}), encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+
+            self.assertEqual(agent.store.get_meta("last_reported_ack_token"), "img-0")
+            self.assertEqual(agent.store.pending_outbox(), [])

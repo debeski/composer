@@ -90,7 +90,7 @@ def run_operation(op: str, payload: Dict, operation_id: str) -> Tuple[int, str]:
     agent's legacy ``_run_child`` so the caller's reporting path is unchanged."""
     try:
         result = send_request(op, payload, operation_id=operation_id)
-    except ExecutorClientError as exc:
+    except (ExecutorClientError, proto.ProtocolError) as exc:
         # The agent has no Docker fallback in executor mode; surface a clear
         # non-zero result so the operation is reported failed, not silently lost.
         return 127, str(exc)

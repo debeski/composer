@@ -24,8 +24,7 @@ def read_trigger(trigger: Path) -> Tuple[Optional[str], dict]:
     data, info = got
     value = request_files.parse_json(data)
     value = value if isinstance(value, dict) else {}
-    token = str(value.get("token") or "").strip()
-    return token or f"mtime:{info.st_mtime_ns}", value
+    return request_files.document_token(value) or f"mtime:{info.st_mtime_ns}", value
 
 
 def _read_request_token(trigger: Path) -> Optional[str]:

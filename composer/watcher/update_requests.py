@@ -74,13 +74,16 @@ class UpdateRequestsMixin:
 
         label = f"{mode} {version}".strip()
         started = time.time()
-        print(f"⟳ dlux package update {token} — {label}", flush=True)
         run = runner or self.run_package_child
-        if mode == "apply" and not update_policy.allows(update_policy.INLINE_UPDATE):
-            exit_code = update_policy.REFUSED_EXIT
-            launch_error = update_policy.refusal(update_policy.INLINE_UPDATE)
-        else:
-            exit_code, launch_error = run(mode, version, token, operation_id)
+        try:
+            print(f"⟳ dlux package update {token} — {label}", flush=True)
+            if mode == "apply" and not update_policy.allows(update_policy.INLINE_UPDATE):
+                exit_code = update_policy.REFUSED_EXIT
+                launch_error = update_policy.refusal(update_policy.INLINE_UPDATE)
+            else:
+                exit_code, launch_error = run(mode, version, token, operation_id)
+        except Exception as exc:  # noqa: BLE001 - whatever the run does, the request is acknowledged
+            exit_code, launch_error = 1, f"Composer dlux {mode} could not run: {exc}"
         if exit_code != 0:
             fallback = launch_error or (
                 f"Composer dlux {mode} exited with status {exit_code}."
@@ -148,7 +151,7 @@ class UpdateRequestsMixin:
         else:
             try:
                 exit_code = subprocess.run(self.child, env=child_env).returncode
-            except (OSError, subprocess.SubprocessError) as exc:
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 exit_code = 127
                 launch_error = f"Composer update process could not start: {exc}"
         if exit_code != 0:

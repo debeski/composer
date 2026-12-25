@@ -2,17 +2,26 @@
 
 import uuid
 
+from .. import request_files
 from ..agent_protocol import redact_text, utc_now
 
 
 class LocalUpdatesMixin:
     """Runs, delegates or observes the updates requested through the trigger files."""
 
+    def _is_command(self, operation_id: str) -> bool:
+        """Whether the control plane sent this operation; its ids are UUIDs."""
+        try:
+            uuid.UUID(operation_id)
+        except ValueError:
+            return False
+        return bool(self.store.command_state(operation_id))
+
     def _report_local_update(self, token: str, operation_id: str, exit_code: int):
         """Report a completed image update to the control plane. Same reporting
         the legacy inline path did, factored so the executor-mode observer reuses
         it."""
-        if operation_id and self.store.command_state(operation_id):
+        if self._is_command(operation_id):
             self.store.transition(
                 operation_id,
                 "running",
@@ -41,7 +50,7 @@ class LocalUpdatesMixin:
         restart never re-reports. Seeds the marker on first sight so a
         pre-existing ack is treated as already handled."""
         ack = self.watch.read_ack()
-        token = str(ack.get("token") or "").strip()
+        token = request_files.document_token(ack)
         if not token:
             return
         last = self.store.get_meta("last_reported_ack_token")
@@ -97,7 +106,7 @@ class LocalUpdatesMixin:
         if not package:
             return
         operation_id = str(package.get("operation_id") or "").strip()
-        if operation_id and self.store.command_state(operation_id):
+        if self._is_command(operation_id):
             self.store.transition(operation_id, "running", {"phase": "dlux_package_update"})
         exit_code = self.watch.process_package(package, runner=runner)
         self._report_local_update(str(package.get("token") or ""), operation_id, exit_code)
@@ -116,7 +125,7 @@ class LocalUpdatesMixin:
         request = self.watch.pending_request()
         if request:
             operation_id = str(request.get("operation_id") or "").strip()
-            if operation_id and self.store.command_state(operation_id):
+            if self._is_command(operation_id):
                 self.store.transition(operation_id, "running", {"phase": "composer_deploy"})
             exit_code = self.watch.process(request)
             token = str(request.get("token") or "")

@@ -158,6 +158,16 @@ def read_object(path: PathLike, limit: int = MAX_REQUEST_BYTES, *, aside: bool =
     return value if isinstance(value, dict) else {}
 
 
+def document_token(document: dict) -> str:
+    """The ``token`` of a request or ack, or "" when it has none that can be written as text."""
+    token = str(document.get("token") or "").strip()
+    try:
+        token.encode("utf-8")
+    except UnicodeEncodeError:
+        return ""
+    return token
+
+
 def append_text(path: PathLike, text: str) -> bool:
     """Append ``text`` to a regular file, never through a link and never blocking.
 

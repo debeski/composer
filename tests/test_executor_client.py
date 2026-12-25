@@ -124,6 +124,11 @@ class ExecutorClientTests(unittest.TestCase):
         self.assertEqual(code, 127)
         self.assertIn("failed", detail.lower())
 
+    def test_run_operation_reports_a_request_that_does_not_validate(self):
+        code, detail = executor_client.run_operation("restart", {"service": "web", "extra": 1}, str(uuid.uuid4()))
+        self.assertEqual(code, 127)
+        self.assertIn("Unsupported payload field: extra", detail)
+
 
 class AgentDelegationTests(unittest.TestCase):
     def _command(self, action, payload):
