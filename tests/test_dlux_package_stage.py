@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer import executor_ops, executor_protocol as proto
 from composer.agent_protocol import ProtocolError
-from composer.dlux_package_stage import StagedRelease, StagingError, stage_release
+from composer.dlux_package_stage import StagedRelease, StagingError, prune_downloads, stage_release
 from composer.dlux_release_source import ReleaseSourceError
 from composer.dlux_runtime import DluxRuntime
 
@@ -162,6 +162,16 @@ class StageReleaseTests(unittest.TestCase):
     def test_a_missing_runtime_volume_is_a_staging_error(self):
         with self.assertRaises(StagingError):
             stage_release(Path(self._tmp.name) / "absent", source=self._source())
+
+
+class PruneDownloadsTests(unittest.TestCase):
+    def test_a_link_to_nowhere_does_not_stop_it(self):
+        with TemporaryDirectory() as tmp:
+            runtime = DluxRuntime(tmp)
+            runtime.downloads.mkdir()
+            (runtime.downloads / "lost.whl").symlink_to("nowhere")
+            (runtime.downloads / "new.whl").touch()
+            self.assertEqual(prune_downloads(runtime, "new.whl", keep=0), ["lost.whl"])
 
 
 class PackageOpProtocolTests(unittest.TestCase):

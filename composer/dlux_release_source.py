@@ -16,6 +16,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -27,7 +29,7 @@ import urllib.request
 import zipfile
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import quote, urlparse
 
@@ -35,6 +37,7 @@ from . import dlux_channel, safe_files, stack_schema
 from .agent_protocol import redact_text
 from .version import read_composer_version
 from .versions import at_least, try_parse
+from .volume_files import make_folders, new_file, open_folder
 
 # Mirrored from dlux/updater/manifest.py — keep in step.
 PYPI_SIMPLE_URL = "https://pypi.org/simple/django-lux/"
@@ -718,6 +721,10 @@ def _free_bytes(path: Path) -> Optional[int]:
         return None
 
 
+def _member_path(member: zipfile.ZipInfo) -> PurePosixPath:
+    return PurePosixPath(posixpath.normpath(member.filename))
+
+
 def unpack(wheel_path, destination) -> Path:
     """Extract a wheel's ``dlux`` package into a fresh directory.
 
@@ -731,17 +738,15 @@ def unpack(wheel_path, destination) -> Path:
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
-    root = destination.resolve()
+    folder = open_folder(destination)
     try:
         with zipfile.ZipFile(wheel_path) as archive:
             members = archive.infolist()
             size = 0
             for member in members:
-                target = (root / member.filename).resolve()
-                try:
-                    relative = target.relative_to(root)
-                except ValueError as exc:
-                    raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}") from exc
+                relative = _member_path(member)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}")
                 if not relative.parts or not _allowed_top_level(relative.parts[0]):
                     raise ReleaseSourceError(
                         f"The wheel carries {member.filename!r} outside the dlux package; an "
@@ -753,19 +758,27 @@ def unpack(wheel_path, destination) -> Path:
                     f"The wheel unpacks to {size // (1024 * 1024)} MB, more than the "
                     f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB a DjangoLux release may take."
                 )
-            free = _free_bytes(root)
+            free = _free_bytes(destination)
             if free is not None and free < size + UNPACK_SPACE_MARGIN:
                 raise ReleaseSourceError(
                     f"The DjangoLux runtime volume has {free // (1024 * 1024)} MB free; unpacking "
                     f"DjangoLux needs {(size + UNPACK_SPACE_MARGIN) // (1024 * 1024)} MB. Free space "
                     "on the volume (old releases/, downloads/), then try again."
                 )
-            archive.extractall(root)
-        if not (root / "dlux").is_dir():
+            for member in members:
+                names = _member_path(member).parts
+                if member.is_dir():
+                    os.close(make_folders(folder, names))
+                else:
+                    with archive.open(member) as data, new_file(folder, names) as unpacked:
+                        shutil.copyfileobj(data, unpacked)
+        if not (destination / "dlux").is_dir():
             raise ReleaseSourceError("The wheel does not contain a 'dlux' package.")
     except BaseException:
         shutil.rmtree(destination, ignore_errors=True)
         raise
+    finally:
+        os.close(folder)
     return destination
 
 

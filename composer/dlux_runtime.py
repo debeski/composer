@@ -25,20 +25,21 @@ import errno
 import json
 import os
 import re
-import shutil
-import tempfile
+import stat
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from . import request_files, safe_files
 from .app_permissions import SHARED_FILE_MODE
 from .versions import try_parse
+from .volume_files import clear, move_folder, open_folder, opened_folder, replace_file
 
 CONTRACT_SCHEMA_VERSION = 1
-#: A release on its way into ``releases/``, under ``staging/``.
-INCOMING_PREFIX = "incoming-"
+#: Names in ``releases/`` that are no versions: a release on its way in, and the copy it replaces.
+INCOMING, REPLACED = ".incoming-", ".replaced-"
 
 # Mirrors dlux/updater/runtime.py::_VERSION_DIR_RE. A version becomes a
 # directory name, so it is validated rather than trusted.
@@ -99,19 +100,8 @@ def _atomic_write(path: Path, text: str) -> None:
     in flight. A partial ``active.json`` would send the next container start to a
     release that does not exist.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        os.fchmod(handle, SHARED_FILE_MODE)
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
+    with opened_folder(request_files.volume_folder(path.parent)) as folder:
+        replace_file(folder, path.name, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
 
 
 def normalize_version(value) -> str:
@@ -150,6 +140,30 @@ class DluxRuntime:
     def release_path(self, version) -> Path:
         return self.releases / normalize_version(version)
 
+    @contextmanager
+    def releases_folder(self) -> Iterator[int]:
+        """A descriptor of ``releases/``: what is removed or renamed by its name below it stays on the volume,
+        whatever takes the folder's place meanwhile."""
+        try:
+            self.releases.mkdir(parents=True, exist_ok=True)
+            opened = open_folder(self.releases)
+        except OSError as exc:
+            raise DluxRuntimeError(f"releases/ on the runtime volume cannot be used as a folder of its own: {exc}") from exc
+        try:
+            yield opened
+        finally:
+            os.close(opened)
+
+    def new_staging_folder(self) -> Path:
+        """A new name for a folder under ``staging/``; what killed runs left there is removed."""
+        staging = request_files.volume_folder(self.staging)
+        opened = open_folder(staging)
+        try:
+            clear(opened, "unpacked", "incoming")
+        finally:
+            os.close(opened)
+        return staging / f"unpacked-{uuid.uuid4().hex}"
+
     def staged_versions(self) -> list:
         """Staged releases, oldest first — by version, not by string.
 
@@ -157,7 +171,7 @@ class DluxRuntime:
         time a two-digit patch is staged: the rollback would pick the wrong
         target and the prune would drop the wrong release.
         """
-        if not self.releases.is_dir():
+        if self.releases.is_symlink() or not self.releases.is_dir():
             return []
         found = []
         for entry in self.releases.iterdir():
@@ -202,18 +216,22 @@ class DluxRuntime:
             version = normalize_version(payload.get("version"))
         except DluxRuntimeError as exc:
             raise UnusablePointer(f"state/active.json names {exc}.") from exc
+        try:
+            generation = int(payload.get("generation") or self.read_generation())
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise UnusablePointer("state/active.json has an invalid generation.") from exc
         result = {
             "version": version,
             "source": source,
             "path": str(payload.get("path") or ""),
-            "generation": int(payload.get("generation") or self.read_generation()),
+            "generation": generation,
         }
         if source == "volume":
             release = self.release_path(version).resolve()
             try:
                 release.relative_to(self.releases.resolve())
             except ValueError as exc:
-                raise DluxRuntimeError("active.json points outside releases/.") from exc
+                raise UnusablePointer("state/active.json points outside releases/.") from exc
             if not release.is_dir():
                 raise UnusablePointer(f"state/active.json points at a missing release: {version}.")
             result["path"] = str(release)
@@ -260,13 +278,6 @@ class DluxRuntime:
 
     # -- staging --------------------------------------------------------
 
-    def staging_folder(self) -> Path:
-        """``staging/`` as a folder of this volume; a link or a file at its name is set aside, never followed."""
-        if self.staging.is_symlink() or (self.staging.exists() and not self.staging.is_dir()):
-            request_files.refuse(self.staging, "it is not a folder")
-        self.staging.mkdir(parents=True, exist_ok=True)
-        return self.staging
-
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
 
@@ -275,30 +286,36 @@ class DluxRuntime:
         never affects the running deployment.
 
         A source on another filesystem is copied, which can fail half way. The
-        copy is made under ``staging/`` and renamed into place when it is whole:
-        a rollback takes whatever it finds in ``releases/``.
+        copy gets a name in ``releases/`` that is no version, and is renamed when
+        it is whole: a rollback takes whatever version it finds there. An earlier
+        copy of the same version goes only after that.
         """
         version = normalize_version(version)
         source = Path(source_dir)
         if not (source / "dlux").is_dir():
             raise DluxRuntimeError("Staged directory does not contain a 'dlux' package.")
         target = self.release_path(version)
-        if target.exists() and not overwrite:
-            return target
-        staging = self.staging_folder()
-        for entry in os.scandir(staging):  # A killed run's copy.
-            if entry.name.startswith(INCOMING_PREFIX) and entry.is_dir(follow_symlinks=False):
-                shutil.rmtree(entry.path, ignore_errors=True)
-        holder = Path(tempfile.mkdtemp(prefix=INCOMING_PREFIX, dir=staging))
-        incoming = holder / version
-        try:
-            shutil.move(str(source), str(incoming))
-            if target.exists():
-                shutil.rmtree(target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(incoming, target)
-        finally:
-            shutil.rmtree(holder, ignore_errors=True)
+        with self.releases_folder() as releases:
+            if os.path.lexists(target) and not overwrite:
+                return target
+            clear(releases, INCOMING)
+            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{uuid.uuid4().hex}"
+            here = {"src_dir_fd": releases, "dst_dir_fd": releases}
+            try:
+                move_folder(source, incoming, folder=releases)
+                try:
+                    os.rename(version, replaced, **here)
+                except FileNotFoundError:
+                    replaced = ""
+                try:
+                    os.rename(incoming, version, **here)
+                except OSError:
+                    if replaced:
+                        os.rename(replaced, version, **here)
+                    raise
+                clear(releases, REPLACED)
+            finally:
+                clear(releases, INCOMING)
         return target
 
     def verify_release(self, version) -> dict:
@@ -315,9 +332,11 @@ class DluxRuntime:
             raise DluxRuntimeError(f"Release {version} is not staged.")
         manifest_path = release / "dlux" / "release-manifest.json"
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            manifest = json.loads(safe_files.read_bounded(manifest_path))
+        except (OSError, ValueError, RecursionError) as exc:
             raise DluxRuntimeError(f"Release {version} has no readable release manifest.") from exc
+        if not isinstance(manifest, dict):
+            raise DluxRuntimeError(f"Release {version} has no readable release manifest.")
         declared = str(manifest.get("version") or "").strip()
         if declared != version:
             raise DluxRuntimeError(
@@ -351,12 +370,18 @@ class DluxRuntime:
         release = self.release_path(version)
         if not release.is_dir():
             return None
-        self.failed.mkdir(parents=True, exist_ok=True)
-        target = self.failed / version
+        target = request_files.volume_folder(self.failed) / version
         self.set_aside_quarantine(version)
-        shutil.move(str(release), str(target))
-        if reason:
-            _atomic_write(target / QUARANTINE_REASON_FILENAME, reason.strip() + "\n")
+        with self.releases_folder() as releases, opened_folder(self.failed) as failed:
+            if stat.S_ISLNK(os.stat(version, dir_fd=releases, follow_symlinks=False).st_mode):
+                os.unlink(version, dir_fd=releases)
+                os.mkdir(version, dir_fd=failed)
+            else:
+                move_folder(version, version, source_folder=releases, folder=failed)
+            if reason:
+                with opened_folder(version, failed) as record:
+                    replace_file(record, QUARANTINE_REASON_FILENAME, f"{reason.strip()}\n".encode("utf-8", "replace"),
+                                 mode=SHARED_FILE_MODE)
         return target
 
     def quarantined_reason(self, version) -> Optional[str]:
@@ -372,9 +397,7 @@ class DluxRuntime:
         if not record.is_dir():
             return None
         try:
-            return (record / QUARANTINE_REASON_FILENAME).read_text(
-                encoding="utf-8", errors="replace"
-            ).strip()
+            return safe_files.read_bounded(record / QUARANTINE_REASON_FILENAME).decode("utf-8", "replace").strip()
         except OSError:
             return ""
 
@@ -395,17 +418,21 @@ class DluxRuntime:
         That name is not a version, so the release stops counting as
         quarantined while its record stays on the volume.
         """
-        record = self.failed / normalize_version(version)
-        if not (record.exists() or record.is_symlink()):
+        name = normalize_version(version)
+        if self.failed.is_symlink() or not self.failed.is_dir():
             return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = self.failed / f"{record.name}.{label}-{stamp}"
-        suffix = 1
-        while target.exists() or target.is_symlink():
-            suffix += 1
-            target = self.failed / f"{record.name}.{label}-{stamp}-{suffix}"
-        record.rename(target)
-        return target
+        with opened_folder(self.failed) as failed:
+            names = set(os.listdir(failed))
+            if name not in names:
+                return None
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            kept = f"{name}.{label}-{stamp}"
+            suffix = 1
+            while kept in names:
+                suffix += 1
+                kept = f"{name}.{label}-{stamp}-{suffix}"
+            os.rename(name, kept, src_dir_fd=failed, dst_dir_fd=failed)
+        return self.failed / kept
 
     # -- exclusion ------------------------------------------------------
 
@@ -421,10 +448,13 @@ class DluxRuntime:
 
         path = self.state_dir / PACKAGE_LOCK_FILENAME
         try:
-            self.state_dir.mkdir(parents=True, exist_ok=True)
+            request_files.volume_folder(self.state_dir)
             # flock needs no write access; O_NOFOLLOW refuses a symlink planted
-            # by another writer of this volume.
-            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, SHARED_FILE_MODE)
+            # by another writer of this volume, O_NONBLOCK never waits on a pipe.
+            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise OSError(errno.EINVAL, "it is not a regular file")
         except OSError as exc:
             raise DluxRuntimeError(
                 f"Could not open the DjangoLux update lock {path}: "

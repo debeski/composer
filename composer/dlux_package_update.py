@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from . import dlux_channel, dlux_key_env
+from . import dlux_channel, dlux_key_env, safe_files
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
 from .failure_hints import failure_reason, one_line
@@ -68,8 +68,8 @@ class PackageUpdateResult:
 def _published_availability(runtime, channel) -> str:
     """The newest release the last `dlux check` published for ``channel``, or ''."""
     try:
-        payload = json.loads((runtime.state_dir / "package-available.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        payload = json.loads(safe_files.read_bounded(runtime.state_dir / "package-available.json"))
+    except (OSError, ValueError, RecursionError):
         return ""
     if not isinstance(payload, dict) or not payload.get("available"):
         return ""
@@ -94,7 +94,7 @@ def _discard(unpacked) -> None:
 def release_floor(unpacked) -> str:
     """``requires.baked_image`` of an unpacked release, or ''."""
     try:
-        manifest = json.loads((Path(unpacked) / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(safe_files.read_bounded(Path(unpacked) / "dlux" / "release-manifest.json"))
     except (OSError, ValueError, TypeError, RecursionError):
         return ""
     return manifest_floor(manifest)
@@ -239,13 +239,16 @@ def prune_releases(runtime: DluxRuntime, keep=DEFAULT_KEEP_RELEASES, protected=(
     if active.get("version"):
         safe.add(active["version"])
     versions = [v for v in runtime.staged_versions() if v not in safe]
-    removed = []
-    for version in versions[: max(0, len(versions) - keep)]:
-        target = runtime.release_path(version)
-        if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-            removed.append(version)
-    return removed
+    old = versions[: max(0, len(versions) - keep)]
+    if not old:
+        return []
+    try:
+        with runtime.releases_folder() as releases:
+            for version in old:
+                shutil.rmtree(version, ignore_errors=True, dir_fd=releases)
+    except DluxRuntimeError:
+        return []
+    return old
 
 
 @_exclusive
@@ -323,6 +326,9 @@ def apply_package_update(
         if refused:
             return refused
 
+    problem = _releases_problem(runtime)
+    if problem:
+        return PackageUpdateResult(ok=False, message=problem, steps=steps)
     try:
         current = runtime.read_active()
     except DluxRuntimeError as exc:
@@ -516,7 +522,7 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
     for version in reversed(span):
         try:
             manifest = json.loads(
-                (runtime.release_path(version) / "dlux" / "release-manifest.json").read_text(encoding="utf-8")
+                safe_files.read_bounded(runtime.release_path(version) / "dlux" / "release-manifest.json")
             )
         except (OSError, ValueError, RecursionError, DluxRuntimeError):
             continue
@@ -525,11 +531,20 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
     return ""
 
 
+def _releases_problem(runtime: DluxRuntime) -> str:
+    """Why ``releases/`` cannot be used, or ''; what it holds decides both an update and a rollback."""
+    try:
+        with runtime.releases_folder():
+            return ""
+    except DluxRuntimeError as exc:
+        return f"{exc}. Nothing was changed: move it away on the volume, then try again."
+
+
 def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:
     """What DjangoLux's worker says locks the stored secrets; {} when it says nothing."""
     try:
         return dlux_key_env.read_state(json.loads(
-            (runtime.state_dir / dlux_key_env.STATE_FILE).read_text(encoding="utf-8")
+            safe_files.read_bounded(runtime.state_dir / dlux_key_env.STATE_FILE)
         ))
     except (OSError, ValueError, RecursionError):
         return {}
@@ -617,6 +632,9 @@ def rollback_package_update(
     steps: List[str] = []
     step = _stepper(steps, say, on_step)
     wanted = str(target_version or "").strip()
+    problem = _releases_problem(runtime)
+    if problem:
+        return PackageUpdateResult(ok=False, message=problem, steps=steps)
     try:
         active = runtime.read_active()
     except UnusablePointer as exc:

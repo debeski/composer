@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.13.2b2
+
+- **The Runtime Volume's Folders**: `releases/`, `staging/`, `failed/`, `downloads/` and the relay folders are used only when they are folders of the volume itself. Anything else named `releases/` refuses an update and a rollback at once, until somebody moves it away on the volume; the others are renamed to `<name>.refused` and made anew. So are `state/`, and `state/agent/` with its folders when the agent starts.
+- **Copies On The Runtime Volume**: a release is unpacked and copied into the folder Composer opened, file by file, and every file in it is a new one.
+- **An Earlier Copy Of A Release**: staging a release again removes the earlier copy only once the new one is in place.
+- **Files The Agent Reads**: the channel policy and the pairing, snapshot and result files that cannot be read count as missing, at once. A lock or a manifest that is no regular file never holds an update up.
+- **A Pointer With An Unusable Generation**: `dlux rollback` sets such an `active.json` aside, as it does any other it cannot use.
+
 ## v1.13.2b1
 
 - **Inline Updates Stop Before The Swap When They Cannot Finish**: `dlux update` and `dlux rollback` load the secrets before they read the Compose files, and check before the backup that the restart can work with them. On a stack with `${VAR:?}` in its Compose file the restart could name a service the stack does not have; without usable secrets a good release was activated, rolled back and quarantined, with exit `3`. The first updates normally now; the second ends with exit `1` before the backup, with nothing changed.
