@@ -365,6 +365,28 @@ class RefusedStartTests(unittest.TestCase):
         self.assertEqual(self._refused(app_data=(False, "Could not prepare")), (1, [["stop", "db"]]))
 
 
+class ExitStatusTests(unittest.TestCase):
+    """The table in docs/deploying.md names each refusal beside the code it really exits with."""
+
+    def test_each_refusal_stands_in_the_row_of_its_code(self):
+        page = Path(__file__).resolve().parents[1] / "docs" / "deploying.md"
+        table = page.read_text(encoding="utf-8").split("### Exit status", 1)[1].split("\n## ", 1)[0]
+        rows = dict(re.findall(r"^\| `(\d+)` \| (.*) \|$", table, re.MULTILINE))
+        for link, step in (("#downgrade-guard", "downgrade_guard"), ("#version-gate", "preflight_version_gate"),
+                           ("#the-check-before-a-start", "run_pre_check"),
+                           ("#image-updates", "hold_unpinned_resident_pair")):
+            with self.subTest(step):
+                launcher = DockerComposeLauncher()
+                launcher.compose_config_json = lambda: {}
+                launcher.run_docker_compose = lambda *args, **kwargs: (True, "", "")
+                launcher.update_images = True
+                launcher.pull_images = lambda: (True, "", "")
+                refused = None if step == "hold_unpinned_resident_pair" else (False, "Refused")
+                setattr(launcher, step, lambda: refused)
+                code = _deploy(launcher)
+                self.assertEqual([number for number, meaning in rows.items() if f"{link})" in meaning], [str(code)])
+
+
 class FailedDeployKeepsProxyTests(unittest.TestCase):
     def setUp(self):
         self.launcher = DockerComposeLauncher()

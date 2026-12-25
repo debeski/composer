@@ -517,8 +517,8 @@ not pass unchecked uses the flag.
 | Exit | Meaning |
 | --- | --- |
 | `0` | Deployed and healthy; the post-deploy check, when asked for, found no FAIL (its WARNs are printed). |
-| `1` | The deploy failed (pull, `up`, health check, post-start tasks, or another run holds the operation lock). No check ran. |
-| `2` | Refused before anything was deployed: the [check before a start](#the-check-before-a-start), a usage error, an unknown `COMPOSER_POST_CHECK` value, or another refusal this page describes. |
+| `1` | The deploy failed (pull, `up`, health check, post-start tasks), or was refused with the running stack left as it is: by the [downgrade guard](#downgrade-guard), the [version gate](updates.md#version-gate), secrets or Compose files that cannot be read, a failed grant of [access to the app's data](app-permissions.md), or because another run holds the operation lock. No check ran. |
+| `2` | Refused before anything was deployed: the [check before a start](#the-check-before-a-start), a usage error, an unknown `COMPOSER_PRE_CHECK` or `COMPOSER_POST_CHECK` value, a dev overlay that names [another project](#before-up), or an update that names only a resident pair on a moving tag ([image updates](updates.md#image-updates)). |
 | `3` | Deployed and healthy, but the post-deploy check reported a FAIL, or could not start. With `--post-check-fix`: a FAIL remains after its repairs. The check's results are printed above. Retrying the deploy does not clear it: fix the finding, then run `./start.sh check`. |
 | `130` | Interrupted with Ctrl+C, during the deploy or the check. |
 
