@@ -664,6 +664,10 @@ class OldProxyFolderTests(unittest.TestCase):
             ("\n      - ./site.conf:/opt/bitnami/nginx/conf/server_blocks/site.conf", OK),
             ("\n      - ./site.conf:/etc/nginx/sites-enabled/default", OK),
             ("\n      - ./own.conf:/usr/local/openresty/nginx/conf/nginx.conf", OK),
+            ("\n      - ./.nginx/nginx.conf:/etc/nginx/nginx.conf:ro\n      - ${X}:" + target, FAIL),
+            ("\n      - conf:/etc/nginx/conf.d\nvolumes:\n  conf:\n  data:\n    driver_opts:\n      device: ${DATA_DIR}/pg", OK),
+            ("\n      - conf:/etc/nginx/conf.d\nvolumes:\n  conf:\nsecrets:\n  db:\n    file: ${SECRETS_DIR}/db.txt", OK),
+            ("\n      - conf:/etc/nginx/conf.d\nvolumes:\n  conf:\n    driver_opts:\n      device: ${X}", FAIL),
             ("\n      - type: bind\n        target: " + target + "\n        source: ${X}", FAIL),
             ("\n      - type: bind\n        source: ${X}\n        read_only: true\n        target: " + target, FAIL),
             ('\n      - {type: bind, source: "${X}", target: ' + target + "}", FAIL),
@@ -680,6 +684,8 @@ class OldProxyFolderTests(unittest.TestCase):
         self.new_folder()
         self.old()
         self.write_compose("services:\n  jobs:\n    image: x\n", "docker/jobs.yml")
+        for name, up in ((".nginx/compose.yml", "./"), (".nginx/parts/compose.yml", "../")):
+            self.write_compose(f"services:\n  nginx:\n    volumes:\n      - {up}default.conf.template:/etc/nginx/templates/x\n", name)
         self.write_compose("services:\n  nginx:\n    volumes:\n      - ../.nginx/default.conf.template:/etc/nginx/templates/x\n", "docker/nginx.yml")
         caddy = "services:\n  caddy:\n    volumes:\n      - ./.proxy/Caddyfile:/etc/caddy/Caddyfile:ro\n"
         for text in (
@@ -691,6 +697,8 @@ class OldProxyFolderTests(unittest.TestCase):
             caddy + '  proxy: {"extends": {"service": "nginx", "file": "docker/nginx.yml"}}\n',
             caddy + "include:\n  - oci://registry.example/shop:1\n",
             caddy + "include:\n  - docker/jobs.yml\n  - ${EXTRA}\n",
+            caddy + "include:\n  - .nginx/compose.yml\n",
+            caddy + "  proxy:\n    extends: {file: .nginx/parts/compose.yml, service: nginx}\n",
         ):
             with self.subTest(text=text):
                 self.write_compose(text)
@@ -698,6 +706,9 @@ class OldProxyFolderTests(unittest.TestCase):
         for text, why in (
             (caddy + "  jobs:\n    volumes: [./docker/nginx.yml:/app/nginx.yml]\n", "a file that is only mounted is no part of the stack"),
             (caddy + "  jobs:\n    extends: {service: caddy}\nsecrets:\n  db:\n    file: ${SECRETS}/db.txt\n", "a secret is none either"),
+            *((caddy + "  jobs:\n    extends: {service: caddy}\n    " + line + "\n", "a file inside a container is none either") for line in (
+                "command: ['--config.file=/etc/prometheus/prometheus.yml']", "command: --config conf/app.yml",
+                "environment:\n      - CONFIG=config.yml", 'logging: {options: {max-file: "${LOG_FILES}"}}')),
         ):
             self.write_compose(text)
             self.assertEqual(self.check()["level"], OK, why)

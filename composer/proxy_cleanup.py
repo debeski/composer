@@ -22,7 +22,7 @@ _COMMENT = re.compile(r"(?:^|(?<=\s))#.*$", re.M)
 _INCLUDE = re.compile(r"""^["']?include["']?[ \t]*:(.*?)(?=^[^\s#-]|\Z)""", re.M | re.S)
 _EXTENDS = re.compile(r"""(?:^|[\s{,])["']?extends["']?[ \t]*:""", re.M)
 _STORED = re.compile(r"""^["']?(?:configs|secrets)["']?[ \t]*:(.*?)(?=^[^\s#-]|\Z)""", re.M | re.S)
-_FILE = re.compile(r"""\bfile["']?[ \t]*:[ \t]*["']?([^\s"',}]+)""")
+_FILE = re.compile(r"""(?<![\w.-])file["']?[ \t]*:[ \t]*["']?([^\s"',}]+)""")
 _WORD = r"""[^\s\[\]{},"':]"""
 _YAML_FILE = re.compile(rf"(?<!{_WORD}){_WORD}+\.ya?ml(?!{_WORD})")
 
@@ -39,7 +39,7 @@ _ENTRY = re.compile(r"^[ \t]*-[ \t]|\{", re.M)
 _TARGET = re.compile(rf"""\btarget["']?[ \t]*:[ \t]*["']?{_CONFIG}""", re.M)
 _SOURCE = re.compile(r"""\bsource["']?[ \t]*:[ \t]*["']?([^\s,}"']+)""")
 #: The file of a named config or the folder of a named volume, from a variable.
-_NAMED_UNREAD = re.compile(rf"""\b(?:file|device)["']?[ \t]*:[ \t]*["']?[^\s"',}}{_UNREAD}$]*[{_UNREAD}$]""")
+_NAMED_UNREAD = re.compile(rf"""(?<![\w.-])(?:file|device)["']?[ \t]*:[ \t]*["']?[^\s"',}}{_UNREAD}$]*[{_UNREAD}$]""")
 _SERVICES = re.compile(r"""^["']?services["']?[ \t]*:[ \t]*\n(.*?)(?=^\S|\Z)""", re.M | re.S)
 _IMAGE = re.compile(r"""\bimage["']?[ \t]*:[ \t]*["']?([^\s"',}]{1,300})""")
 
@@ -140,6 +140,7 @@ def _compose_text(project_root: Path, compose_files: Sequence[str]) -> Tuple[str
     ``whole`` is False when a part of it cannot be read here."""
     waiting = [project_root / value for value in compose_files]
     seen, texts, whole = set(), [], bool(waiting)
+    old_folder = Path(os.path.realpath(project_root / ".nginx"))
     while waiting:
         path = waiting.pop()
         real = os.path.realpath(path)
@@ -152,17 +153,18 @@ def _compose_text(project_root: Path, compose_files: Sequence[str]) -> Tuple[str
             whole = False
             continue
         texts.append(text)
+        if old_folder in Path(real).parents:  # Its paths do not name the folder.
+            whole = False
         included, extends = _INCLUDE.findall(text), _EXTENDS.search(text)
         if not included and not extends:
             continue
         if any("://" in block or _is_unread(block) or not _YAML_FILE.search(block) for block in included):
             whole = False
-        if extends and any(map(_is_unread, _FILE.findall(_STORED.sub("", text)))):
-            whole = False
-        for name in _YAML_FILE.findall(text):
+        names = [name for block in included for name in _YAML_FILE.findall(block)]
+        for name in names + (_FILE.findall(_STORED.sub("", text)) if extends else []):
             if _is_unread(name):
                 whole = False
-            elif not name.startswith("/") or os.path.exists(name):  # Else a path inside a container.
+            else:
                 waiting.append(path.parent / name)
     return "\n".join(texts), whole
 
@@ -178,7 +180,10 @@ def _config_sources(text: str) -> List[str]:
 def _may_be_old(source: str, text: str) -> bool:
     """Can this source be an old file or its folder? Only a variable leaves that open."""
     if "/" not in source and not _is_unread(source):
-        return bool(_NAMED_UNREAD.search(text))
+        # A named volume or config: its own entry, or the whole text where that is not a plain block.
+        entry = "\n".join(match[0] for match in re.finditer(
+            rf"""^([ \t]+)["']?{re.escape(source)}["']?[ \t]*:.*(?:\n(?:\1[ \t].*|[ \t]*$))*""", text, re.M))
+        return bool(_NAMED_UNREAD.search(entry if entry and "*" not in entry else text))
     last = source.rstrip("/").rsplit("/", 1)[-1]
     return _is_unread(source) and (_is_unread(last) or last in {path.name for path in OLD_NGINX_FILES})
 
@@ -197,8 +202,8 @@ def _has_nginx(text: str) -> bool:
 def old_proxy_files(project_root: Path, compose_files: Sequence[str] | None = None) -> List[Path]:
     """The ``OLD_NGINX_FILES`` the stack's proxy can be reading, by its Compose files (default: the base one).
 
-    Those that are mounted. When none is, all of them count while the Compose files leave it open: a part or a
-    mount of nginx's configuration that cannot be read here, or an nginx that shows no configuration.
+    All of them while the Compose files leave it open: a part or a mount of nginx's configuration that cannot be
+    read here. Else those that are mounted, and all again for an nginx that shows no configuration.
     """
     project_root = Path(project_root)
     present = [relative for relative in OLD_NGINX_FILES if (project_root / relative).is_file()]
@@ -208,11 +213,11 @@ def old_proxy_files(project_root: Path, compose_files: Sequence[str] | None = No
         compose_files = [name for name in ("compose.yml", "docker-compose.yml") if (project_root / name).is_file()][:1]
     text, whole = _compose_text(project_root, compose_files)
     named = set(_OLD_MOUNT.findall(text))
-    if mounted := [relative for relative in present if relative.name in named or "" in named]:
-        return mounted
     sources = _config_sources(text)
     if not whole or any(_may_be_old(source, text) for source in sources):
         return present
+    if mounted := [relative for relative in present if relative.name in named or "" in named]:
+        return mounted
     return present if _has_nginx(text) and not (sources or _NEW_MOUNT.search(text)) else []
 
 

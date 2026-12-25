@@ -42,13 +42,14 @@ under `media/public/`.
 DjangoLux before 1.4.9 generated the nginx file as `.nginx/nginx.conf` or
 `.nginx/default.conf.template`. `stored-files` judges the one the active Compose files
 mount, with the files they `include:` or `extends:`. Without such a mount the folder is
-left over and nothing reads it, except in two cases, where every file in it is judged: a
-mount of nginx's configuration cannot be read there (a variable without a default, a
-missing file), or an
-nginx service or image shows no configuration while nothing is mounted from `.proxy/`. A
-proxy image that copies the file in is not seen unless its service or image is named
-nginx. If nothing uses the folder any more, move it out of the project: that ends the
-finding. The finding is a **FAIL** while the file serves `/media/` to everyone, and `check --fix`
+left over and nothing reads it. In two cases every file in it is judged: a mount of
+nginx's configuration or a part of the stack cannot be read there (a variable without a
+default, a missing file, a Compose file kept in `.nginx/`), or an nginx service or image
+shows no configuration while nothing is mounted from `.proxy/`. A proxy image that copies
+the file in is not seen unless its service or image is named nginx. If nothing uses the
+folder any more, move it out of the project: that ends the finding.
+
+The finding is a **FAIL** while the file serves `/media/` to everyone, and `check --fix`
 does not rewrite it:
 
 1. Close the folder now. In `location /media/`, put `return 404;` in place of
