@@ -30,7 +30,7 @@ from typing import Callable, List, Optional
 from . import dlux_channel, dlux_key_env
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
-from .failure_hints import failure_reason
+from .failure_hints import failure_reason, one_line
 from .versions import try_parse
 
 # Releases kept on the volume besides the active one, so a rollback target is
@@ -192,7 +192,7 @@ def quarantine_message(runtime: DluxRuntime, version, *, refused=False) -> str:
     reason = runtime.quarantined_reason(version)
     if reason is None:
         return ""
-    reason = " ".join(reason.split()) or "no reason was recorded"
+    reason = one_line(reason) or "no reason was recorded"
     if len(reason) > QUARANTINE_REASON_LIMIT:
         reason = reason[: QUARANTINE_REASON_LIMIT - 1].rstrip() + "…"
     refusal = " Nothing was changed." if refused else ""

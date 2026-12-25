@@ -29,8 +29,14 @@ _CHECK_FAILED = re.compile(r"SystemCheckError: System check identified some issu
 #: The container Compose keeps of a failed start-up step.
 _KEPT_CONTAINER = re.compile(r"\(hook container ([0-9a-f]{6,64}) retained for inspection\)")
 #: In a database's own words, quoted parts are names, addresses and values of rows.
-_DATABASE_ERROR = re.compile(r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b")
-_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'|(?<=\)=)\([^)]*\)")
+_DATABASE_ERROR = re.compile(
+    r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b|\b(?:FATAL|PANIC|ERROR):  |connection to server at "
+    # DjangoLux's migrator prints "MIGRATE FAILED: " and the bare message; psycopg's classes and the commonest messages.
+    r"|\bFAILED: |[a-z]Violation\b|duplicate key value|violates [a-z -]+ constraint|invalid input syntax|could not create unique index")
+#: A quoted value, also one whose end was cut off; the apostrophe of "isn't" opens none.
+_QUOTED = re.compile(r"\"[^\"]*(?:\"|$)|(?<![A-Za-z]{2})'[^']*(?:'|$)|(?<=\)=)\([^)]*(?:\)|$)")
+#: The lines PostgreSQL adds below its error: a row, a statement. Django's own "HINT:" has one space after it.
+_DATABASE_DETAIL = re.compile(r"^(.*?\b(?:(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):(?=\s)|(?:HINT|QUERY):(?=  ))).*")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
 #: Killed by the kernel: the container's main process, and one under DjangoLux's supervisor, which returns -9.
@@ -123,6 +129,11 @@ def next_steps(services: Iterable[str]) -> str:
         f"COMPOSER_EXCLUDE_SERVICES={joined} to the secrets file (.secrets/.env); Composer then "
         "leaves it out of `up` and the health check"
     )
+
+
+def one_line(text) -> str:
+    """``text`` on one line. The spaces inside a line stay: PostgreSQL's own lines are known by them."""
+    return " ".join(line.strip() for line in str(text or "").splitlines() if line.strip())
 
 
 def _clean(line: str) -> str:
@@ -219,7 +230,7 @@ def public_text(text: str) -> str:
     """``text`` for a file anyone may read: no addresses, and no names or values from the database."""
     lines = []
     for line in str(text or "").splitlines():
-        line = _ADDRESS.sub("[address]", line)
+        line = _DATABASE_DETAIL.sub(r"\1 […]", _ADDRESS.sub("[address]", _ANSI.sub("", line)))
         lines.append(_QUOTED.sub("[…]", line) if _DATABASE_ERROR.search(line) else line)
     return "\n".join(lines)
 
