@@ -548,6 +548,52 @@ class CheckFixLockTests(_Project):
         self.assertEqual([(r["level"], r["name"]) for r in results], [(FAIL, "check-fix")])
         self.assertEqual(fixed, [])
 
+    def test_a_channel_switch_is_refused_while_another_operation_runs(self):
+        for flags in ({"beta": True}, {"stable": True}):
+            launcher = DockerComposeLauncher()
+            with self.subTest(flags=flags), _in(self.root), check_lock.hold(".", command="composer update"), \
+                    patch.object(launcher, "_collect_checkup") as collect:
+                results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, **flags))
+            collect.assert_not_called()
+            self.assertEqual([(r["level"], r["name"]) for r in results], [(FAIL, "composer-channel-switch")])
+            self.assertIn("'composer update'", results[0]["message"])
+            self.assertEqual(fixed, [])
+
+    def test_a_channel_switch_holds_the_lock_and_reports_an_interrupted_run(self):
+        launcher = DockerComposeLauncher()
+        lock = self.root / check_lock.LOCK_PATH
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps({"pid": 4242, "host": "abc", "command": "composer update", "started": 1764056000}))
+        held = []
+
+        def collect(args):
+            held.append(json.loads(lock.read_text())["command"])
+            with self.assertRaises(check_lock.CheckFixLockError):
+                with check_lock.hold("."):
+                    pass
+            return [], []
+
+        with _in(self.root), patch.object(launcher, "_collect_checkup", side_effect=collect):
+            _results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, beta=True))
+            launcher.collect_checkup(SimpleNamespace(fix=True, beta=True))
+        self.assertEqual(held, ["check --beta", "check --fix"])
+        self.assertEqual(fixed[0]["name"], "check-fix")
+        self.assertIn("The previous operation ('composer update'", fixed[0]["message"])
+
+    def test_a_plain_check_runs_beside_another_operation(self):
+        launcher = DockerComposeLauncher()
+        with _in(self.root), check_lock.hold("."), \
+                patch.object(launcher, "_collect_checkup", return_value=(["read"], [])):
+            self.assertEqual(launcher.collect_checkup(SimpleNamespace(fix=False)), (["read"], []))
+
+    def test_a_disk_that_stops_a_channel_switch_names_that_command(self):
+        launcher = DockerComposeLauncher()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with _in(self.root), patch.object(launcher, "_collect_checkup", side_effect=[full, ([], [])]):
+            _results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, beta=True, stable=False))
+        self.assertEqual(fixed[0]["level"], FAIL)
+        self.assertIn("'./start.sh check --beta' again", fixed[0]["fix"])
+
     def test_check_fix_reports_an_interrupted_run(self):
         launcher = DockerComposeLauncher()
         lock = self.root / check_lock.LOCK_PATH

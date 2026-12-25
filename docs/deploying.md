@@ -388,8 +388,8 @@ old files back. It may fetch the app image, when that is not on the host yet.
 ### One operation at a time
 
 A deploy (`./start.sh`, `update`, `restart`, `stop`, `agent update`, and the
-resident pair's updates and recoveries), a `check --fix` and an Operations-panel
-apply hold one lock per project, `.xclude/composer-check/check-fix.lock` (`flock`),
+resident pair's updates and recoveries), a `check --fix`, a channel switch (`check
+--beta` or `--stable`) and an Operations-panel apply hold one lock per project, `.xclude/composer-check/check-fix.lock` (`flock`),
 for their whole run. A second one started meanwhile is refused at once and changes
 nothing; the refusal names what holds the lock (the command, its container when it
 runs in one, pid, host and start time) and how to stop a holder that waits for an

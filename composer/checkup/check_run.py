@@ -46,31 +46,34 @@ class CheckRunMixin:
         results without the printing, and without a second list of checks that
         could drift from this one.
 
-        ``--fix`` runs one at a time per project (``check_lock``): a second one
-        is refused before it reads anything, and a run that was killed is
-        reported by the next.
+        A run that changes something (``--fix``, ``--beta``, ``--stable``) holds the
+        project's operation lock (``check_lock``): beside a deploy or another such run
+        it is refused before it reads anything, and a run that was killed is
+        reported by the next. A plain ``check`` never takes it.
         """
         self._fix_summary = None
-        if not getattr(args, "fix", False):
+        channel = self._requested_channel(args)
+        if not getattr(args, "fix", False) and not channel:
             return self._collect_checkup(args)
+        command = check_lock.CHECK_FIX if getattr(args, "fix", False) else f"check --{channel}"
         try:
-            with check_lock.hold(".") as interrupted:
+            with check_lock.hold(".", command=command) as interrupted:
                 leftovers = self._clear_leftovers(everything=bool(interrupted))
                 results, fixed = self._collect_checkup(args)
         except check_lock.CheckFixLockError as exc:
-            return [_result(FAIL, "check-fix", str(exc))], []
+            return [_result(FAIL, "check-fix" if getattr(args, "fix", False) else "composer-channel-switch", str(exc))], []
         except OSError as exc:
             reading = copy.copy(args)
             reading.fix = reading.beta = reading.stable = False
-            return self._collect_checkup(reading)[0], [_stopped(exc)]
+            return self._collect_checkup(reading)[0], [_stopped(exc, command)]
         fixed[:0] = leftovers
         if interrupted:
             fixed.insert(0, _result(
                 WARN,
                 "check-fix",
-                f"The previous 'check --fix' ({check_lock.describe(interrupted)}) was stopped before it "
-                "finished, so one of its fixes may have stopped halfway. This run checked everything again; "
-                "the originals of what each fix changed are under .xclude/composer-check/.",
+                f"The previous operation ({check_lock.describe(interrupted)}) was stopped before it "
+                "finished, so one of its changes may have stopped halfway. This run checked everything again; "
+                "the originals of what 'check --fix' changed are under .xclude/composer-check/.",
             ))
         return results, fixed
 

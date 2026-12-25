@@ -27,6 +27,7 @@
 - **`image-floor` With The Stack Stopped**: a stack updated from its Updates card and then stopped was judged by its image alone, failed, and was told to put its old files back. The active release on the runtime volume counts now.
 - **A Retired Service Behind A Profile**: a `pgadmin` kept under `profiles:` made `check --fix` fail on `db-backup` and skip every repair after it. It removes only the services it named, and the one behind the profile stays.
 - **`registry-login` After A Repair**: a `check --fix` that passed the login on still said that it cannot repair it. It asks the registry now and says what the answer is.
+- **A Channel Switch Beside A Deploy**: `check --beta` and `check --stable` take the project's operation lock, as `--fix` and deploys do. A switch during a deploy, or the other way round, is refused and names what is running; a plain `check` runs beside anything.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

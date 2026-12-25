@@ -22,7 +22,7 @@ def _result(level: str, name: str, message: str, fix: str = "", manual: str = ""
     return entry
 
 
-def _stopped(exc: OSError) -> Dict[str, Any]:
+def _stopped(exc: OSError, command: str = "check --fix") -> Dict[str, Any]:
     """The finding for a fix the filesystem stopped: a full disk, a folder Composer cannot write."""
     if isinstance(exc, safe_files.NotUtf8Error):
         return _result(FAIL, "check-fix", f"The fix stopped: {exc}", fix="Save that file as UTF-8, then run it again.")
@@ -31,5 +31,5 @@ def _stopped(exc: OSError) -> Dict[str, Any]:
         FAIL, "check-fix",
         f"The fix stopped: {exc.strerror or exc}{where}. A file it had not finished is as it was, and nothing was restarted.",
         fix="Free some disk space, or make the project folder and .xclude/ writable for the user that runs ./start.sh, "
-        "then run './start.sh check --fix' again.",
+        f"then run './start.sh {command}' again.",
     )

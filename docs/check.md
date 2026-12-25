@@ -85,12 +85,12 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
 
 ## How `--fix` is guarded
 
-0. **One at a time.** `--fix` holds the project's operation lock,
-   `.xclude/composer-check/check-fix.lock` (`flock`), for the whole run; deploys and
-   Operations applies hold the same lock ([one operation at a
-   time](deploying.md#one-operation-at-a-time)). A `--fix` started while another
-   operation runs on the same project is refused at once with `check-fix` FAIL,
-   naming the holder (its command, container, pid, host and start time), and changes
+0. **One at a time.** `--fix`, and a switch with `--beta` or `--stable`, holds the
+   project's operation lock, `.xclude/composer-check/check-fix.lock` (`flock`), for the
+   whole run; deploys and Operations applies hold the same lock ([one operation at a
+   time](deploying.md#one-operation-at-a-time)). One started while another operation
+   runs on the same project is refused at once with a FAIL (`check-fix`, or
+   `composer-channel-switch` without `--fix`), naming the holder (its command, container, pid, host and start time), and changes
    nothing. A run keeps going when its terminal is closed or its `./start.sh` is
    killed (the Composer container finishes it), so wait for it (`docker ps` lists
    it). The system frees the lock when the holder ends, however it ends. The holder
