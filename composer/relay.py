@@ -452,7 +452,7 @@ def _read_bounded_json(path: Path, limit: int) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise OperationError(f"{path.name} is not readable JSON ({exc.__class__.__name__})") from None
 
 
@@ -852,8 +852,8 @@ class RelayResponder:
             return 0
 
     def _answer(self) -> int:
-        for directory in (self.requests, self.results, self.processed):
-            directory.mkdir(parents=True, exist_ok=True)
+        for directory in (self.root, self.requests, self.results, self.processed):
+            request_files.volume_folder(directory)
         self.catalog = build_catalog(self.relay_dir)
         self._publish()
         pending = []
@@ -908,7 +908,7 @@ class RelayResponder:
         if len(json.dumps(payload)) > MAX_RESULT_BYTES:
             payload = {**{k: payload[k] for k in ("schema_version", "operation_id", "request_digest", "completed_at")},
                        "status": "error", "error": "response", "detail": "the answer is too large to return"}
-        _atomic_json(self.results / f"{operation_id}.json", payload)
+        _atomic_json(request_files.volume_folder(self.results) / f"{operation_id}.json", payload)
 
     def _archive(self, path: Path) -> None:
         try:
@@ -1004,6 +1004,7 @@ class RelayResponder:
     def _sweep(self) -> None:
         now = self._clock()
         for directory, keep in ((self.results, RESULT_RETENTION), (self.processed, PROCESSED_RETENTION)):
+            request_files.volume_folder(directory)
             for path in directory.glob("*.json"):
                 try:
                     if now - os.lstat(path).st_mtime > keep:

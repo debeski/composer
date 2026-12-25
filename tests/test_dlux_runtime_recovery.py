@@ -193,7 +193,7 @@ class UnpackTests(_Base):
     def test_a_failure_while_writing_leaves_nothing_behind(self):
         wheel = _wheel(self.root / "ok.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
-        with mock.patch.object(zipfile.ZipFile, "extractall", side_effect=OSError(28, "No space left on device")), \
+        with mock.patch.object(source.shutil, "copyfileobj", side_effect=OSError(28, "No space left on device")), \
                 self.assertRaises(OSError):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())

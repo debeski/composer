@@ -436,6 +436,22 @@ class ResponderTests(unittest.TestCase):
         args.update(kw)
         return RelayResponder(self.state, self.agent, self.declared, **args)
 
+    def test_a_link_at_one_of_its_folders_is_never_swept_or_archived(self):
+        other = self.agent / "other"
+        other.mkdir(parents=True)
+        (other / "relay-keys.json").write_text("{}", encoding="utf-8")
+        os.utime(other / "relay-keys.json", (0, 0))
+        for name in ("requests", "results", "processed"):
+            with self.subTest(name), patch("sys.stdout"):
+                folder = self.responder.root / name
+                if folder.exists():
+                    folder.rename(folder.with_name(f"{name}-before"))
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                folder.symlink_to(other)
+                self.responder.answer()
+                self.assertTrue((other / "relay-keys.json").exists())
+                self.assertTrue(folder.is_dir() and not folder.is_symlink())
+
     def submit(self, op="finance.rates_page", params=None, sealed=None, oid=None, lifetime=60, **override):
         oid = oid or str(uuid.uuid4())
         created = datetime.fromtimestamp(self.now, timezone.utc)

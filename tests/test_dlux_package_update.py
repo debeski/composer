@@ -12,6 +12,7 @@ import json
 import shutil
 import os
 import sys
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -23,6 +24,7 @@ from composer.dlux_package_update import (
     PackageUpdateResult,
     apply_package_update,
     prune_releases,
+    release_floor,
     rollback_package_update,
 )
 from composer.dlux_runtime import DluxRuntime
@@ -886,6 +888,35 @@ class OperationLockTests(_Base):
                 pass
         except Exception as exc:  # pragma: no cover - the failure message is the point
             self.fail(f"the operation lock was left held: {exc}")
+
+    def test_a_pipe_never_holds_an_operation(self):
+        """At the lock's name, and in place of the manifest of the release being applied."""
+        lock = self.runtime.state_dir / "package-operation.lock"
+        os.mkfifo(lock)
+        unpacked = self.root / "unpacked"
+        (unpacked / "dlux").mkdir(parents=True)
+        os.mkfifo(unpacked / "dlux" / "release-manifest.json")
+        ops, done = _Ops(), []
+        waiting = threading.Thread(daemon=True, target=lambda: done.extend((
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health), release_floor(unpacked))))
+        waiting.start()
+        waiting.join(5)
+        self.assertEqual(len(done), 2, "it waits for ever")
+        self.assertIn("not a regular file", done[0].message)
+        self.assertEqual(done[1], "")
+
+    def test_neither_an_update_nor_a_rollback_goes_on_without_its_releases_folder(self):
+        self.runtime.releases.rename(self.runtime.root / "releases-before")
+        self.runtime.releases.symlink_to(self.runtime.root / "releases-before")
+        generation, ops, backups = self.runtime.read_generation(), _Ops(), []
+        before = lambda: backups.append(1) or (True, "")
+        for result in (
+            self._apply(ops=ops, before_swap=before)[0],
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health, before_swap=before),
+        ):
+            self.assertFalse(result.ok)
+            self.assertIn("Nothing was changed", result.message)
+        self.assertEqual((self.runtime.read_generation(), backups), (generation, []))
 
     def test_an_update_is_refused_while_another_operation_runs(self):
         backup = unittest.mock.Mock(return_value=(True, "backup taken"))

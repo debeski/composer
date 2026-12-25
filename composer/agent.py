@@ -71,8 +71,8 @@ class ComposerAgent:
         )
         self.bridge_requests = self.bridge_dir / "requests"
         self.bridge_results = self.bridge_dir / "results"
-        self.bridge_requests.mkdir(parents=True, exist_ok=True)
-        self.bridge_results.mkdir(parents=True, exist_ok=True)
+        for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
+            request_files.volume_folder(folder)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )
@@ -319,7 +319,12 @@ class ComposerAgent:
         if not force and fresh and self.store.get_meta("agent_status_digest") == digest:
             return
         self.store.set_meta("agent_status_digest", digest)
-        self._atomic_json(self.agent_status_path, status)
+        try:
+            if self.agent_status_path.is_dir():
+                request_files.refuse(self.agent_status_path, "it is a directory")
+            self._atomic_json(self.agent_status_path, status)
+        except OSError as exc:
+            print(f"⚠ could not write {self.agent_status_path.name}: {exc}", flush=True)
         self._status_written_at = now
 
     def _atomic_json(self, path: Path, payload: Dict[str, Any]):

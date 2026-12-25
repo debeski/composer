@@ -873,6 +873,34 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
             [item] = agent.store.pending_outbox()
             self.assertEqual(item["body"]["state"], "failed")
 
+    def test_the_agent_starts_whatever_stands_at_the_names_of_its_folders(self):
+        for name, plant in (
+            (".", lambda path: path.touch()), (".", lambda path: path.symlink_to(path.parent / "nowhere")),
+            ("requests", lambda path: path.touch()), ("results", lambda path: path.symlink_to("nowhere")),
+            ("agent-status.json", lambda path: path.mkdir()),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"):
+                planted = self._agent(Path(temp_dir)).bridge_dir / name
+                if planted.exists():
+                    planted.rename(planted.with_name(f"{planted.name}-before"))
+                plant(planted)
+                agent = self._agent(Path(temp_dir))
+                agent.publish_agent_status(force=True)
+                self.assertTrue(agent.agent_status_path.is_file())
+                self.assertTrue(agent.bridge_requests.is_dir() and agent.bridge_results.is_dir())
+
+    def test_the_agent_starts_when_its_state_folder_is_something_else(self):
+        for plant in (lambda path: path.touch(), lambda path: path.symlink_to("nowhere")):
+            with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"), \
+                 patch("composer.agent.ComposerAgent._build_client", return_value=None):
+                state = Path(temp_dir) / "volume" / "state"
+                state.parent.mkdir()
+                plant(state)
+                args = agent_args(Path(temp_dir))
+                args.trigger_file, args.bridge_dir, args.status_file = str(state / "image-update-request.json"), None, None
+                self.assertTrue(ComposerAgent(args).bridge_requests.is_dir())
+                self.assertFalse(state.is_symlink())
+
     def test_a_very_long_token_counts_as_none(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             agent = self._agent(Path(temp_dir))
