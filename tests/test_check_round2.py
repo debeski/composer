@@ -454,6 +454,18 @@ class ScaffoldDriftLeftoverTests(_Project):
         as_string = "python -m dlux.updater.supervisor -- bash -c '" + self.SCRIPT.replace("{exec}", "") + "'"
         self.assertIn("without 'exec'", self._check(as_string)["message"])
 
+    def test_a_complete_source_is_not_sent_to_be_copied_and_rebuilt(self):
+        self.source()
+        result = self._check(["bash", "-c", "gunicorn shop.wsgi"])
+        self.assertEqual(result["level"], WARN)
+        self.assertNotIn("startproject", result["manual"] + result["fix"])
+        self.assertNotIn("rebuild", result["manual"] + result["fix"])
+        self.assertIn("put 'exec ' before gunicorn", result["manual"])
+        self.write("entrypoint.sh", "#!/bin/sh\nexec \"$@\"\n")
+        result = self._check(["bash", "-c", "gunicorn shop.wsgi"])
+        self.assertIn("rebuild the image; put 'exec '", result["manual"])
+        self.assertIn("rebuild the project image. Edit the Compose lines", result["fix"])
+
     def test_the_scaffold_shape_and_a_direct_command_pass(self):
         self.source()
         self.assertEqual(self._check(self.command("exec "))["level"], OK)

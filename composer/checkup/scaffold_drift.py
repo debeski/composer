@@ -112,7 +112,8 @@ class ScaffoldDriftMixin:
                     "entrypoint.sh runs the command as its child (\"$@\" without exec), so a stop signal reaches the "
                     "shell, not the server, and the container is killed after its grace period"
                 )
-        if source:
+        source_gaps = bool(gaps)
+        if source_gaps:
             manual.append("copy the missing lines from a fresh 'python -m dlux startproject' by hand, then rebuild "
                           "the image")
         compose = next((c for c in self._maintenance_compose_files() if Path(c).is_file()), "")
@@ -172,7 +173,7 @@ class ScaffoldDriftMixin:
             return _result(OK, "scaffold-drift", "The Dockerfile, entrypoint and Compose files match the current "
                            "scaffold's non-root preparation, task worker and server start.")
         steps = []
-        if source:
+        if source_gaps:
             steps.append("Compare with a fresh 'python -m dlux startproject' (DjangoLux's docs/stack-schema.md) and "
                          "copy the missing lines by hand, then rebuild the project image.")
         if compose_gaps:
