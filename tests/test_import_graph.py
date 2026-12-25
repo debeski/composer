@@ -153,6 +153,11 @@ class PackageTests(unittest.TestCase):
         ]
         self.assertEqual(silent, [])
 
+    def test_the_map_names_every_module(self):
+        text = (ROOT / "docs" / "code-map.md").read_text(encoding="utf-8")
+        top = {name.split(".")[1] for name in MODULES if "." in name} - {"__main__"}
+        self.assertEqual(sorted(name for name in top if f"`{name}`" not in text and f"`{name}/`" not in text), [])
+
     def test_a_class_made_of_pieces_defines_nothing_twice(self):
         """Two pieces with the same method would hide one of them without a word."""
         from composer.agent import ComposerAgent

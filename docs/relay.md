@@ -24,7 +24,7 @@ inline).
 A request names an operation and its parameters; it never carries a URL, header
 or command. Operations come from:
 
-- **Built-in** (`BUILTIN_OPERATIONS` in `composer/relay.py`): shipped with this
+- **Built-in** (`BUILTIN_OPERATIONS` in `composer/relay/`): shipped with this
   release, trusted by being part of it, no lock needed, and a project cannot shadow
   one:
   - `weather.geocode` (city search) and `weather.current` (a reading), both to
