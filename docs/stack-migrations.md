@@ -286,9 +286,9 @@ Both commands use the same guardrails:
   `docker compose config` before writing, stops and removes the containers of the
   services it drops (`composer-updater`, `docker-socket-proxy`) while the file still
   names them, preserves the original under
-  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and replaces it atomically; re-runs
-  are idempotent. It recreates nothing itself and prints `./start.sh` as the step
-  that does;
+  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and rewrites the file in place,
+  keeping its owner and mode; re-runs are idempotent. It recreates nothing itself
+  and prints `./start.sh` as the step that does;
 - the replacement keeps the deployment's own topology: the networks attached to the
   outgoing `docker-socket-proxy` (carried to `composer-executor`) and
   `composer-updater` services, that block's

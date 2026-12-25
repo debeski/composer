@@ -131,7 +131,7 @@ def _apply_stack_migration(
 ) -> Dict[str, Any]:
     """Shared dry-run-first stack migration: transform the Compose file, and on
     --apply validate with `docker compose config`, back up to .xclude/, and
-    atomically write. Used by both agent enable and executor enable."""
+    rewrite the file in place. Used by both agent enable and executor enable."""
     project_root, selected_file, compose_path = _selected_compose_path(project_dir, compose_file)
     contents = read_stack_text(compose_path)
     name_match = re.search(r"(?m)^name:\s*([A-Za-z0-9_-]+)\s*$", contents)
