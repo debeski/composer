@@ -212,8 +212,9 @@ def _expanded(directives: Sequence[Directive], snippets: Mapping[str, Sequence[D
         nonlocal blocks
         if entry.words[:1] == ("import",) and len(entry.words) > 1 and entry.words[1] in snippets:
             blocks += 10000
+            base = blocks  # an import inside this snippet raises the counter again
             for inner in snippets[entry.words[1]]:
-                add(inner, entry, blocks, depth + 1)
+                add(inner, entry, base, depth + 1)
             return
         result.append(entry)
 

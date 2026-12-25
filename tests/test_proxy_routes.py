@@ -62,6 +62,11 @@ class OpenRouteTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.routes(text), [])
 
+    def test_a_snippet_that_imports_another_keeps_its_check(self):
+        text = (PRIVATE_CADDY + "(files) {\n\thandle_path /files/* {\n\t\tforward_auth web:8000 {\n\t\t\turi /sys/files/media-access/\n\t\t}\n"
+                "\t\timport dlux_media_headers\n\t\troot * /app/media\n\t\tfile_server\n\t}\n}\nb.example.com {\n\timport files\n}\n")
+        self.assertEqual(self.routes(text), [])
+
     def test_nginx_locations(self):
         for name, location, count in (
             ("another address", "    location /files/ {\n        alias /app/media/;\n    }\n", 1),
