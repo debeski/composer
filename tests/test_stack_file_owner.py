@@ -88,7 +88,7 @@ class RewriteInPlaceTests(_Project):
 
     def test_the_same_content_is_not_written(self):
         path = self.write("compose.yml", "a: 1\n")
-        with mock.patch.object(safe_files, "_write_all") as write:
+        with mock.patch.object(safe_files.host_files, "_write_all") as write:
             safe_files.rewrite_stack_file(path, "a: 1\n")
         write.assert_not_called()
 
@@ -119,14 +119,14 @@ class RewriteInPlaceTests(_Project):
                 raise OSError(errno.ENOSPC, "No space left on device")
             return real_write(descriptor, data)
 
-        with mock.patch.object(safe_files.os, "write", side_effect=half_then_fail):
+        with mock.patch.object(safe_files.file_owner.os, "write", side_effect=half_then_fail):
             with self.assertRaises(OSError):
                 safe_files.rewrite_stack_file(path, "services:\n  web: {}\n  worker: {}\n")
         self.assertEqual(path.read_text(), "services:\n  web: {}\n")
 
     def test_a_failed_first_write_leaves_no_file(self):
         target = self.root / ".composer-image"
-        with mock.patch.object(safe_files, "_write_all", side_effect=OSError(errno.ENOSPC, "No space left")):
+        with mock.patch.object(safe_files.host_files, "_write_all", side_effect=OSError(errno.ENOSPC, "No space left")):
             with self.assertRaises(OSError):
                 safe_files.rewrite_stack_file(target, "x\n", root=self.root)
         self.assertFalse(os.path.lexists(target))
@@ -152,7 +152,7 @@ class OwnerForTests(_Project):
                 return os.stat_result(values)
             return call
 
-        return mock.patch.multiple(safe_files.os, lstat=fake(real[0]), stat=fake(real[1]))
+        return mock.patch.multiple(safe_files.file_owner.os, lstat=fake(real[0]), stat=fake(real[1]))
 
     def test_a_file_keeps_its_owner(self):
         path = self.write("compose.yml", "a: 1\n")
@@ -249,7 +249,7 @@ class SecretsFileTests(_Project):
 
     def test_a_crash_before_the_rename_leaves_the_old_file_and_no_temp(self):
         path = self.write(".secrets/.env", "A=1\n", mode=0o600)
-        with mock.patch.object(safe_files.os, "replace", side_effect=OSError(errno.EIO, "I/O error")):
+        with mock.patch.object(safe_files.file_owner.os, "replace", side_effect=OSError(errno.EIO, "I/O error")):
             with self.assertRaises(OSError):
                 guidance.set_secret_values(self.root, {"A": "2"})
         self.assertEqual(path.read_text(), "A=1\n")
@@ -261,8 +261,8 @@ class OwnerCannotBeKeptTests(_Project):
 
     def test_the_rename_is_refused_and_nothing_changes(self):
         path = self.write(".secrets/.env", "A=1\n", mode=0o600)
-        with mock.patch.object(safe_files, "owner_for", return_value=OTHER), \
-                mock.patch.object(safe_files, "keep_owner"):
+        with mock.patch.object(safe_files.host_files, "owner_for", return_value=OTHER), \
+                mock.patch.object(safe_files.host_files, "keep_owner"):
             with self.assertRaises(PermissionError) as caught:
                 safe_files.replace_stack_file(path, b"A=2\n", mode=0o600)
         self.assertIn("./start.sh", str(caught.exception))
@@ -281,17 +281,17 @@ class OwnerCannotBeKeptTests(_Project):
 
     def test_in_place_needs_no_chown(self):
         path = self.write("compose.yml", "a: 1\n")
-        with mock.patch.object(safe_files.os, "fchown", side_effect=PermissionError), \
-                mock.patch.object(safe_files.os, "chown", side_effect=PermissionError):
+        with mock.patch.object(safe_files.file_owner.os, "fchown", side_effect=PermissionError), \
+                mock.patch.object(safe_files.file_owner.os, "chown", side_effect=PermissionError):
             safe_files.rewrite_stack_file(path, "a: 2\n")
         self.assertEqual(path.read_text(), "a: 2\n")
 
     def test_root_without_cap_chown_cannot_heal(self):
         status = "Name:\tpython\nCapEff:\t0000000000000002\n"
-        with mock.patch.object(safe_files.os, "geteuid", return_value=0), \
+        with mock.patch.object(safe_files.file_owner.os, "geteuid", return_value=0), \
                 mock.patch("builtins.open", mock.mock_open(read_data=status)):
             self.assertFalse(safe_files.can_chown())
-        with mock.patch.object(safe_files.os, "geteuid", return_value=0), \
+        with mock.patch.object(safe_files.file_owner.os, "geteuid", return_value=0), \
                 mock.patch("builtins.open", mock.mock_open(read_data="CapEff:\t00000000a80425fb\n")):
             self.assertTrue(safe_files.can_chown())
 

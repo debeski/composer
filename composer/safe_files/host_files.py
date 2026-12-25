@@ -1,95 +1,16 @@
-"""Writing and reading files on a volume other services can write to, and host stack files.
-
-The runtime volume is group-writable by the app services, so a name Composer is
-about to write can already exist as a symlink someone else planted. A fixed temp
-name (``.x.json.tmp``) opened with ``open("w")`` follows that link and writes
-Composer's bytes wherever it points. These helpers never open a name that is
-predictable: the temp file is created exclusively under a random name, and
-reads refuse symlinks and anything that is not a regular file of bounded size.
-"""
+"""Rewrites, archives and replaces the stack files in the project folder. An existing file is rewritten in place, so it stays the same file; only the wrappers and the secrets file are replaced by rename."""
 
 from __future__ import annotations
 
 import errno
-import json
 import os
 import shutil
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Iterable, Optional, Tuple, Union
+from typing import Iterable, Optional, Union
 
-from .app_permissions import SHARED_FILE_MODE
-
-PathLike = Union[str, os.PathLike]
-
-#: The default ceiling for a JSON document another service hands Composer.
-MAX_DOCUMENT_BYTES = 65536
-
-
-def _owner_of(path: Path, *, follow: bool) -> Optional[Tuple[int, int]]:
-    try:
-        info = os.stat(path) if follow else os.lstat(path)
-    except OSError:
-        return None
-    return info.st_uid, info.st_gid
-
-
-def owner_for(path: PathLike, root: Optional[PathLike] = None) -> Optional[Tuple[int, int]]:
-    """The owner of a host stack file Composer creates or replaces at ``path``.
-
-    The file's own owner, or for a new file its folder's. Root is not an answer
-    inside a project folder root does not own (``root``, by default the file's
-    folder): Composer runs as root in its container, and that is the owner 1.11.0
-    left on the files it rewrote. The project folder's owner is used instead.
-    None when nothing can be read.
-    """
-    target = Path(path)
-    owner = _owner_of(target, follow=False) if os.path.lexists(target) else None
-    owner = owner or _owner_of(target.parent, follow=True)
-    project = _owner_of(Path(root) if root is not None else target.parent, follow=True)
-    if owner is not None and owner[0] == 0 and project is not None and project[0] != 0:
-        return project
-    return owner
-
-
-#: CAP_CHOWN's bit in /proc/self/status CapEff.
-_CAP_CHOWN = 1 << 0
-
-
-def can_chown() -> bool:
-    """Whether this process may give a file to another user: root with CAP_CHOWN.
-
-    ``composer-executor`` runs as root under ``cap_drop: ALL`` with only
-    ``DAC_OVERRIDE``: it may write any file but give none away.
-    """
-    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
-        return False
-    try:
-        with open("/proc/self/status", encoding="ascii") as stream:
-            for line in stream:
-                if line.startswith("CapEff:"):
-                    return bool(int(line.split()[1], 16) & _CAP_CHOWN)
-    except (OSError, ValueError, IndexError):
-        pass
-    return True
-
-
-def keep_owner(file: Union[int, PathLike], owner: Optional[Tuple[int, int]]) -> None:
-    """Give ``file`` (a descriptor, or a path that is not followed) to ``owner``.
-
-    Only root may hand a file to another user; anyone else keeps the file as
-    theirs, which is already the owner when they own the stack.
-    """
-    if owner is None:
-        return
-    try:
-        if isinstance(file, int):
-            os.fchown(file, *owner)
-        else:
-            os.chown(file, *owner, follow_symlinks=False)
-    except (OSError, AttributeError, NotImplementedError):
-        pass
+from .file_owner import can_chown, keep_owner, owner_for, PathLike
 
 
 # --- Host stack files ---------------------------------------------------------
@@ -327,75 +248,3 @@ def replace_stack_file(path: PathLike, data: Union[str, bytes], *, root: Optiona
             os.unlink(temporary)
         raise
     return target
-
-
-def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_MODE) -> Path:
-    """Write ``data`` to a fresh random temp file beside ``path``, then rename it over.
-
-    The rename replaces whatever ``path`` was, a planted symlink included,
-    without following it. For the runtime volume; host stack files go through
-    ``rewrite_stack_file``.
-    """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
-    )
-    try:
-        os.fchmod(descriptor, mode)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
-    return target
-
-
-def atomic_write_text(path: PathLike, text: str, *, mode: int = SHARED_FILE_MODE) -> Path:
-    return atomic_write_bytes(path, text.encode("utf-8"), mode=mode)
-
-
-def atomic_write_json(path: PathLike, payload: Any, *, sort_keys: bool = True,
-                      mode: int = SHARED_FILE_MODE) -> Path:
-    return atomic_write_text(path, json.dumps(payload, sort_keys=sort_keys) + "\n", mode=mode)
-
-
-def read_bounded(path: PathLike, limit: int = MAX_DOCUMENT_BYTES) -> bytes:
-    """A regular file's bytes, refusing a symlink, a FIFO or more than ``limit`` bytes.
-
-    Raises ``OSError`` for every refusal, so callers that already treat an
-    unreadable file as absent need no new branch.
-    """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0)
-    descriptor = os.open(path, flags)
-    with os.fdopen(descriptor, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{path} is not a regular file")
-        if info.st_size > limit:
-            raise OSError(f"{path} is larger than {limit} bytes")
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise OSError(f"{path} is larger than {limit} bytes")
-    return data
-
-
-def read_tail(path: PathLike, limit: int) -> bytes:
-    """The last ``limit`` bytes of a regular file, refusing a symlink."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0)
-    descriptor = os.open(path, flags)
-    with os.fdopen(descriptor, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{path} is not a regular file")
-        if info.st_size > limit:
-            stream.seek(info.st_size - limit)
-        return stream.read(limit)
