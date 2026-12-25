@@ -15,6 +15,11 @@ class DeploymentEnvironmentMixin:
                 break
             except (OSError, ValueError):
                 continue
+        # An answer of this run, whichever file it went to.
+        environment.update(getattr(self, "_written_secrets", None) or {})
+        if self.dev_mode:
+            own = self.build_compose_env()
+            environment.update({key: own[key] for key in ("NGINX_PORT", "DEBUG", "DEBUG_STATUS") if key in own})
         return environment
 
     @contextmanager

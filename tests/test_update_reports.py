@@ -537,6 +537,13 @@ class UpdateTests(_Volume):
         self.assertNotIn("hunter2", self.status.read_text())
         self.assertNotIn("abc123secret", self.result.read_text())
 
+    def test_a_quarantined_release_keeps_the_databases_line_apart(self):
+        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
+        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
+        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.status)), target_version="1.8.0")
+        self.assertIn("is quarantined", result.message)
+        self.assertNotIn('"shop"', self.status.read_text().replace('\\"', '"'))
+
 
 class TwoContainersTests(_Volume):
     """The agent stages and answers, the executor swaps and restarts."""

@@ -1261,3 +1261,12 @@ class ProxyRepairEnvironmentTests(unittest.TestCase):
         ):
             with self.subTest(module):
                 self.assertEqual(self._environment(module, apply, **plan)["CADDY_SITE"], "from-the-file")
+
+    def test_an_answer_of_this_run_and_the_development_values_come_last(self):
+        Path(".env").write_text("CADDY_SITE=another-file\nDEBUG=False\nNGINX_PORT=80\n", encoding="utf-8")
+        launcher = DockerComposeLauncher()
+        launcher._written_secrets = {"CADDY_SITE": "answered"}
+        self.assertEqual(launcher._compose_env_with_secrets()["CADDY_SITE"], "answered")
+        launcher.dev_mode = True
+        environment = launcher._compose_env_with_secrets()
+        self.assertEqual((environment["DEBUG"], environment["NGINX_PORT"]), ("True", "81"))
