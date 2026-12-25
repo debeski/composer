@@ -532,8 +532,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 #### `proxy-routes`
 
 - **Checks:** recognized pgAdmin routes in `.proxy/Caddyfile`,
-  `.proxy/default.conf.template` and `.nginx/nginx.conf`, independently of the
-  services.
+  `.proxy/default.conf.template` and the two old `.nginx/` names, independently of the
+  services. A left-over `.nginx/` file that nothing reads is skipped.
 - **OK** none. **WARN** recognized legacy routes. **FAIL** unrecognized customized
   pgAdmin routes.
 - **`--fix`:** removes recognized routes and reloads the proxy (this proxy-only path
@@ -597,7 +597,7 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** for `caddy` and `nginx`, that every file they bind-mount from `.proxy/`
   or `.nginx/` exists, then that the proxy accepts `.proxy/Caddyfile`,
-  `.proxy/default.conf.template` and `.nginx/nginx.conf`: `caddy validate` or
+  `.proxy/default.conf.template` and the two old `.nginx/` names: `caddy validate` or
   `nginx -t` in the proxy's own image, as the repairs validate
   ([guarded](#how---fix-is-guarded)), with `--pull never`. No finding without either
   proxy.
@@ -639,7 +639,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **OK** no `/media/` route, or private with every header. **WARN** custom `/media/`
   rules, or only the maintenance page's CSP missing. **FAIL** (security) a route that
   hands out the whole media folder without asking the app, in `.proxy/Caddyfile`, the
-  nginx template or a file in `.proxy/sites/` (the message names the file and line), or a
+  nginx template, a file in `.proxy/sites/` or the
+  [old `.nginx/` file](proxy.md#a-proxy-file-in-nginx) (the message names the file and line), or a
   private proxy file missing a `/media/` header (it names each one). In a file with
   custom rules such a route is a WARN. Text in a comment counts for nothing.
 - **Fix:** on DjangoLux 1.15.3+, `check --fix` (stack schema 4). On an older one, the
@@ -647,10 +648,12 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   with X the newest release this stack still takes inline, or, when none reaches
   1.15.3, a project image on 1.15.3 or later; then `check --fix`
   ([the way out of an old stack](stack-migrations.md#the-way-out-of-an-old-stack)).
+  A file in `.nginx/` is changed by hand, in
+  [these steps](proxy.md#a-proxy-file-in-nginx).
 - **`--fix`:** rewrites an unmodified generated proxy, then re-checks; refuses on
   DjangoLux older than 1.15.3, naming the same way there. Adds missing serving
   headers to a generated schema 4 proxy in place on any DjangoLux, and leaves a
-  route with its own serving headers to a human. Details:
+  route with its own serving headers, and every file in `.nginx/`, to a human. Details:
   [stored files](proxy.md#stored-files) and
   [how stored files are served](proxy.md#how-stored-files-are-served).
 
@@ -676,7 +679,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   file: the server owns them.
 - **OK** it says `repository` or `server` (any case). **WARN** it says something else or
   cannot be read: until it is corrected no stack file is changed here; or, with `--fix`, the repairs left for the repository.
-- **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
+- **`--fix`:** with `repository`, every repair that writes a stack file is held and named. Advice about
+  a value names the pipeline's settings instead of the secrets file.
   Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
 
 #### `fetch-metadata`
@@ -794,6 +798,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   the same key and only the quotes around it are new, the message says to remove them.
 - **Fix:** after a FAIL, put the key this stack had back in the secrets file and run
   `./start.sh`. A new key does not open them, so Composer creates none.
+- **Where the repository owns the stack files:** a missing value is added to the settings the
+  pipeline writes to the server, with a copy kept outside the server, and never committed;
+  only the lines that pass it to the services are a change in the repository. When both are
+  missing, the finding names both. `--fix` asks for no key and writes none there.
 - **`--fix`:** adds `DLUX_KEY: ${DLUX_KEY:-}` beside `DJANGO_SECRET_KEY` in the services
   that lack it (where their `environment:` is one entry per line; otherwise the WARN names
   the line to add by hand), archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and
@@ -934,9 +942,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** that the DjangoLux the stack runs (the active inline release, else the
   image's) has what the layout of its files needs: the private `/media/` route
-  (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. No
-  finding before schema 4, with custom `/media/` rules, or when the version cannot be
-  read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
+  (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. A stack
+  before schema 4 or with custom `/media/` rules is judged by its `worker` service
+  alone. No finding when the version cannot be read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
   every finding that names a DjangoLux; the floors compare its release number.
 - **OK** it has. **FAIL** the files are newer than the image (an image rolled back
   under files `check --fix` moved on): `worker` crash-loops on a DjangoLux without

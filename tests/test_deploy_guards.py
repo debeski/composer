@@ -329,6 +329,30 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
             "1.16.3", "1.17.0b2", [], [{"version": "1.17.0b2", "rollback_compatible": True, "known": None}])
         self.assertEqual(verdict, (True, "1.17.0b2"))
 
+    def test_an_update_that_was_rolled_back_by_itself_counts(self):
+        """It lies in failed/, and its migrations stay in the database."""
+        self.images.pop("debeski/archive:overlay")
+        downgrade_guard.write_record(
+            downgrade_guard.label_versions(OLD), "debeski/archive:old", replace=True,
+            database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
+        )
+        self.launcher.runtime_state = lambda volume: {
+            "manifests": {"failed/1.17.0b2": {"version": "1.17.0b2", "rollback_compatible": True}}}
+        self.launcher.guard_volume = self.launcher.runtime_volume = lambda: "stack_dlux_runtime"
+        real = self.launcher.scan_migrations
+
+        def scan(image, extra=(), volume="", only=False):
+            if not only:
+                return real(image, extra, volume)
+            self.assertEqual(extra, ("/opt/dlux-runtime/failed/1.17.0b2",))
+            return [{"root": extra[0], "kind": "package", "manifest": None, "known": {
+                "dlux": {*OLD_KNOWN["dlux"], "0031_background_jobs", "0032_singleton_cache_revision"}}}]
+
+        self.launcher.scan_migrations = scan
+        ok, message = self.launcher.downgrade_guard()
+        self.assertTrue(ok, message)
+        self.assertIn("with DjangoLux 1.17.0b2's migrations", self.output())
+
 
 class LockedSecretsTests(GuardHarness, unittest.TestCase):
     """An image whose DjangoLux cannot open the stored secrets: smtp-relay runs the image's, whatever the volume has."""
@@ -490,8 +514,10 @@ class MigrationsScriptTests(unittest.TestCase):
     def test_the_runtime_script_lists_every_release_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for version, compatible in (("1.17.0b1", True), ("1.17.0b2", False)):
-                folder = root / "releases" / version / "dlux"
+            for kept, version, compatible in (
+                ("releases", "1.17.0b1", True), ("releases", "1.17.0b2", False), ("failed", "1.17.0b2", False), ("failed", "1.17.0b3", True),
+            ):
+                folder = root / kept / version / "dlux"
                 folder.mkdir(parents=True)
                 (folder / "release-manifest.json").write_text(json.dumps(
                     {"version": version, "migrations": {"rollback_compatible": compatible}}))
@@ -500,8 +526,10 @@ class MigrationsScriptTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             ).stdout
         self.assertEqual(json.loads(out)["manifests"], {
-            "1.17.0b1": {"version": "1.17.0b1", "rollback_compatible": True},
-            "1.17.0b2": {"version": "1.17.0b2", "rollback_compatible": False},
+            "releases/1.17.0b1": {"version": "1.17.0b1", "rollback_compatible": True},
+            "releases/1.17.0b2": {"version": "1.17.0b2", "rollback_compatible": False},
+            "failed/1.17.0b2": {"version": "1.17.0b2", "rollback_compatible": False},
+            "failed/1.17.0b3": {"version": "1.17.0b3", "rollback_compatible": True},
         })
 
 

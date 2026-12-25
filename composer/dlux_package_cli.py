@@ -17,12 +17,14 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from typing import Tuple
 from pathlib import Path
 
 from . import safe_files
-from .dlux_package_update import apply_package_update, rollback_package_update
+from .dlux_package_update import PackageUpdateResult, apply_package_update, rollback_package_update
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
+from .package_report import PackageReport
 from .service_selection import parse_service_list
 
 DEFAULT_RUNTIME_ROOT = "/opt/dlux-runtime"
@@ -122,7 +124,7 @@ def parse_dlux_update_args(argv, *, action="update"):
 AVAILABILITY_FILENAME = "package-available.json"
 
 
-def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, memory=None) -> str:
+def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, memory=None, compose_files=None) -> str:
     """A stack schema refusal (``message``) rewritten to name the real way out, or ``""``.
 
     The release source refuses a release whose stack schema floor the stack is
@@ -132,13 +134,19 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, mem
     then ``check --fix``, then a project image for what no inline release
     reaches (break-it finding #1). ``baked`` (``() -> str``) reads the DjangoLux
     the project image bakes, so no release it is too old for is named; without
-    it no release is held back for its image floor.
+    it no release is held back for its image floor. ``compose_files``: the
+    active ones, where they are not the default.
     """
     from . import dlux_upgrade_path as path
+    from . import media_migration
 
     refusal = path.parse_refusal(message)
     if refusal is None:
         return ""
+    try:
+        by_hand = media_migration.by_hand_reason(media_migration.inspect(Path("."), compose_files))
+    except (OSError, ValueError):
+        by_hand = ""
     try:
         running, _verified = installed_release(runtime.read_active() if runtime.exists() else {})
     except Exception:
@@ -159,7 +167,7 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, mem
     )
     return refusal["summary"] + " " + path.update_way_out(
         refused=refusal["version"], needed=refusal["floor"], stamp=refusal["stamp"],
-        running=running, **found._asdict(),
+        running=running, by_hand=by_hand, **found._asdict(),
     )
 
 
@@ -188,7 +196,7 @@ def release_display(manifest) -> dict:
 
 
 def build_availability_payload(target_version="", *, channel=None, runtime=None, state_dir=None,
-                               baked=None, memory=None) -> dict:
+                               baked=None, memory=None, compose_files=None) -> dict:
     """Resolve and verify the newest release, as a publishable report.
 
     A failure becomes a report too, never an exception: DjangoLux showing "could
@@ -199,6 +207,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     read from ``runtime`` or ``state_dir``; with neither it is stable.
     ``baked`` (``() -> str``) reads the DjangoLux the project image bakes, for the
     stack schema advice (``stack_schema_way_out``); it runs only on a refusal.
+    ``compose_files`` are for it too.
     ``memory`` (a ``WheelMemory``) spares an unchanged release its download.
     """
     from . import dlux_channel
@@ -249,7 +258,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
         return payload
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
-        reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked, memory=memory) or reason
+        reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked, memory=memory, compose_files=compose_files) or reason
     # Only a pinned check can land on one.
     held = quarantine_message(runtime, described["version"]) if runtime is not None else ""
     if held:
@@ -313,7 +322,7 @@ def availability_summary(payload: dict, installed: str = "", verified: bool = Tr
 def run_availability_check(args, runtime) -> int:
     """`composer dlux check`: resolve, verify and publish. Never activates anything."""
     baked = _once(_baked_version_probe(args))
-    payload = build_availability_payload(args.version, runtime=runtime, baked=baked)
+    payload = build_availability_payload(args.version, runtime=runtime, baked=baked, compose_files=_active_files(args))
     path = write_availability(runtime, payload, args.availability_file)
     if not payload.get("available"):
         print(f"✖ {payload['error']}", file=sys.stderr)
@@ -435,9 +444,9 @@ def _build_operations(args, services, *, only_defined=False):
                 f"Refusing to recreate {', '.join(appliers)} without the deployment's "
                 f"secrets: {secrets_error} The release was not activated."
             )
-        ok, _out, err = launcher.recreate_containers(appliers)
+        ok, out, err = launcher.recreate_containers(appliers)
         if not ok:
-            return False, err or ""
+            return False, launcher.start_failure(out, err)
         # A task service under the watching supervisor restarts itself when the
         # activation bumps the generation; a second restart from here stopped it
         # again mid-task. web is still restarted: the health gate reads a fresh
@@ -446,9 +455,9 @@ def _build_operations(args, services, *, only_defined=False):
         if not rest:
             return True, ""
         launcher.restart_services = list(rest)
-        ok, _out, err = launcher.restart_containers()
+        ok, out, err = launcher.restart_containers()
         launcher.restart_services = list(services)
-        return ok, err or ""
+        return ok, "" if ok else launcher.start_failure(out, err)
 
     def health_check():
         # Scope the health wait to the services actually restarted, so an
@@ -457,18 +466,6 @@ def _build_operations(args, services, *, only_defined=False):
         return launcher.monitor_health()
 
     return restart, health_check
-
-
-def _publish(path, result) -> None:
-    if not path:
-        return
-    target = Path(path)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # deploy-status.json lives on the shared runtime volume: replace, never follow.
-        safe_files.atomic_write_json(target, result.as_dict())
-    except OSError:
-        pass
 
 
 def _staged_source(args, runtime):
@@ -547,6 +544,21 @@ BAKED_VERSION_SCRIPT = (
 )
 
 
+def _launcher_for(args):
+    """A launcher on the Compose files ``args`` asks for (``-f``, ``-d``)."""
+    from .launcher import DockerComposeLauncher
+
+    launcher = DockerComposeLauncher()
+    launcher.compose_file = args.file
+    launcher.dev_mode = args.dev
+    launcher.resolve_active_compose_files()
+    return launcher
+
+
+def _active_files(args) -> list:
+    return list(_launcher_for(args).active_compose_files)
+
+
 def _baked_version_probe(args):
     """``() -> str`` for the rollback: the DjangoLux baked into the project image.
 
@@ -558,14 +570,10 @@ def _baked_version_probe(args):
     """
 
     def probe() -> str:
-        from .launcher import DockerComposeLauncher
         from .versions import try_parse
 
         try:
-            launcher = DockerComposeLauncher()
-            launcher.compose_file = args.file
-            launcher.dev_mode = args.dev
-            launcher.resolve_active_compose_files()
+            launcher = _launcher_for(args)
             launcher.resolve_secrets()
             ok, out, _err = launcher.run_docker_compose(
                 ["run", "--rm", "--no-deps", "--entrypoint", "python", "-T",
@@ -691,7 +699,7 @@ def _dry_run(args, runtime, staged) -> int:
             )
             _discard(unpacked)
     except Exception as exc:
-        print(f"✖ {stack_schema_way_out(str(exc), runtime, baked=_baked_version_probe(args)) or exc}",
+        print(f"✖ {stack_schema_way_out(str(exc), runtime, baked=_baked_version_probe(args), compose_files=_active_files(args)) or exc}",
               file=sys.stderr)
         return 1
     held = "" if args.retry_quarantined else quarantine_message(runtime, candidate.version)
@@ -724,30 +732,45 @@ def run_dlux_update(args, argv=None) -> int:
         return _dry_run(args, runtime, staged)
 
     restart, health_check = _build_operations(args, services, only_defined=not explicit)
-    progress = lambda message: print(f"⟳ {message}", flush=True)
+    report = PackageReport(args.status_file, mode=args.mode)
+
+    def progress(message):
+        print(f"⟳ {message}", flush=True)
+        if " " in message:  # A step without a message says only its name.
+            report.note(message)
+
     before_swap = _pre_update_backup(args)
 
-    if args.mode == "rollback":
-        result = rollback_package_update(
-            runtime, restart=restart, health_check=health_check, progress=progress,
-            before_swap=before_swap, baked_version=_baked_version_probe(args),
-            target_version=args.version, force=args.force,
-        )
-    else:
-        result = apply_package_update(
-            runtime, restart=restart, health_check=health_check,
-            target_version=args.version, progress=progress, before_swap=before_swap,
-            retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
-            **({"source": staged} if staged else {}),
+    try:
+        if args.mode == "rollback":
+            result = rollback_package_update(
+                runtime, restart=restart, health_check=health_check, progress=progress,
+                before_swap=before_swap, baked_version=_baked_version_probe(args),
+                target_version=args.version, force=args.force, on_step=report.step,
+            )
+        else:
+            result = apply_package_update(
+                runtime, restart=restart, health_check=health_check,
+                target_version=args.version, progress=progress, before_swap=before_swap,
+                retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
+                on_step=report.step,
+                **({"source": staged} if staged else {}),
+            )
+    except Exception as exc:  # Whoever started it from the panel sees no traceback here.
+        result = PackageUpdateResult(
+            ok=False, critical=report.swapped, detail=traceback.format_exc(),
+            message=f"Composer stopped {report.where()}: {type(exc).__name__}: {exc}",
         )
 
     if not result.ok and not result.critical:
-        # The status file is what DjangoLux shows for a panel-started update.
+        # The report is what DjangoLux shows for a panel-started update.
         result.message = stack_schema_way_out(
-            result.message, runtime, baked=_baked_version_probe(args),
+            result.message, runtime, baked=_baked_version_probe(args), compose_files=_active_files(args),
         ) or result.message
-    _publish(args.status_file, result)
+    report.finish(result)
 
+    if result.detail:
+        print(f"\n{result.detail}\n", file=sys.stderr)
     if result.ok:
         print(f"✔ {result.message}", flush=True)
         return 0

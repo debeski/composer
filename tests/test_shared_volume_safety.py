@@ -68,14 +68,15 @@ class PlantedSymlinkTests(_Tmp):
         self.assertNotClobbered(target)
 
     def test_dlux_package_status_is_replaced_not_followed(self):
-        from types import SimpleNamespace
+        from composer.dlux_package_update import PackageUpdateResult
+        from composer.package_report import RESULT_FILENAME, PackageReport
 
-        from composer import dlux_package_cli
-
-        target = self.root / "deploy-status.json"
-        target.symlink_to(self.victim)
-        dlux_package_cli._publish(str(target), SimpleNamespace(as_dict=lambda: {"status": "completed"}))
+        target, result = self.root / "deploy-status.json", self.root / RESULT_FILENAME
+        for path in (target, result):
+            path.symlink_to(self.victim)
+        PackageReport(str(target)).finish(PackageUpdateResult(ok=True, message="done"))
         self.assertNotClobbered(target)
+        self.assertNotClobbered(result)
 
     def test_watcher_ack(self):
         target = self.root / "image-update-request.json.ack"

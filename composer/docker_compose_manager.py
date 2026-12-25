@@ -23,7 +23,7 @@ from .constants import (
     SUPERVISOR_MODULE,
 )
 from . import registry_login
-from .failure_hints import likely_cause, next_steps, uninformative
+from .failure_hints import hook_failures, kept_container, likely_cause, next_steps, service_reason, uninformative, with_step_log
 from .output_utils import OutputUtilsMixin
 from .service_selection import scoped_service_list
 from .subprocess_runner import SubprocessRunnerMixin
@@ -269,8 +269,10 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
             sections.append("Service state:\n" + "\n".join(f"- {issue}" for issue in issues))
 
         if include_logs:
-            first = [name for name in list(culprits or []) + crashing if name not in excluded]
-            wanted = list(dict.fromkeys(first + list(log_services or [])))
+            # A service that crashed long ago and is not asked about never hides the one that is.
+            asked = [name for name in crashing if not log_services or name in log_services]
+            first = [name for name in list(culprits or []) + asked if name not in excluded]
+            wanted = list(dict.fromkeys(first + list(log_services or []) + crashing))
             wanted += [name for name in failed_services if name not in wanted]
             for service_name in wanted[:3]:
                 ok, out, err = self.run_docker_compose(
@@ -691,6 +693,37 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
             ["up", "-d", "--no-deps", "--force-recreate", *services],
             progress_callback=lambda line: self.emit_progress("Recreate", line),
         )
+
+    def start_failure(self, out: str, err: str) -> str:
+        """Why Compose could not start or restart services: reason, the failed step, their state and logs."""
+        said = f"{out}\n{err}"
+        kept = kept_container(said)
+        if kept:
+            # Read now: the next start of the service removes that container.
+            _ok, log, log_err = self.run_command(["docker", "logs", "--tail", "300", kept], timeout=15)
+            said = with_step_log(said, f"{log}\n{log_err}" if _ok else "")
+        return self.failure_detail(said, "", self.collect_service_diagnostics(culprits=hook_failures(said)))
+
+    def service_failure(self, services: List[str]) -> str:
+        """`` web: <why>`` for the first of ``services`` whose log says why it failed, else "".
+
+        Only what it logged since this run first saw it counts: a restarted
+        container keeps its log, and an error from hours ago explains nothing.
+        """
+        baseline = getattr(self, "health_baseline", None) or {}
+        codes = {}
+        ok, entries, _detail = self.get_compose_ps_entries(include_all=True)
+        for entry in entries if ok else []:
+            codes[entry.get("Service") or entry.get("Name")] = str(entry.get("ExitCode", "")).strip()
+        for service in services:
+            started = sorted(marker[1] for marker in baseline.get(service, {}).values() if marker[1])
+            since = ["--since", started[0]] if started else []
+            ok, out, err = self.run_docker_compose(
+                ["logs", "--no-color", "--tail", "200", *since, service], timeout=15)
+            reason = service_reason(service, f"{out}\n{err}" if ok else "", codes.get(service))
+            if reason:
+                return f" {service}: {reason}"
+        return ""
 
     def migration_applier_services(self) -> List[str]:
         """Services whose `pre_start` applies DjangoLux migrations."""

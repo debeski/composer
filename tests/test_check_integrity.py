@@ -797,7 +797,8 @@ class SteppingStoneTests(_Project):
 
     def test_the_stored_files_check_names_the_stone(self):
         launcher = DockerComposeLauncher()
-        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True}
+        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True,
+                   "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             _in(self.root),
             patch("composer.checkup.media_migration.inspect", return_value=exposed),
@@ -938,7 +939,8 @@ class SteppingStoneTests(_Project):
         from composer import guidance
 
         launcher = DockerComposeLauncher()
-        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True}
+        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True,
+                   "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             self._index(image=">=1.15.0b1"),
             patch("composer.checkup.media_migration.inspect", return_value=exposed),

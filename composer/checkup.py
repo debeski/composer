@@ -13,7 +13,7 @@ from . import check_lock, wrappers
 from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
-from .proxy_cleanup import inspect_legacy_proxy_routes
+from .proxy_cleanup import PROXY_ROUTE_FILES, inspect_legacy_proxy_routes
 from .safe_files import read_stack_text
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES, SecretsMixin
 from . import (
@@ -42,6 +42,7 @@ from . import (
     stack_owner,
     worker_migration,
 )
+from .failure_hints import failure_reason
 from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings, read_stamps
 from .stack_cleanup import OBSOLETE_SERVICES
 
@@ -343,10 +344,14 @@ class CheckupMixin(ConfigMixin, SecretsMixin):
                     WARN, "secret-quotes",
                     f"{path} has {stack_lifecycle.join(names)} in quotes, and the quotes are part of the value{'' if one else 's'}: "
                     f"Docker does not remove them, so the containers get {'it' if one else 'them'} with the quotes.",
-                    fix="On a stack that never ran, remove the quotes. On a running one, keep them around a password or a "
-                    "key (the database and the stored data were made with them), and remove them only where the value "
-                    "does not work, such as an address or a switch. Then run './start.sh'.",
-                    manual=f"check the quotes around {', '.join(names)} in {path}",
+                    **stack_files.advise({
+                        "fix": "On a stack that never ran, remove the quotes. On a running one, keep them around a password "
+                        "or a key (the database and the stored data were made with them), and remove them only where the "
+                        "value does not work, such as an address or a switch. Then run './start.sh'.",
+                        "manual": f"check the quotes around {', '.join(names)} in {path}",
+                    }, f"check the quotes around {', '.join(names)} in {stack_files.SETTINGS}: on a running stack keep them "
+                       "around a password or a key (the database and the stored data were made with them), and remove them "
+                       "only where the value does not work"),
                 )
         return None
 
@@ -827,7 +832,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         )
 
     def _check_proxy_routes(self) -> Dict[str, Any]:
-        inspection = inspect_legacy_proxy_routes(".")
+        inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if inspection["unsupported"]:
             return _result(
                 FAIL,
@@ -1133,16 +1138,22 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
     def _check_media_privacy(self) -> Dict[str, Any]:
         """Stored files must not be served past the app (DjangoLux 1.15.3 security
         fix, stack schema 4); ``check --fix`` switches a generated proxy over."""
-        state = media_migration.inspect(Path("."))
+        state = media_migration.inspect(Path("."), self._maintenance_compose_files())
         exposed = sorted(name for name, kind in state["files"].items() if kind == media_migration.LEGACY)
         if exposed:
+            by_hand = [name for name in exposed if name in state["old"]]
+            steps = [self._stored_files_way_out()] if state["rewritable"] else []
+            if by_hand:
+                steps.append(media_migration.old_proxy_way_out(by_hand, self._running_dlux_version()))
             return _result(
                 FAIL,
                 "stored-files",
                 "SECURITY: the proxy serves every /media/ file without authorization ("
                 + ", ".join(exposed)
                 + "), so anyone who can reach this site can download stored files by URL without signing in.",
-                fix=self._stored_files_way_out(),
+                fix=" ".join(steps),
+                manual=f"close /media/ in {', '.join(by_hand)} by hand (docs/proxy.md, stored files), then "
+                "./start.sh restart nginx" if by_hand else "",
             )
         named = media_migration.describe_open(state)
         if set(state["open"]) - set(state["custom"]):
@@ -1162,7 +1173,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
                 "alone; make sure private stored files are not served to signed-out visitors."
                 + (f" The whole folder is served at {named}." if named else ""),
-                fix="Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
+                fix=f"{media_migration.by_hand_reason(state)}." if set(state["custom"]) & set(state["old"]) else
+                "Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
             )
         if not state["files"]:
@@ -1199,10 +1211,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if state["hardenable"]:
             steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is recreated).")
         if manual:
-            restart = " or ".join(
-                service for service, name in (("caddy", "Caddyfile"), ("nginx", "default.conf.template"))
-                if any(entry.endswith(name) for entry in manual)
-            )
+            restart = " or ".join(sorted({"caddy" if entry.endswith("Caddyfile") else "nginx" for entry in manual}))
             steps.append(
                 f"Add them to {', '.join(manual)} by hand from a fresh 'python -m dlux startproject': the "
                 "dlux_media_headers snippet and its import in both /media/ routes (Caddy), or the $dlux_media_csp and "
@@ -1314,11 +1323,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if not choice["wanted"] and not choice["problems"]:
             return None
         if choice["problems"]:
+            wrong = " and ".join(sorted({problem.split("=")[0].split(" ")[0] for problem in choice["problems"]}))
             return _result(
                 FAIL, name, "The secrets file has a value Caddy or Compose cannot use: " + "; ".join(choice["problems"]) + ".",
-                fix="Correct it in the secrets file, then run './start.sh check --fix'.",
-                manual="correct " + " and ".join(sorted({problem.split("=")[0].split(" ")[0] for problem in choice["problems"]}))
-                + " in the secrets file",
+                **stack_files.advise({
+                    "fix": "Correct it in the secrets file, then run './start.sh check --fix'.",
+                    "manual": f"correct {wrong} in the secrets file",
+                }, f"correct {wrong} in {stack_files.SETTINGS}"),
             )
         state = edge.inspect(Path("."), self._maintenance_compose_files(), environment)
         asked = []
@@ -1366,9 +1377,12 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 WARN, name, f"Caddy serves https, and BASE_URL is {base or 'not set'}: links in emails and sign-ins lead "
                 "to the wrong address.",
-                fix="Set BASE_URL to the https address in the secrets file, add it to ALLOWED_URLS and its hostname to "
-                "ALLOWED_HOSTS, then run './start.sh'.",
-                manual="set BASE_URL, ALLOWED_URLS and ALLOWED_HOSTS to the https address",
+                **stack_files.advise({
+                    "fix": "Set BASE_URL to the https address in the secrets file, add it to ALLOWED_URLS and its "
+                    "hostname to ALLOWED_HOSTS, then run './start.sh'.",
+                    "manual": "set BASE_URL, ALLOWED_URLS and ALLOWED_HOSTS to the https address",
+                }, f"set BASE_URL to the https address in {stack_files.SETTINGS}, add it to ALLOWED_URLS and its hostname "
+                   "to ALLOWED_HOSTS"),
             )
         return _result(OK, name, f"The stack has {what}.")
 
@@ -1411,8 +1425,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"DLUX_FRONT_PROXY in {where} is in quotes. './start.sh' passes the quotes to Caddy as part of "
                 "the value, and Caddy does not start with a quoted list"
                 + (" once it reads the variable." if pending else "."),
-                fix="Remove the quotes and separate the entries with spaces "
-                "(DLUX_FRONT_PROXY=10.0.0.5 192.168.10.0/24).",
+                **stack_files.advise({
+                    "fix": "Remove the quotes and separate the entries with spaces "
+                    "(DLUX_FRONT_PROXY=10.0.0.5 192.168.10.0/24).",
+                }, f"remove the quotes around DLUX_FRONT_PROXY in {stack_files.SETTINGS} and separate the entries with "
+                   "spaces"),
             )
         if state["invalid"]:
             commas = any("," in entry for entry in state["invalid"])
@@ -1423,10 +1440,13 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 f"private_ranges: {', '.join(state['invalid'])}. "
                 + ("Caddy would not start with them once it reads the variable." if pending
                    else "Caddy does not start with them."),
-                fix="List the front proxy's addresses or ranges separated by spaces"
-                + (", not commas" if commas else "")
-                + " (DLUX_FRONT_PROXY=10.0.0.5 192.168.10.0/24), set it to private_ranges, or leave it empty "
-                "to trust no proxy.",
+                **stack_files.advise({
+                    "fix": "List the front proxy's addresses or ranges separated by spaces"
+                    + (", not commas" if commas else "")
+                    + " (DLUX_FRONT_PROXY=10.0.0.5 192.168.10.0/24), set it to private_ranges, or leave it empty "
+                    "to trust no proxy.",
+                }, f"correct DLUX_FRONT_PROXY in {stack_files.SETTINGS}: the front proxy's addresses or ranges separated "
+                   f"by spaces{', not commas' if commas else ''}, private_ranges, or empty to trust no proxy"),
             )
         if pending:
             if state["set"]:
@@ -1462,11 +1482,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "Caddy trusts forwarded client addresses (X-Forwarded-For) from every private network, so a "
                 "client on a private network that reaches Caddy directly can choose the address DjangoLux "
                 "records (login lockout, audit log).",
-                fix=f"Set DLUX_FRONT_PROXY in {secrets} to the front proxy's address(es), space-separated "
-                "(DLUX_FRONT_PROXY=10.0.0.5), set it empty (DLUX_FRONT_PROXY=) if users reach this server "
-                "directly, or set it to private_ranges to keep this on purpose. Without a setting, firewall "
-                f"the server so only the front proxy reaches Caddy's published port {state['port']}. Apply a "
-                f"changed {secrets} with './start.sh', which recreates caddy.",
+                **stack_files.advise({
+                    "fix": f"Set DLUX_FRONT_PROXY in {secrets} to the front proxy's address(es), space-separated "
+                    "(DLUX_FRONT_PROXY=10.0.0.5), set it empty (DLUX_FRONT_PROXY=) if users reach this server "
+                    "directly, or set it to private_ranges to keep this on purpose. Without a setting, firewall "
+                    f"the server so only the front proxy reaches Caddy's published port {state['port']}. Apply a "
+                    f"changed {secrets} with './start.sh', which recreates caddy.",
+                }, f"set DLUX_FRONT_PROXY in {stack_files.SETTINGS} to the front proxy's address(es), space-separated, "
+                   "empty if users reach this server directly, or private_ranges to keep this on purpose"),
             )
         ranges = list(dict.fromkeys(state["ranges"]))
         if not ranges:
@@ -1495,20 +1518,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         answer. None when the layout or the version cannot be read.
         """
         schema, _why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
-        if schema is None or schema < 4:
-            return None
+        placed = schema is not None and schema >= 4
         needs = [(media_migration.MEDIA_ACCESS_FLOOR, "the private /media/ route, which asks DjangoLux before "
-                  "serving a stored file (stack schema 4)")]
-        if schema >= 5:
+                  "serving a stored file (stack schema 4)")] if placed else []
+        # The worker needs it whatever proxy file keeps the layout below schema 5.
+        if (placed and schema >= 5) or (
+            worker_migration.WORKER in self.services
+            and worker_migration.runs_dlux_worker(Path("."), self._maintenance_compose_files())
+        ):
             needs.append((worker_migration.WORKER_FLOOR, "the worker service, which runs 'manage.py dlux_worker' "
                           "(stack schema 5)"))
         running = self._running_dlux_version()
-        if running is None:
+        if running is None or not needs:
             return None
         version = version_text(running)
         unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
         if not unmet:
-            return _result(OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).")
+            return _result(
+                OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).",
+            ) if placed else None
         floor = version_text(max(item[0] for item in unmet))
         return _result(
             FAIL,
@@ -1557,7 +1585,6 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         what it writes: no network, nothing pulled (an image that is not here is
         not validated) and nothing created but the throwaway container.
         """
-        from .proxy_cleanup import PROXY_ROUTE_FILES
         from .stack_cleanup import StackCleanupError, judge_proxy_file
 
         name = "proxy-config"
@@ -1935,6 +1962,17 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         "be asked for it, or create the account now with './start.sh run -m web createsuperuser'."
     )
 
+    def _admin_way_out(self) -> Dict[str, str]:
+        """Setting the password, or creating the account; ``check --fix`` asks for none where a pipeline owns the files."""
+        account = "./start.sh run -m web createsuperuser"
+        if not stack_files.in_repository("."):
+            return {"fix": self.ADMIN_WAY_OUT, "manual": f"set ADMIN_PASS in the secrets file, or '{account}'"}
+        advice = stack_files.in_the_settings(f"set ADMIN_PASS in {stack_files.SETTINGS}")
+        return {
+            "fix": f"{advice['fix']} Or create the account now with '{account}'.",
+            "manual": f"{advice['manual']}, or '{account}'",
+        }
+
     def _check_admin_pass(self) -> Optional[Dict[str, Any]]:
         """Will the migrator create the first admin? Only when ``ADMIN_PASS`` is set and not ``admin``."""
         referenced, value, _supplied = self._compose_value(guidance.ADMIN_KEY)
@@ -1948,8 +1986,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "admin-pass",
             f"ADMIN_PASS is {what}, so DjangoLux's migrator creates no admin account: a stack that has none yet "
             f"starts with no account to sign in with. {guidance.ADMIN_WHY}",
-            fix=self.ADMIN_WAY_OUT,
-            manual="set ADMIN_PASS in the secrets file, or './start.sh run -m web createsuperuser'",
+            **self._admin_way_out(),
         )
 
     def _check_admin_pass_default(self) -> Optional[Dict[str, Any]]:
@@ -1993,11 +2030,14 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "postgres-password",
             f"POSTGRES_PASSWORD {why}: anything that reaches the database on its network signs in with a password "
             "anyone can look up.",
-            fix="Before the first start, set a long random POSTGRES_PASSWORD in the secrets file. A database already "
-            "in use keeps the password it was created with: change it inside PostgreSQL first (ALTER USER … "
-            "PASSWORD …), then set the same value in the secrets file and run './start.sh'. Composer does not "
-            "rotate it.",
-            manual="change the password inside PostgreSQL first, then set POSTGRES_PASSWORD in the secrets file",
+            **stack_files.advise({
+                "fix": "Before the first start, set a long random POSTGRES_PASSWORD in the secrets file. A database "
+                "already in use keeps the password it was created with: change it inside PostgreSQL first (ALTER USER … "
+                "PASSWORD …), then set the same value in the secrets file and run './start.sh'. Composer does not "
+                "rotate it.",
+                "manual": "change the password inside PostgreSQL first, then set POSTGRES_PASSWORD in the secrets file",
+            }, "change the password inside PostgreSQL first (ALTER USER … PASSWORD …) unless the database was never "
+               f"started, set the same POSTGRES_PASSWORD in {stack_files.SETTINGS}"),
         )
 
     def ask_first_admin(self, stdin=None, reader=None) -> None:
@@ -2048,7 +2088,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 line = found[-1]
                 break
         what = line or "ADMIN_PASS is empty or 'admin', so the migrator creates no admin account on a stack that has none."
-        return [f"No admin account was created. {what}", f"Way out: {self.ADMIN_WAY_OUT}"]
+        return [f"No admin account was created. {what}", f"Way out: {self._admin_way_out()['fix']}"]
 
     def _check_app_permissions(self, deep: bool = False) -> Optional[Dict[str, Any]]:
         """Can the uid the app image runs as use the data its services mount?
@@ -2205,8 +2245,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 WARN, name,
                 f"{detail} {update_policy.ENV_KEY} has an unknown value in the secrets file, so it counts as none.",
-                fix=f"Set {update_policy.ENV_KEY} to all, none, or a comma list of inline, image and composer "
-                "in the secrets file, then run './start.sh'.",
+                **stack_files.advise({
+                    "fix": f"Set {update_policy.ENV_KEY} to all, none, or a comma list of inline, image and composer "
+                    "in the secrets file, then run './start.sh'.",
+                }, f"set {update_policy.ENV_KEY} to all, none, or a comma list of inline, image and composer in "
+                   f"{stack_files.SETTINGS}"),
             )
         if update_policy.needs_path_lists(raw):
             older = self._policy_path_list_readers()
@@ -2300,6 +2343,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             edits = set()
         left = [name for name in missing if name not in edits]
         line = by_hand(left or list(missing))
+        if stack_files.in_repository("."):
+            if not left:
+                return {"fix": stack_files.IN_THE_REPOSITORY, "manual": "in the repository, then deploy"}
+            start = stack_files.IN_THE_REPOSITORY if edits else f"{stack_files.NOT_HERE}, and deploy."
+            return {"fix": f"{start} {line}", "manual": f"in the repository, then deploy: {line[0].lower()}{line[1:]}"}
         if not left:
             return {"fix": f"Run './start.sh check --fix': {adds}", "manual": line[0].lower() + line[1:]}
         run = "Run './start.sh check --fix' for the rest. " if edits else ""
@@ -2317,8 +2365,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     FAIL, name,
                     "DLUX_KEY is in quotes, and the stored secrets were locked with it without them: after the next "
                     "start two-factor sign-in, mail and the server-key backups cannot be opened.",
-                    fix="Remove the quotes around DLUX_KEY in the secrets file, then run './start.sh'.",
-                    manual="remove the quotes around DLUX_KEY in the secrets file",
+                    **stack_files.advise({
+                        "fix": "Remove the quotes around DLUX_KEY in the secrets file, then run './start.sh'.",
+                        "manual": "remove the quotes around DLUX_KEY in the secrets file",
+                    }, f"remove the quotes around DLUX_KEY in {stack_files.SETTINGS}"),
                 )
             if not value:
                 problem = "DLUX_KEY is not set, and the stored secrets are locked with it"
@@ -2326,35 +2376,50 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 problem = "DLUX_KEY is not the key the stored secrets were locked with"
             if problem:
                 put_back = "put the DLUX_KEY this stack had back in the secrets file, then run './start.sh'"
+                advice = stack_files.advise(
+                    {"fix": f"{put_back[0].upper()}{put_back[1:]}.", "manual": put_back},
+                    f"put the DLUX_KEY this stack had back in {stack_files.SETTINGS}")
                 return _result(
                     FAIL, name,
                     f"{problem}: two-factor sign-in, mail and the server-key backups cannot be opened.",
-                    fix=f"{put_back[0].upper()}{put_back[1:]}. A new key does not open them, so Composer creates none.",
-                    manual=put_back,
+                    fix=f"{advice['fix']} A new key does not open them, so Composer creates none.",
+                    manual=advice["manual"],
                 )
         missing = dlux_key_env.missing_services(self.compose_config_json() or {})
         if missing:
-            return _result(
-                WARN, name,
+            message = (
                 f"The stack does not pass DLUX_KEY to {stack_lifecycle.join(missing)}, so "
-                f"{'it' if len(missing) == 1 else 'they'} cannot open what the key locks.",
-                **self._add_or_by_hand(
-                    missing, lambda: dlux_key_env.preview(".", self._maintenance_compose_files()),
-                    "it adds the line beside DJANGO_SECRET_KEY.", dlux_key_env.by_hand),
+                f"{'it' if len(missing) == 1 else 'they'} cannot open what the key locks."
             )
+            advice = self._add_or_by_hand(
+                missing, lambda: dlux_key_env.preview(".", self._maintenance_compose_files()),
+                "it adds the line beside DJANGO_SECRET_KEY.", dlux_key_env.by_hand)
+            if not value and stack_files.in_repository("."):
+                # Two changes in two places: the lines are the repository's, the value is not.
+                key = stack_files.set_dlux_key()
+                message += " DLUX_KEY itself is not set either."
+                advice = {
+                    "fix": f"{advice['fix']} {key['fix']}",
+                    "manual": f"pass DLUX_KEY to {stack_lifecycle.join(missing)} in the repository, {key['manual']}",
+                }
+            return _result(WARN, name, message, **advice)
         if not value:
             return _result(
                 WARN, name,
                 "DLUX_KEY is not set, so DjangoLux locks its stored secrets with DJANGO_SECRET_KEY and loses them "
                 "when that changes.",
-                fix="Run './start.sh check --fix' at a terminal: it creates a key and shows it once, or takes the one "
-                "you have.",
-                manual="set DLUX_KEY in the secrets file to at least 32 random characters, and keep a copy elsewhere",
+                **(stack_files.set_dlux_key() if stack_files.in_repository(".") else {
+                    "fix": "Run './start.sh check --fix' at a terminal: it creates a key and shows it once, or takes the "
+                    "one you have.",
+                    "manual": "set DLUX_KEY in the secrets file to at least 32 random characters, and keep a copy elsewhere",
+                }),
             )
         if len(value) < dlux_key_env.MIN_LENGTH:
             return _result(
                 WARN, name, f"DLUX_KEY has {len(value)} characters; DjangoLux wants at least {dlux_key_env.MIN_LENGTH}.",
-                fix="Set a longer random DLUX_KEY in the secrets file, then run './start.sh'.",
+                **stack_files.advise(
+                    {"fix": "Set a longer random DLUX_KEY in the secrets file, then run './start.sh'."},
+                    f"set a longer random DLUX_KEY in {stack_files.SETTINGS}, keep a copy outside the server"),
             )
         return _result(OK, name, "DLUX_KEY is set and reaches the services that open stored secrets.")
 
@@ -2372,8 +2437,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 WARN, name,
                 f"The secrets file sets {stack_lifecycle.join(old)}, a name only the first 1.19 betas used: "
                 "DjangoLux does not read it, so that sign-in uses System Settings alone.",
-                fix=f"Rename {renames} in the secrets file, then run './start.sh check --fix' and './start.sh'.",
-                manual=f"rename {renames} in the secrets file",
+                **stack_files.advise({
+                    "fix": f"Rename {renames} in the secrets file, then run './start.sh check --fix' and './start.sh'.",
+                    "manual": f"rename {renames} in the secrets file",
+                }, f"rename {renames} in {stack_files.SETTINGS}"),
             )
         missing = signin_env.missing_services(model, wanted)
         if missing:
@@ -2394,18 +2461,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if source and not present:
                 return _result(
                     WARN, name, f"Apple's key is expected in {source}, and there is no such file.",
-                    fix=f"Save the .p8 file as {source}, then run './start.sh check --fix' and './start.sh'.",
-                    manual=f"save Apple's .p8 file as {source}",
+                    **stack_files.advise({
+                        "fix": f"Save the .p8 file as {source}, then run './start.sh check --fix' and './start.sh'.",
+                        "manual": f"save Apple's .p8 file as {source}",
+                    }, f"add Apple's .p8 file to {stack_files.SETTINGS}, as {source}", what="file"),
                 )
             if unmounted:
                 return _result(
                     WARN, name,
                     f"{signin_env.KEY_FILE} names {path}, which is not mounted in {stack_lifecycle.join(unmounted)}: "
                     "Sign in with Apple does not work.",
-                    fix="Run './start.sh check --fix': it mounts the file in web and worker." if present else
-                    f"Save the .p8 file in {signin_env.HOST_FOLDER}/ and set "
-                    f"{signin_env.KEY_FILE}={signin_env.EXAMPLE}, then run './start.sh check --fix'.",
-                    manual=f"mount Apple's .p8 file at {path} in web and worker, read-only",
+                    **({
+                        "fix": "Run './start.sh check --fix': it mounts the file in web and worker.",
+                        "manual": f"mount Apple's .p8 file at {path} in web and worker, read-only",
+                    } if present else stack_files.advise({
+                        "fix": f"Save the .p8 file in {signin_env.HOST_FOLDER}/ and set "
+                        f"{signin_env.KEY_FILE}={signin_env.EXAMPLE}, then run './start.sh check --fix'.",
+                        "manual": f"mount Apple's .p8 file at {path} in web and worker, read-only",
+                    }, f"in {stack_files.SETTINGS}, add Apple's .p8 file under {signin_env.HOST_FOLDER}/ and set "
+                       f"{signin_env.KEY_FILE}={signin_env.EXAMPLE}", what="file")),
                 )
         return _result(OK, name, "The sign-in values in the secrets file reach web and worker.")
 
@@ -2578,6 +2652,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             "(for GitLab, a deploy token with read_registry only), then run './start.sh' so composer-agent and "
             "composer-executor read it."
         )
+        if stack_files.in_repository("."):
+            setting = stack_files.in_the_settings(
+                "add a read-only login, COMPOSER_REGISTRY_USERNAME and COMPOSER_REGISTRY_PASSWORD (for GitLab, a deploy "
+                f"token with read_registry only), to {stack_files.SETTINGS}")["fix"]
         if reason in (registry.LOGIN_REQUIRED, registry.NOT_FOUND) and registry_login.is_bare_name(image):
             return _result(
                 OK, name,
@@ -2595,8 +2673,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return _result(
                 FAIL, name,
                 f"{host} refused the registry login for {image}, so updates are neither noticed nor pulled.",
-                fix="Check COMPOSER_REGISTRY_USERNAME and COMPOSER_REGISTRY_PASSWORD in the secrets file (a deploy "
-                "token must be active and allowed to read this repository), then run './start.sh'.",
+                **stack_files.advise({
+                    "fix": "Check COMPOSER_REGISTRY_USERNAME and COMPOSER_REGISTRY_PASSWORD in the secrets file (a deploy "
+                    "token must be active and allowed to read this repository), then run './start.sh'.",
+                }, f"correct COMPOSER_REGISTRY_USERNAME and COMPOSER_REGISTRY_PASSWORD in {stack_files.SETTINGS} (a "
+                   "deploy token must be active and allowed to read this repository)"),
             )
         if reason == registry.NOT_FOUND:
             return _result(
@@ -3733,7 +3814,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             result.get("name") == "maintenance-page" and result.get("level") == WARN for result in results
         )
         obsolete = sorted(OBSOLETE_SERVICES.intersection(self.services))
-        proxy_inspection = inspect_legacy_proxy_routes(".")
+        proxy_inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if proxy_inspection["unsupported"]:
             fixes.append(
                 _result(
@@ -3745,8 +3826,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
             return {"fixes": fixes, "refused": True, "pending": False}
         proxy_routes = proxy_inspection["recognized"]
-        media_state = media_migration.inspect(Path("."))
-        media_exposed = media_state["exposed"]
+        media_state = media_migration.inspect(Path("."), self._maintenance_compose_files())
+        media_exposed = bool(media_state["rewritable"])
         media_headers = media_state["hardenable"]
         try:
             front_proxy_files = front_proxy.inspect(
@@ -3914,9 +3995,10 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 fixes.append(_result(
                     WARN, "stack-files",
                     f"Not changed here, because the repository owns the stack files ({stack_files.FILENAME}): "
-                    + stack_files.describe(held) + ".",
+                    + stack_files.describe(held, repository=True) + ".",
                     fix=stack_files.IN_THE_REPOSITORY,
-                    manual="make these changes in the repository, then deploy: " + stack_files.describe(held),
+                    manual="make these changes in the repository, then deploy: "
+                    + stack_files.describe(held, repository=True),
                 ))
             # The deploy brings the secrets too: an answer written here would be lost with the next one.
             plan["secret_writes"] = {}
@@ -4343,7 +4425,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         ) if wanted]
         read_only = self._read_only_stack_files() if compose_repairs else []
         proxy_read_only = self._read_only_stack_files_only(
-            [".proxy/Caddyfile", ".proxy/default.conf.template", ".nginx/nginx.conf"]
+            [str(path) for path in PROXY_ROUTE_FILES]
         ) if proxy_repairs else []
         if read_only or proxy_read_only:
             from .stack_schema import read_only_message
@@ -5272,7 +5354,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if finish is not None:
                 finish()
             if not ok:
-                detail = (str(err or out or "").strip().splitlines() or ["Compose gave no reason"])[-1][:500]
+                detail = failure_reason(self.start_failure(out, err)).rstrip(".")
                 return False, _result(
                     FAIL, name,
                     f"Could not recreate {join(services)}: {detail}. Read '{logs}', fix the cause, then run "

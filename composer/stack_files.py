@@ -14,7 +14,9 @@ server, so no existing deployment changes.
 With ``repository``, ``check --fix`` and the Operations card keep every repair of
 the server itself (file owners, data access, leftover containers, Redis
 recovery, the published maintenance page) and report a file repair as something
-to change in the repository. One exception stays, because a start needs it: the
+to change in the repository. A missing or wrong value is not a file repair: the
+pipeline writes the secrets file from its own settings on every deploy, so that
+advice names those settings (``advise``), never a commit. One exception stays, because a start needs it: the
 resident block is pointed at ``.composer-image`` before ``up``.
 """
 
@@ -61,13 +63,31 @@ REPAIRS: Dict[str, str] = {
 #: Findings whose repair writes a stack file; the rest are about the server itself.
 FINDINGS = frozenset({
     "admin-pass-default", "celery", "dlux-key", "docker-proxy", "front-proxy", "https", "maintenance-page",
-    "proxy-routes", "redis-persistence", "relay-env", "removed-services", "resident-commands", "scaffold-drift",
+    "proxy-routes", "redis-persistence", "registry-login", "relay-env", "removed-services", "resident-commands", "scaffold-drift",
     "send-files", "signin-env", "stack-schema", "stored-files", "task-worker", "topology", "update-policy",
 })
+#: Of those, the ones that can also ask for a change by hand in a proxy file.
+PROXY_FINDINGS = frozenset({"proxy-routes", "send-files", "stored-files"})
+THERE_TOO = (
+    "Make that change in the repository too: it owns these files (.composer-files), and the next deploy writes its copy back."
+)
+#: The same, where the bare name would read as "commit the value".
+IN_THE_FILES: Dict[str, str] = {
+    "relay_env_files": "the lines that pass the mail relay's settings",
+    "update_policy_files": "the lines that pass DLUX_UPDATE_POLICY",
+    "admin_pass_files": "the published default for ADMIN_PASS",
+    "front_proxy_files": "the lines that read DLUX_FRONT_PROXY",
+    "dlux_key_files": "the lines that pass DLUX_KEY",
+    "signin_env_files": "the lines that pass the Google and Apple sign-in values",
+    "https_files": "the lines that read CADDY_HTTPS and CADDY_BIND",
+}
+NOT_HERE = "Change it in the repository, not here"
 IN_THE_REPOSITORY = (
-    "Change it in the repository, not here: run './start.sh check --fix' in a checkout of the project, commit what it "
+    f"{NOT_HERE}: run './start.sh check --fix' in a checkout of the project, commit what it "
     "changes (the deploy folder's copy too), and deploy."
 )
+#: Where a value lives when a pipeline writes the secrets file.
+SETTINGS = "the settings the pipeline writes to this server"
 NEXT_DEPLOY = (
     "the repository owns this server's stack files (.composer-files), so the next deploy writes its Composer version "
     "back; change it there too"
@@ -96,23 +116,55 @@ def in_repository(project_dir=".") -> bool:
     return read(project_dir)[0] == REPOSITORY
 
 
-def describe(keys) -> str:
-    return "; ".join(REPAIRS.get(key, key) for key in keys)
+def describe(keys, *, repository: bool = False) -> str:
+    words = {**REPAIRS, **IN_THE_FILES} if repository else REPAIRS
+    return "; ".join(words.get(key, key) for key in keys)
+
+
+def in_the_settings(change: str, *, what: str = "value") -> Dict[str, str]:
+    """``fix`` and ``manual`` for a value the pipeline has to bring; ``change`` says what to do in ``SETTINGS``."""
+    return {
+        "fix": f"{change[0].upper()}{change[1:]}, then deploy. Never commit the {what}, and do not change it on this "
+        "server: the next deploy would undo that.",
+        "manual": f"{change}, then deploy",
+    }
+
+
+def advise(server: Mapping[str, str], change: str, *, what: str = "value") -> Dict[str, str]:
+    """``server`` where the server owns its files, else the same step in the pipeline's settings."""
+    return in_the_settings(change, what=what) if in_repository(".") else dict(server)
+
+
+def set_dlux_key() -> Dict[str, str]:
+    return in_the_settings(
+        f"add DLUX_KEY (at least 32 random characters) to {SETTINGS}, keep a copy outside the server")
 
 
 def redirect(results: List[Dict[str, Any]]) -> None:
-    """Point each file finding's advice at the repository, in place."""
+    """Point each file finding's advice at the repository, in place. Advice that says so already is left alone. A step
+    by hand in a proxy file stays: closing a hole on the server must not wait for a deploy."""
     for result in results:
         name = str(result.get("name") or "")
         if result.get("level") == "ok" or not (name in FINDINGS or name.startswith("wrapper:")):
             continue
-        if "check --fix" in str(result.get("fix") or ""):
-            result["fix"] = IN_THE_REPOSITORY
-            result["manual"] = "in the repository, then deploy"
+        fix, manual = str(result.get("fix") or ""), str(result.get("manual") or "")
+        if fix.startswith(NOT_HERE):
+            continue
+        by_hand = manual if name in PROXY_FINDINGS else ""
+        if "check --fix" in fix:
+            result["fix"] = f"{IN_THE_REPOSITORY} Also {by_hand}. {THERE_TOO}" if by_hand else IN_THE_REPOSITORY
+            result["manual"] = f"{by_hand}; then the same in the repository" if by_hand else "in the repository, then deploy"
+        elif name in PROXY_FINDINGS and fix:
+            result["fix"] = f"{fix} {THERE_TOO}"
+            if by_hand:
+                result["manual"] = f"{by_hand}; then the same in the repository"
 
 
-def for_the_repository(repair: Mapping[str, Any]) -> Dict[str, Any]:
-    """An Operations preview entry whose file change belongs in the repository: the diff stays, no file is written."""
+def for_the_repository(repair: Mapping[str, Any], also: str = "") -> Dict[str, Any]:
+    """An Operations preview entry whose file change belongs in the repository: the diff stays, no file is written.
+
+    ``also``: what the pipeline's settings lack besides."""
     if not repair.get("files"):
         return dict(repair)
-    return {**repair, "files": [], "note": f"In the repository: {', '.join(repair['files'])}. {IN_THE_REPOSITORY}"}
+    note = f"In the repository: {', '.join(repair['files'])}. {IN_THE_REPOSITORY}"
+    return {**repair, "files": [], "note": f"{note} {also}".rstrip()}
