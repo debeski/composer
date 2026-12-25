@@ -165,7 +165,7 @@ class ReleasesMixin:
         quarantined while its record stays on the volume.
         """
         record = self.failed / normalize_version(version)
-        if not (record.exists() or record.is_symlink()):
+        if self.failed.is_symlink() or not (record.exists() or record.is_symlink()):
             return None
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         target = self.failed / f"{record.name}.{label}-{stamp}"

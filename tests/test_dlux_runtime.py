@@ -222,6 +222,8 @@ class StagingTests(unittest.TestCase):
         other = self.root / "other"
         (other / "1.8.0").mkdir(parents=True)
         self.runtime.failed.symlink_to(other)
+        self.assertIsNone(self.runtime.set_aside_quarantine("1.8.0"))
+        self.assertEqual(os.listdir(other), ["1.8.0"])
         with patch("sys.stdout"):
             self.runtime.quarantine("1.8.0", reason="why")
         self.assertEqual(os.listdir(other), ["1.8.0"])
