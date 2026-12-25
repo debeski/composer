@@ -819,10 +819,10 @@ class MigrationApplierRestartTests(unittest.TestCase):
         self.assertEqual(self._run_command("update", applier, target="1.7.2")[:2], (0, True), "already active")
 
     def test_missing_secrets_that_make_the_compose_files_unreadable_are_noticed_too(self):
-        # `${VAR:?}`: the services cannot be read, and the restart would fail on the same files.
+        # `${VAR:?}`: the services cannot be read, and `docker compose -f … restart` fails too, also with a project name.
         self.secrets, self.secrets_error = False, ".secrets/.env is missing variables."
-        with TemporaryDirectory() as project, contextlib.chdir(project), unittest.mock.patch.dict(os.environ):
-            os.environ.pop("COMPOSE_PROJECT_NAME", None)
+        with TemporaryDirectory() as project, contextlib.chdir(project), \
+                unittest.mock.patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "shop"}):
             for action in ("update", "rollback"):
                 with self.subTest(action=action):
                     code, untouched, said = self._run_command(action, None)
@@ -830,19 +830,6 @@ class MigrationApplierRestartTests(unittest.TestCase):
                     self.assertTrue(untouched)
                     self.assertIn("Nothing was changed: the Compose files cannot be read", said)
                     self.assertIn(self.secrets_error, said)
-
-    def test_a_named_project_restarts_without_readable_compose_files(self):
-        self.secrets = False
-        for where in ("environment", ".env"):
-            with (self.subTest(where=where), TemporaryDirectory() as project, contextlib.chdir(project),
-                  unittest.mock.patch.dict(os.environ)):
-                os.environ.pop("COMPOSE_PROJECT_NAME", None)
-                if where == ".env":
-                    Path(".env").write_text("COMPOSE_PROJECT_NAME=shop\n", encoding="utf-8")
-                else:
-                    os.environ["COMPOSE_PROJECT_NAME"] = "shop"
-                for action in ("update", "rollback"):
-                    self.assertEqual(self._run_command(action, None)[:2], (0, False), action)
 
     def test_an_applier_outside_the_restart_set_is_left_alone(self):
         config = {"services": {"migrator-only": {"pre_start": [{"command": "python manage.py migrate"}]}}}
