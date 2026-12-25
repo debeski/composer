@@ -302,7 +302,7 @@ class EdgeProxyTests(unittest.TestCase):
         self.assertIn("port is already allocated", detail)
 
 
-def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
+def _deploy(launcher, health=(True, ""), launch=(True, "", ""), app_data=(True, "")):
     """Drive ``DockerComposeLauncher.run`` for a plain deploy with Docker stubbed."""
     launcher.extract_config = lambda: None
     launcher.services = list(launcher.services or ["web", "worker", "caddy"])
@@ -318,7 +318,7 @@ def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
     launcher.statuses = []
     launcher.write_status = lambda status, error=None: launcher.statuses.append((status, error))
     launcher.prepared = []
-    launcher.prepare_app_data = lambda services=None: (launcher.prepared.append(services) or (True, ""))
+    launcher.prepare_app_data = lambda services=None: (launcher.prepared.append(services) or app_data)
     launcher.launched = []
     launcher.launch_containers = lambda: (launcher.launched.append(True) or launch)
     launcher.monitor_health = lambda: health
@@ -339,6 +339,30 @@ class ScopedStartTests(unittest.TestCase):
         launcher.up_service = ["caddy"]
         self.assertEqual(_deploy(launcher), 0)
         self.assertEqual(launcher.prepared, [["caddy", "web"]])
+
+
+class RefusedStartTests(unittest.TestCase):
+    """A start refused after the downgrade guard leaves the stack as it found it."""
+
+    def _refused(self, app_data=(True, ""), pre_check=(True, "")):
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {}
+        calls = []
+        launcher.run_docker_compose = lambda args, **kwargs: (calls.append(args) or (True, "", ""))
+        launcher.run_pre_check = lambda: pre_check
+
+        def guard():
+            launcher.guard_started_db = "db"
+            return True, ""
+
+        launcher.downgrade_guard = guard
+        code = _deploy(launcher, app_data=app_data)
+        self.assertEqual(launcher.launched, [])
+        return code, [args for args in calls if args[0] == "stop"]
+
+    def test_the_database_the_guard_started_is_stopped_again(self):
+        self.assertEqual(self._refused(pre_check=(False, "Not started")), (2, [["stop", "db"]]))
+        self.assertEqual(self._refused(app_data=(False, "Could not prepare")), (1, [["stop", "db"]]))
 
 
 class FailedDeployKeepsProxyTests(unittest.TestCase):

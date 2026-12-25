@@ -270,6 +270,7 @@ class PipelineMixin:
         # running stack is still untouched.
         go_on, why = self.run_pre_check()
         if not go_on:
+            self.stop_started_database()
             self._fail("compose", why, code=EXIT_REFUSED)
 
         # A stack's first start creates the admin account only with ADMIN_PASS.
@@ -280,6 +281,7 @@ class PipelineMixin:
         # if it cannot be granted the running stack is left as it is.
         ready, note = self.prepare_app_data(self.services_up_reaches())
         if not ready:
+            self.stop_started_database()
             self._fail("compose", note)
         if note:
             print(f"🔐 {note}")
