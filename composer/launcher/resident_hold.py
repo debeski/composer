@@ -27,10 +27,7 @@ class ResidentHoldMixin:
         self.services = [name for name in (self.services or []) if name not in held]
         for name in held:
             self.service_state.pop(name, None)
-        warnings = getattr(self, "deploy_warnings", None)
-        if warnings is None:
-            warnings = self.deploy_warnings = []
-        warnings.append(warning)
+        self.warn_operator(warning)
 
     def hold_unpinned_resident_pair(self) -> Optional[List[str]]:
         """Leave a resident pair on a moving tag out of a plain `update` or `pull`.
@@ -204,10 +201,7 @@ class ResidentHoldMixin:
         if not behind:
             return
         one = len(behind) == 1
-        warnings = getattr(self, "deploy_warnings", None)
-        if warnings is None:
-            warnings = self.deploy_warnings = []
-        warnings.append(
+        self.warn_operator(
             f"{join(behind)} run{'s' if one else ''} Composer {version}, older than this deployer "
             f"({self.composer_version}). Run './start.sh agent update' to move "
             f"{'it' if one else 'them'} to the channel's signed release."

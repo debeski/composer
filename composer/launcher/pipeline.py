@@ -76,10 +76,11 @@ class PipelineMixin:
             self._settle_run()
             if self.down_mode:
                 self._stop()
-            elif self.restart_mode:
-                self._restart()
-            else:
-                self._deploy()
+                return
+            try:
+                self._restart() if self.restart_mode else self._deploy()
+            finally:
+                self._show_warnings()
         except KeyboardInterrupt:
             self.handle_interrupt()
             raise SystemExit(130)
@@ -174,6 +175,11 @@ class PipelineMixin:
         self._watch_health()
         self._run_hooks()
         self._announce_ready()
+
+    def _show_warnings(self) -> None:
+        """The run's warnings once more, below its last screen, however it ended."""
+        for warning in getattr(self, "deploy_warnings", None) or []:
+            print(f"⚠ {warning}", flush=True)
 
     def _show_start(self) -> None:
         if self.services:
@@ -331,8 +337,6 @@ class PipelineMixin:
 
         print("\n🎉 Environment ready")
         self.deploy_warnings = [*(getattr(self, "deploy_warnings", None) or []), *self.no_admin_notice()]
-        for warning in getattr(self, "deploy_warnings", None) or []:
-            print(f"⚠ {warning}")
         # Run by ``run`` once the project lock is released: ``check --fix``
         # takes the same lock.
         self.post_check_due = self.post_check_mode != post_check.OFF

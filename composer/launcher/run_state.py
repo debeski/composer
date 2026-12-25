@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 from .. import post_check
 from ..constants import IDLE
 from ..progress import PullProgress
+from ..service_selection import scoped_service_list
 from ..session import plain_output
 from ..version import read_composer_version
 
@@ -137,13 +138,12 @@ class RunStateMixin:
             print(f"\n✖ {exc}", file=sys.stderr, flush=True)
             sys.exit(1)
         self._lock_stack = stack
-        if previous:
-            warnings = getattr(self, "deploy_warnings", None)
-            if warnings is None:
-                warnings = self.deploy_warnings = []
-            warnings.append(
+        if previous and not self.down_mode:
+            whole = not (self.restart_mode or self.pin_resident is not None or scoped_service_list(self.up_service))
+            self.warn_operator(
                 f"The previous {check_lock.describe(previous)} was stopped before it finished, so it may have "
-                "left a service half-recreated. This run deploys every service again."
+                "left a service half-recreated. "
+                + ("This run deploys every service again." if whole else "Run './start.sh' to deploy every service again.")
             )
 
     def handle_interrupt(self):

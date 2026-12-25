@@ -209,8 +209,9 @@ last log lines follow.
 
 A run that succeeds but needs the operator's attention lists it in `warnings` (an
 array of strings, present only when there is one), in every status written after it
-arose. Each warning is also printed in the terminal, again after "Environment
-ready", and written to the console log as a `WARNING:` line.
+arose. Each warning is also printed in the terminal, again at the end of the run
+(a `pull`, a `restart` and a failed run too), and written to the console log as a
+`WARNING:` line.
 
 ### Console log
 

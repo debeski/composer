@@ -33,10 +33,7 @@ class StackGateMixin:
             # The check before the start judges it, after the repairs that may settle it.
             return True, ""
         if not self.gate_enabled():
-            warnings = getattr(self, "deploy_warnings", None)
-            if warnings is None:
-                warnings = self.deploy_warnings = []
-            warnings.append(message)
+            self.warn_operator(message)
             return True, message
         return False, f"{message}\n   Re-run with --force to update anyway."
 
