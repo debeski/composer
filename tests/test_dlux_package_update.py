@@ -28,7 +28,8 @@ from composer.dlux_package_update import (
     rollback_package_update,
 )
 from composer.dlux_package_update.eligibility import release_floor
-from composer.dlux_runtime import activation, DluxRuntime, releases
+from composer import volume_files
+from composer.dlux_runtime import DluxRuntime, releases
 
 
 class _FakeSource:
@@ -82,14 +83,14 @@ class _Ops:
 def _full_volume(*names):
     """Once the yielded function is called, writing a file with one of these names fails."""
     full = []
-    write = activation.replace_file
+    write = volume_files.replace_file
 
     def write_or_fail(folder, name, data, **kwargs):
         if full and name in names:
             raise OSError(errno.ENOSPC, "No space left on device")
         write(folder, name, data, **kwargs)
 
-    with (unittest.mock.patch.object(activation, "replace_file", write_or_fail),
+    with (unittest.mock.patch.object(volume_files, "replace_file", write_or_fail),
           unittest.mock.patch.object(releases, "replace_file", write_or_fail)):
         yield lambda: full.append(True)
 

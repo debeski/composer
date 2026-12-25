@@ -17,11 +17,11 @@ from .pypi_reads import ReleaseCandidate, ReleaseSourceError, RETRY_DELAYS
 from .release_index import fetch_index, MAX_INDEX_BYTES, PYPI_SIMPLE_URL
 from .release_manifest import _version_at_least, assess, ComposerFloorError, KNOWN_REQUIREMENT_KEYS, normalize_manifest
 from .selection import INDEX_RETRY_DELAYS, resolve_candidate, select_candidate
-from .wheel_file import download_wheel, read_wheel_manifest, unpack
+from .wheel_file import download_wheel, MAX_WHEEL_BYTES, read_wheel_manifest, unpack
 
 __all__ = [
     "_version_at_least", "assess", "CHECK_FOLDER_PREFIX", "ComposerFloorError", "describe", "download_wheel",
-    "fetch_index", "INDEX_RETRY_DELAYS", "KNOWN_REQUIREMENT_KEYS", "MAX_INDEX_BYTES", "normalize_manifest", "obtain",
+    "fetch_index", "INDEX_RETRY_DELAYS", "KNOWN_REQUIREMENT_KEYS", "MAX_INDEX_BYTES", "MAX_WHEEL_BYTES", "normalize_manifest", "obtain",
     "PYPI_SIMPLE_URL", "read_wheel_manifest", "ReleaseCandidate", "ReleaseSourceError", "resolve_candidate",
     "RETRY_DELAYS", "select_candidate", "unpack", "verify_attestation", "WheelMemory",
 ]

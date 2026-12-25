@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import stat
 from typing import Optional, Tuple
+
+from ..volume_files import share
 
 APP_UID = 10001
 APP_GID = 0
@@ -27,12 +28,7 @@ def share_runtime_dirs(*paths) -> None:
     is left to ``check --fix``.
     """
     for path in paths:
-        try:
-            st = os.stat(path)
-            if st.st_uid == os.geteuid() and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) & 0o070 != 0o070:
-                os.chmod(path, stat.S_IMODE(st.st_mode) | 0o070)
-        except OSError:
-            continue
+        share(path)
 
 
 # ── identity ────────────────────────────────────────────────────────────────

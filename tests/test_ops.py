@@ -10,6 +10,7 @@ import errno
 import json
 import uuid
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -634,12 +635,6 @@ class HelperScriptTests(unittest.TestCase):
     pair — so the run it was supposed to answer hung until its timeout.
     """
 
-    def test_escapes_survive_into_the_child(self):
-        from composer.executor_ops import _AGENT_UPDATE_SCRIPT as script
-
-        self.assertIn("\\n", script, "the newline escape must reach the child verbatim")
-        self.assertNotIn('+ "\n', script, "a raw newline here breaks the child's string literal")
-
     def test_the_script_is_valid_python_for_the_child(self):
         import ast
 
@@ -651,9 +646,18 @@ class HelperScriptTests(unittest.TestCase):
     def test_the_child_writes_both_documents_under_the_token(self):
         from composer.executor_ops import _AGENT_UPDATE_SCRIPT as script
 
-        self.assertIn("ops-result.json", script)
-        self.assertIn("ops-request.json.ack", script)
-        self.assertIn("os.replace", script)
+        body = script.split("<<'PY" + "EOF'", 1)[1].rsplit("PY" + "EOF", 1)[0]
+        self.assertIn('state = "/opt/dlux-runtime/state"', body)
+        with TemporaryDirectory() as state:
+            child = body.replace("/opt/dlux-runtime/state", state)
+            done = subprocess.run([sys.executable, "-", "run-1", "3"], input=child, capture_output=True, text=True,
+                                  cwd=Path(__file__).resolve().parent.parent)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(sorted(os.listdir(state)), ["ops-request.json.ack", "ops-result.json"])
+            for name in os.listdir(state):
+                document = json.loads((Path(state) / name).read_text(encoding="utf-8"))
+                self.assertEqual((document["token"], document["exit_code"], document["operation"]), ("run-1", 3, "agent-update"))
+                self.assertIn("exit 3", document["error"])
 
 
 class ResultTrimmingTests(unittest.TestCase):

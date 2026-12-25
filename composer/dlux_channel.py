@@ -24,7 +24,8 @@ import uuid
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
-from . import request_files, safe_files
+from . import safe_files
+from .volume_files import volume_folder
 
 STABLE = "stable"
 BETA = "beta"
@@ -95,7 +96,7 @@ def request_channel(state_dir, channel, *, requested_by="composer-cli", token=""
         "requested_at": _utc_now(),
         "requested_by": str(requested_by or "")[:150],
     }
-    _atomic_json(request_files.volume_folder(state_dir) / REQUEST_FILENAME, payload)
+    _atomic_json(volume_folder(state_dir) / REQUEST_FILENAME, payload)
     return payload
 
 

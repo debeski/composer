@@ -204,7 +204,7 @@ class RequestFileTests(StateDirTestCase):
 
         for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("log", False), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
             self.assertEqual(request_files.is_device(name), device, name)
-        with patch("composer.request_files.set_aside") as aside, _quiet():
+        with patch("composer.volume_files.set_aside_in") as aside, _quiet():
             _append_terminal_failure("/dev/null", "boom")
         aside.assert_not_called()
         runtime = self.runtime(log_file="/dev/null", status_file=str(self.state / "deploy-status.json"))

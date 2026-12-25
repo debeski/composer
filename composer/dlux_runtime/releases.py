@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .. import request_files, safe_files
+from .. import safe_files
 from ..app_permissions import SHARED_FILE_MODE
 from ..versions import try_parse
-from ..volume_files import clear, move_folder, opened_folder, replace_file
+from ..volume_files import clear, move_folder, opened_folder, replace_file, volume_folder
 from .layout import _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
 
 QUARANTINE_REASON_FILENAME = "quarantine-reason.txt"
@@ -29,13 +29,14 @@ class ReleasesMixin:
 
     @staticmethod
     def bring_back(releases: int) -> None:
-        """Give a release its name again when Composer was stopped between putting it aside and the new copy."""
+        """Clean up after a run that was stopped: a release it had put aside gets its name again, half copies go."""
         names = set(os.listdir(releases))
         for name in sorted(names):
             earlier = re.fullmatch(rf"{re.escape(REPLACED)}(.+)-[0-9a-f]{{32}}", name)
             if earlier and earlier[1] not in names and _VERSION_DIR_RE.fullmatch(earlier[1]):
                 os.rename(name, earlier[1], src_dir_fd=releases, dst_dir_fd=releases)
                 names.add(earlier[1])
+        clear(releases, INCOMING, REPLACED)
 
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
@@ -58,7 +59,6 @@ class ReleasesMixin:
             if os.path.lexists(target) and not overwrite:
                 return target
             self.bring_back(releases)
-            clear(releases, INCOMING)
             incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{version}-{uuid.uuid4().hex}"
             here = {"src_dir_fd": releases, "dst_dir_fd": releases}
             try:
@@ -130,7 +130,7 @@ class ReleasesMixin:
         release = self.release_path(version)
         if not release.is_dir():
             return None
-        target = request_files.volume_folder(self.failed) / version
+        target = volume_folder(self.failed) / version
         self.set_aside_quarantine(version)
         with self.releases_folder() as releases, opened_folder(self.failed) as failed:
             if stat.S_ISLNK(os.stat(version, dir_fd=releases, follow_symlinks=False).st_mode):

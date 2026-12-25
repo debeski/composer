@@ -9,9 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from .. import request_files
 from ..versions import try_parse
-from ..volume_files import clear, open_folder
+from ..volume_files import clear, open_folder, opened_folder, volume_folder, volume_root
 
 CONTRACT_SCHEMA_VERSION = 1
 
@@ -62,6 +61,7 @@ class LayoutMixin:
 
     def __init__(self, root="/opt/dlux-runtime"):
         self.root = Path(root).expanduser().resolve()
+        volume_root(self.root)
         self.releases = self.root / "releases"
         self.staging = self.root / "staging"
         self.downloads = self.root / "downloads"
@@ -94,12 +94,9 @@ class LayoutMixin:
 
     def new_staging_folder(self) -> Path:
         """A new name for a folder under ``staging/``; what killed runs left there is removed."""
-        staging = request_files.volume_folder(self.staging)
-        opened = open_folder(staging)
-        try:
+        staging = volume_folder(self.staging)
+        with opened_folder(staging) as opened:
             clear(opened, "unpacked", "incoming")
-        finally:
-            os.close(opened)
         return staging / f"unpacked-{uuid.uuid4().hex}"
 
     def staged_versions(self) -> list:

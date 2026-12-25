@@ -33,12 +33,12 @@ from .declarations import (
 )
 from .outbound_call import perform, project_fields, public_address, RelayFailure
 from .responder import (
-    _atomic_json, MAX_PENDING, MAX_REQUEST_BYTES, PER_TICK, PROCESSED_RETENTION, PUBLISH_INTERVAL, RelayResponder,
+    MAX_PENDING, MAX_REQUEST_BYTES, PER_TICK, PROCESSED_RETENTION, PUBLISH_INTERVAL, RelayResponder,
 )
 from .sealed_secrets import KDF_INFO, KeyStore
 
 __all__ = [
-    "_atomic_json", "build_catalog", "BUILTIN_OPERATIONS", "Catalog", "DEFAULT_FIELD_MAX", "KDF_INFO", "KeyStore",
+    "build_catalog", "BUILTIN_OPERATIONS", "Catalog", "DEFAULT_FIELD_MAX", "KDF_INFO", "KeyStore",
     "load_declared", "LOCK_FILE", "MAX_DECLARATION_BYTES", "MAX_PENDING", "MAX_REQUEST_BYTES", "MAX_RESPONSE_BYTES",
     "Operation", "operation_digest", "OperationError", "OPERATIONS_FILE", "parse_operation", "PER_TICK", "perform",
     "PROCESSED_RETENTION", "project_fields", "public_address", "PUBLISH_INTERVAL", "read_lock", "RelayFailure",

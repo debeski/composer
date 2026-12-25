@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from .. import request_files, safe_files
+from .. import safe_files
 from ..volume_files import make_folders, new_file, open_folder
 from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError
 
@@ -41,8 +41,6 @@ def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.re
     actual = hashlib.sha256(payload).hexdigest()
     if actual != candidate.sha256:
         raise ReleaseSourceError("The downloaded wheel does not match PyPI's SHA-256 digest.")
-    if destination.is_dir():
-        request_files.refuse(destination, "it is a directory")
     safe_files.atomic_write_bytes(destination, payload)
     return destination
 
@@ -108,8 +106,13 @@ def unpack(wheel_path, destination, *, parent: Optional[int] = None) -> Path:
         with zipfile.ZipFile(wheel_path) as archive:
             members = archive.infolist()
             size = 0
+            files = set()
             for member in members:
                 relative = _member_path(member)
+                if not member.is_dir():
+                    if relative in files:
+                        raise ReleaseSourceError(f"The wheel lists {member.filename!r} twice.")
+                    files.add(relative)
                 if relative.is_absolute() or ".." in relative.parts:
                     raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}")
                 if not relative.parts or not _allowed_top_level(relative.parts[0]):

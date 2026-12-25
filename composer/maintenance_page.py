@@ -20,11 +20,13 @@ import hashlib
 import os
 import stat
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
-from . import request_files, safe_files
+from . import request_files
 from .stack_schema import read_stamp
+from .volume_files import own_folder, reached, replace_file, volume_root
 
 PAGE = Path(".proxy") / "maintenance.html"
 TEMPLATE = Path(__file__).resolve().parent / "assets" / "maintenance.html.tmpl"
@@ -207,84 +209,87 @@ def _log_once(message: str) -> None:
     print(f"⚠ {message}", flush=True)
 
 
-def _set_aside(path: Path) -> None:
+def _set_aside(proxy: int, served: int, name: str) -> None:
     """Move an entry Composer did not publish out of the served folder."""
-    holding = path.parent.parent / f"{path.parent.name}.refused"
     try:
-        holding.mkdir(mode=0o700, exist_ok=True)
-        os.replace(path, holding / f"{path.name}-{time.time_ns()}")
+        holding = own_folder(f"{PUBLISHED.name}.refused", proxy)
+        try:
+            os.fchmod(holding, 0o700)
+            os.rename(name, f"{name}-{time.time_ns()}", src_dir_fd=served, dst_dir_fd=holding)
+        finally:
+            os.close(holding)
     except OSError as exc:
-        _log_once(f"could not move {path} out of the published maintenance page: {exc}")
+        _log_once(f"could not move {name} out of the published maintenance page: {exc}")
 
 
-def _owned_directory(target: Path) -> Path:
-    """``target`` as a real directory this process owns, 0755.
+@contextmanager
+def _served(runtime_root: Path) -> Iterator[Tuple[int, int]]:
+    """``proxy/`` and in it ``maintenance/``, opened, the latter owned by this process and 0755.
 
-    The parent (``proxy/``) is app-writable, so an app service can swap the
-    folder for its own or for a link; that one is moved aside and replaced.
+    ``proxy/`` is app-writable, so an app service can swap the folder for its own
+    or for a link; that one is moved aside and replaced.
     """
-    request_files.volume_folder(target.parent)
-    try:
-        info = os.lstat(target)
-    except FileNotFoundError:
-        info = None
-    if info is not None and not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()):
-        aside = target.with_name(f"{target.name}.refused-{time.time_ns()}")
-        os.replace(target, aside)
-        _log_once(f"{target} was not Composer's folder; moved to {aside.name}")
-        info = None
-    if info is None:
-        os.mkdir(target, PUBLISHED_DIR_MODE)
-        info = os.lstat(target)
-    if stat.S_IMODE(info.st_mode) != PUBLISHED_DIR_MODE:
-        os.chmod(target, PUBLISHED_DIR_MODE)
-    return target
+    volume_root(runtime_root)
+    name = PUBLISHED.name
+    with reached(Path(runtime_root) / PUBLISHED.parent) as proxy:
+        try:
+            info = os.stat(name, dir_fd=proxy, follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()):
+            aside = f"{name}.refused-{time.time_ns()}"
+            os.rename(name, aside, src_dir_fd=proxy, dst_dir_fd=proxy)
+            _log_once(f"{published_dir(runtime_root)} was not Composer's folder; moved to {aside}")
+        served = own_folder(name, proxy, where=published_dir(runtime_root))
+        try:
+            info = os.fstat(served)
+            if info.st_uid != os.geteuid():
+                raise OSError(f"{published_dir(runtime_root)} is not Composer's folder")
+            if stat.S_IMODE(info.st_mode) != PUBLISHED_DIR_MODE:
+                os.fchmod(served, PUBLISHED_DIR_MODE)
+            yield proxy, served
+        finally:
+            os.close(served)
 
 
-def _current(path: Path) -> Optional[bytes]:
+def _current(served: int, name: str) -> Optional[bytes]:
     """A published file's bytes when it is ours as written, else None (rewrite it)."""
-    try:
-        info = os.lstat(path)
-    except OSError:
+    got = request_files.read_in(served, name, MAX_OVERRIDE_FILE_BYTES, aside=False)
+    if got is None or got[1].st_uid != os.geteuid() or stat.S_IMODE(got[1].st_mode) != PUBLISHED_FILE_MODE:
         return None
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) != PUBLISHED_FILE_MODE):
-        return None
-    got = request_files.read_bytes(path, MAX_OVERRIDE_FILE_BYTES, aside=False)
-    return got[0] if got else None
+    return got[0]
 
 
-def _mirror(target: Path, files: Dict[str, bytes]) -> bool:
-    """Make ``target`` hold exactly ``files``; True when anything changed."""
+def _mirror(proxy: int, served: int, files: Dict[str, bytes]) -> bool:
+    """Make the served folder hold exactly ``files``; True when anything changed."""
     changed = False
     for name, data in files.items():
-        if _current(target / name) == data:
+        if _current(served, name) == data:
             continue
-        safe_files.atomic_write_bytes(target / name, data, mode=PUBLISHED_FILE_MODE)
+        replace_file(served, name, data, mode=PUBLISHED_FILE_MODE)
         changed = True
     now = time.time()
-    for name in os.listdir(target):
+    for name in os.listdir(served):
         if name in files:
             continue
-        path = target / name
         if name.startswith(".") and name.endswith(".tmp"):
             try:
-                if now - os.lstat(path).st_mtime < _TEMP_GRACE_SECONDS:
+                if now - os.stat(name, dir_fd=served, follow_symlinks=False).st_mtime < _TEMP_GRACE_SECONDS:
                     continue
             except OSError:
                 continue
-        _set_aside(path)
+        _set_aside(proxy, served, name)
         changed = True
     return changed
 
 
-def _legacy_override_in_place(target: Path) -> bool:
+def _legacy_override_in_place(served: int) -> bool:
     """A page published from a copy (``publish --override``) where the project is not visible.
 
     Trusted only when Composer wrote the marker (owned by this process's uid).
     """
     try:
-        info = os.lstat(target / CUSTOM_MARKER)
+        info = os.stat(CUSTOM_MARKER, dir_fd=served, follow_symlinks=False)
     except OSError:
         return False
     return stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
@@ -301,18 +306,18 @@ def publish(runtime_root: Path, project_root: Optional[Path] = None) -> bool:
     did not publish are moved out of the served folder.
     """
     project = Path(project_root) if project_root is not None else Path.cwd()
-    target = _owned_directory(published_dir(runtime_root))
     override = project / OVERRIDE
-    if os.path.lexists(override):
-        try:
-            files, _skipped = read_override(override, project)
-        except OverrideRefused as exc:
-            _log_once(f"{exc}; serving Composer's own page")
-        else:
-            return _mirror(target, {**files, CUSTOM_MARKER: CUSTOM_MARKER_TEXT})
-    elif not (project / ".proxy").is_dir() and _legacy_override_in_place(target):
-        return False
-    return _mirror(target, _bundle())
+    with _served(runtime_root) as (proxy, served):
+        if os.path.lexists(override):
+            try:
+                files, _skipped = read_override(override, project)
+            except OverrideRefused as exc:
+                _log_once(f"{exc}; serving Composer's own page")
+            else:
+                return _mirror(proxy, served, {**files, CUSTOM_MARKER: CUSTOM_MARKER_TEXT})
+        elif not (project / ".proxy").is_dir() and _legacy_override_in_place(served):
+            return False
+        return _mirror(proxy, served, _bundle())
 
 
 def publish_override(source: Path, runtime_root: Path) -> Tuple[int, List[str]]:
@@ -322,8 +327,8 @@ def publish_override(source: Path, runtime_root: Path) -> Tuple[int, List[str]]:
     link or another file that must not reach visitors (``read_override``).
     """
     files, skipped = read_override(Path(source))
-    target = _owned_directory(published_dir(runtime_root))
-    _mirror(target, {**files, CUSTOM_MARKER: CUSTOM_MARKER_TEXT})
+    with _served(runtime_root) as (proxy, served):
+        _mirror(proxy, served, {**files, CUSTOM_MARKER: CUSTOM_MARKER_TEXT})
     return len(files), skipped
 
 

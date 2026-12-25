@@ -7,8 +7,8 @@ import os
 import stat
 from contextlib import contextmanager
 
-from .. import request_files
 from ..app_permissions import SHARED_FILE_MODE
+from ..volume_files import open_file, volume_folder
 from .layout import DluxRuntimeError
 
 # Under state/: held by `flock` for the whole of an update or rollback. The
@@ -38,10 +38,10 @@ class OperationLockMixin:
 
         path = self.state_dir / PACKAGE_LOCK_FILENAME
         try:
-            request_files.volume_folder(self.state_dir)
+            volume_folder(self.state_dir)
             # flock needs no write access; O_NOFOLLOW refuses a symlink planted
             # by another writer of this volume, O_NONBLOCK never waits on a pipe.
-            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
+            fd = open_file(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 os.close(fd)
                 raise OSError(errno.EINVAL, "it is not a regular file")

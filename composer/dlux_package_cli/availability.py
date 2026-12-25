@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from typing import Tuple
 
-from .. import request_files, safe_files
+from .. import safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError
+from ..volume_files import volume_folder
 from . import image_version
 from .image_version import _once
 from .stack_access import _active_files
@@ -68,7 +69,7 @@ def write_availability(runtime, payload, path=None) -> Path:
     if path:
         target.parent.mkdir(parents=True, exist_ok=True)
     else:
-        request_files.volume_folder(target.parent)
+        volume_folder(target.parent)
     # The state directory is a shared volume: never follow a planted temp-file symlink.
     return safe_files.atomic_write_json(target, payload)
 

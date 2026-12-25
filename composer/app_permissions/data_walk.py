@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import json
 import os
@@ -66,6 +67,27 @@ def _relative(root: str, path: str) -> str:
     return "." if relative == "." else relative
 
 
+def _grant(path: str, seen: os.stat_result, gid: Optional[int], mode: int) -> None:
+    """Group and mode of the very entry that was looked at: its name can mean another file by now."""
+    if not hasattr(os, "O_PATH"):  # Not Linux: the containers are, a test run may not be.
+        if gid is not None:
+            os.lchown(path, -1, gid)
+        os.chmod(path, mode, follow_symlinks=False)
+        return
+    entry = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        now = os.fstat(entry)
+        if (now.st_dev, now.st_ino) != (seen.st_dev, seen.st_ino):
+            raise OSError(errno.ESTALE, "it was replaced meanwhile")
+        # O_PATH needs no right to read the entry, which is changed by its name under /proc.
+        target = f"/proc/self/fd/{entry}"
+        if gid is not None:
+            os.chown(target, -1, gid)
+        os.chmod(target, mode)
+    finally:
+        os.close(entry)
+
+
 def process_target(spec: dict, *, apply: bool, uid: int, gid: int, depth: Optional[int], manifest=None) -> dict:
     root = spec["path"]
     summary = {
@@ -106,9 +128,7 @@ def process_target(spec: dict, *, apply: bool, uid: int, gid: int, depth: Option
             summary["hardlinks"] += 1
             continue
         try:
-            if new_gid is not None:
-                os.lchown(path, -1, new_gid)
-            os.chmod(path, new_mode)
+            _grant(path, st, new_gid, new_mode)
         except OSError as exc:
             summary["errors"] += 1
             if len(summary["failed"]) < SAMPLE_LIMIT:
@@ -192,9 +212,7 @@ def revert_target(spec: dict, rows: List[List[str]]) -> dict:
             continue
         old_gid = int(old_owner.partition(":")[2])
         try:
-            if old_gid != st.st_gid:
-                os.lchown(path, -1, old_gid)
-            os.chmod(path, int(old_mode, 8))
+            _grant(path, st, old_gid if old_gid != st.st_gid else None, int(old_mode, 8))
         except OSError:
             summary["errors"] += 1
             continue

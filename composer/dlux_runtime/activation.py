@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .. import request_files, safe_files
+from .. import safe_files
 from ..app_permissions import SHARED_FILE_MODE
-from ..volume_files import opened_folder, replace_file
+from ..volume_files import reached, write_file
 from .layout import DluxRuntimeError, normalize_version
 
 VALID_SOURCES = frozenset({"image", "volume"})
@@ -37,8 +38,7 @@ def _atomic_write(path: Path, text: str) -> None:
     in flight. A partial ``active.json`` would send the next container start to a
     release that does not exist.
     """
-    with opened_folder(request_files.volume_folder(path.parent)) as folder:
-        replace_file(folder, path.name, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
+    write_file(path, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
 
 
 class ActivationMixin:
@@ -110,17 +110,19 @@ class ActivationMixin:
         DjangoLux reads a missing pointer under a new generation as a return to the
         image: it records the baked release and writes no pointer back.
         """
-        if not (self.active_file.exists() or self.active_file.is_symlink()):
-            return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = self.state_dir / f"{self.active_file.name}.unusable-{stamp}"
-        suffix = 1
-        while target.exists() or target.is_symlink():
-            suffix += 1
-            target = self.state_dir / f"{self.active_file.name}.unusable-{stamp}-{suffix}"
-        os.replace(self.active_file, target)
+        name = self.active_file.name
+        with reached(self.state_dir) as state:
+            names = set(os.listdir(state))
+            if name not in names:
+                return None
+            kept = stamped = f"{name}.unusable-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+            suffix = 1
+            while kept in names:
+                suffix += 1
+                kept = f"{stamped}-{suffix}"
+            os.rename(name, kept, src_dir_fd=state, dst_dir_fd=state)
         self.bump_generation()
-        return target
+        return self.state_dir / kept
 
     def write_active(self, version, *, source="volume", generation=None) -> dict:
         version = normalize_version(version)
@@ -162,8 +164,8 @@ class ActivationMixin:
         """
         generation = self.bump_generation()
         if not previous:
-            if self.active_file.exists():
-                self.active_file.unlink()
+            with reached(self.state_dir) as state, contextlib.suppress(FileNotFoundError):
+                os.unlink(self.active_file.name, dir_fd=state)
             return {}
         return self.write_active(
             previous["version"],

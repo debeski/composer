@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import shutil
 from typing import Callable, List, Optional
@@ -227,8 +228,11 @@ def apply_package_update(
         previous = runtime.activate(candidate.version)
     except (DluxRuntimeError, OSError) as exc:
         _discard(unpacked)
-        return PackageUpdateResult(ok=False, version=candidate.version,
-                                   message=str(exc), steps=steps)
+        message = str(exc)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            message = (f"The DjangoLux runtime volume is full. DjangoLux {candidate.version} is copied there whole before an "
+                       "earlier copy goes. Free space on the volume (old releases/, downloads/), then try again.")
+        return PackageUpdateResult(ok=False, version=candidate.version, message=message, steps=steps)
 
     previous_version = previous.get("version", "")
 
