@@ -176,7 +176,7 @@ class UnpackTests(_Base):
     def test_an_oversized_release_is_refused_before_it_is_written(self):
         wheel = _wheel(self.root / "big.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
-        with mock.patch.object(source, "MAX_UNPACKED_BYTES", 10), \
+        with mock.patch.object(source.wheel_file, "MAX_UNPACKED_BYTES", 10), \
                 self.assertRaisesRegex(ReleaseSourceError, "unpacks to"):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())
@@ -185,7 +185,7 @@ class UnpackTests(_Base):
         wheel = _wheel(self.root / "ok.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
         usage = namedtuple("usage", "total used free")(12 << 20, 11 << 20, 1 << 20)
-        with mock.patch.object(source.shutil, "disk_usage", return_value=usage), \
+        with mock.patch.object(source.wheel_file.shutil, "disk_usage", return_value=usage), \
                 self.assertRaisesRegex(ReleaseSourceError, "1 MB free"):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())

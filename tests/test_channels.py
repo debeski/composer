@@ -142,7 +142,7 @@ class ManifestRequirementTests(unittest.TestCase):
     def test_a_composer_beta_does_not_satisfy_a_stable_service_floor(self):
         from unittest import mock
 
-        with mock.patch("composer.dlux_release_source.read_composer_version", return_value="1.3.14b1"):
+        with mock.patch("composer.dlux_release_source.release_manifest.read_composer_version", return_value="1.3.14b1"):
             with self.assertRaises(ReleaseSourceError) as caught:
                 normalize_manifest(
                     self._manifest(services={"composer": ">=1.3.14"}), "1.8.14",
