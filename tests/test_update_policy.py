@@ -302,6 +302,19 @@ class ComposeMappingTests(unittest.TestCase):
             self.assertEqual(archived.read_text(encoding="utf-8"), LEGACY)
             self.assertEqual(update_policy_env.preview(root, ["compose.yml"])["files"], [])
 
+    def test_a_list_at_its_key_s_own_indentation_is_read_and_extended(self):
+        text = ("name: demo\nservices:\n  web:\n    image: app:1\n    environment:\n    # the app's own\n    - DEBUG=False\n"
+                "    ports:\n    - \"80:80\"\n")
+        passes = text.replace("    - DEBUG=False\n", "    - DEBUG=False\n    - DLUX_UPDATE_POLICY=${DLUX_UPDATE_POLICY:-all}\n")
+        self.assertEqual(update_policy_env.transform(passes), passes)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "compose.yml").write_text(text, encoding="utf-8")
+            self.assertTrue(update_policy_env.migrate(root, ["compose.yml"], command_runner=compose_model.docker)["applied"])
+            web = compose_model.resolve([str(root / "compose.yml")], {})["services"]["web"]
+        self.assertEqual(sorted(web["environment"].items() if isinstance(web["environment"], dict) else web["environment"]),
+                         [("DEBUG", "False"), ("DLUX_UPDATE_POLICY", "all")])
+
     def test_a_block_merged_the_scaffold_way_carries_it_for_every_merger(self):
         text = LEGACY.replace("services:\n", "services:\n  smtp-relay:\n    environment:\n      <<: *de\n"
                               "  worker:\n    environment:\n      <<: *de\n", 1)
