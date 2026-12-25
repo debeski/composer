@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from composer import dlux_package_cli, executor_ops, failure_hints, package_report
-from composer.dlux_package_update import PackageUpdateResult, apply_package_update, rollback_package_update
+from composer.dlux_package_update import PackageUpdateResult, apply_package_update, quarantine_message, rollback_package_update
 from composer.dlux_runtime import DluxRuntime
 from composer.launcher import DockerComposeLauncher
 from composer.watcher import WatchRuntime
@@ -109,6 +109,10 @@ class ReasonTests(unittest.TestCase):
              "psycopg.errors.UniqueViolation: could not create unique index […]\nDETAIL: […]"),
             ("db-1  | DETAIL:  Failing row contains (1, Test Person).", "db-1  | DETAIL: […]"),
             ("LINE 1: SELECT 'Test Person'", "LINE 1: […]"),
+            ('MIGRATE FAILED: invalid input syntax for type integer: "Test Person"',
+             "MIGRATE FAILED: invalid input syntax for type integer: […]"),
+            ('CommandError: insert or update violates foreign key constraint "shop_fk"',
+             "CommandError: insert or update violates foreign key constraint […]"),
             ("QUERY:  SELECT 1 FROM shop", "QUERY: […]"),
             ('HINT:  Perhaps you meant "shop.owner".', "HINT: […]"),
             ("\tHINT: Set it to [SELF, NONCE].", "\tHINT: Set it to [SELF, NONCE]."),
@@ -224,6 +228,14 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotIn("Test Person", text)
                 self.assertLess(len(text), 7000)
 
+    def test_a_warning_is_masked_in_the_status_file(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.status_file = f"{tmp}/status.json"
+            self.launcher.deploy_warnings = ['Not recorded: psycopg.OperationalError: no user "shop" at 172.18.0.3']
+            self.launcher.write_status("ready")
+            self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["warnings"],
+                             ["Not recorded: psycopg.OperationalError: no user […] at [address]"])
+
     def test_a_streamed_line_is_masked_in_the_console_log(self):
         with TemporaryDirectory() as tmp:
             self.launcher.log_file = f"{tmp}/log.txt"
@@ -231,6 +243,7 @@ class LauncherTests(unittest.TestCase):
             with patch("sys.stdout"):
                 self.launcher.emit_status("Post-start", refused)
                 self.launcher.emit_status("Post-start", "DETAIL:  Key (email)=(someone@example.com) is duplicated.")
+                self.launcher.emit_status("Post-start", "\x1b[1m172.18.0.3 refused")
                 self.launcher.emit_progress("Recreate", f"Container stack-web-1 Starting: {refused}")
             text = Path(tmp, "log.txt").read_text()
             self.assertEqual((text.count("connection to server"), text.count("DETAIL")), (2, 1))
@@ -495,6 +508,22 @@ class UpdateTests(_Volume):
         self.assertNotIn("172.20.0.2", self.status.read_text())
         self.assertNotIn("shop", self.status.read_text())
         self.assertEqual(self.read(self.result)["message"], said)
+
+    def test_the_databases_own_line_is_masked_in_a_report(self):
+        report = package_report.PackageReport(str(self.status))
+        for said in ('db did not start: FATAL:  no role for user "shop"', 'web: ERROR:  duplicate key "shop"\nDETAIL:  Key (a)=(shop).'):
+            report.note(said)
+            report.finish(PackageUpdateResult(ok=False, message=said))
+            self.assertIn(said[:20], self.read(self.status)["error"])
+            self.assertNotIn("shop", self.status.read_text())
+
+    def test_the_reason_of_a_quarantine_is_masked_in_a_report(self):
+        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
+        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
+        said = quarantine_message(self.runtime, "1.8.0", refused=True)
+        package_report.PackageReport(str(self.status)).finish(PackageUpdateResult(ok=False, message=said))
+        self.assertIn("is quarantined", self.status.read_text())
+        self.assertNotIn("shop", self.status.read_text())
 
     def test_an_answered_request_is_not_this_update(self):
         self.ask("run-1", answered="run-1")

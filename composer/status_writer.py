@@ -72,7 +72,7 @@ class StatusWriterMixin:
             payload["error"] = error
         warnings = getattr(self, "deploy_warnings", None)
         if warnings:
-            payload["warnings"] = [redact_text(text)[:1000] for text in warnings]
+            payload["warnings"] = [public_text(redact_text(text))[:1000] for text in warnings]
         if extra:
             payload.update(extra)
 

@@ -23,7 +23,7 @@ from typing import List
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
-from .failure_hints import public_text
+from .failure_hints import one_line, public_text
 from .version import read_composer_version
 
 RESULT_FILENAME = "package-update-result.json"
@@ -93,7 +93,7 @@ class PackageReport:
 
     def note(self, message: str) -> None:
         """One more line of the log the card shows."""
-        line = " ".join(redact_text(message).split())[:LINE_LIMIT]
+        line = one_line(redact_text(message))[:LINE_LIMIT]
         if line and (not self.lines or self.lines[-1] != line):
             self.lines = (self.lines + [line])[-LOG_LINES:]
 
@@ -110,7 +110,7 @@ class PackageReport:
 
     def finish(self, result) -> None:
         """The outcome: ``completed``, ``rolled_back`` (an update undone by itself) or ``failed``."""
-        message = " ".join(redact_text(result.message).split())
+        message = one_line(redact_text(result.message))
         status = "completed" if result.ok else ("rolled_back" if result.rolled_back and not result.critical else "failed")
         self.note(message)
         outcome = {**result.as_dict(), "message": message, "status": status}

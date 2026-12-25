@@ -8,6 +8,7 @@ from typing import Dict
 
 from .. import dlux_key_env
 from ..dlux_runtime import DluxRuntime, version_sort_key
+from ..failure_hints import one_line
 from ..versions import try_parse
 from .outcome import PackageUpdateResult
 
@@ -113,7 +114,7 @@ def quarantine_message(runtime: DluxRuntime, version, *, refused=False) -> str:
     reason = runtime.quarantined_reason(version)
     if reason is None:
         return ""
-    reason = " ".join(reason.split()) or "no reason was recorded"
+    reason = one_line(reason) or "no reason was recorded"
     if len(reason) > QUARANTINE_REASON_LIMIT:
         reason = reason[: QUARANTINE_REASON_LIMIT - 1].rstrip() + "…"
     refusal = " Nothing was changed." if refused else ""
