@@ -214,7 +214,8 @@ class RecreationMixin:
         reference itself (a Composer pin) is meant to, so only an unchanged
         reference is compared. A service the repairs add (``worker``) has no
         container yet: it is compared through a running service on the same
-        reference, so it is not started on an image the stack does not run.
+        reference, so it is not started on an image the stack does not run. A
+        container a repair already replaced is gone and says nothing.
         """
         before_images = baseline.get("images") or {}
         after_images = stack_lifecycle.images(after)
@@ -225,36 +226,36 @@ class RecreationMixin:
         unchanged = sorted(
             name for name in ids if after_images.get(name) and after_images.get(name) == before_images.get(name)
         )
-        probes: Dict[str, str] = {}
+        probes: Dict[str, List[str]] = {}
         for name in services:
             reference = after_images.get(name)
             if name in ids:
                 if name in unchanged:
-                    probes[name] = name
+                    probes[name] = [name]
             elif reference and name not in before_images:
-                source = next((other for other in unchanged if after_images[other] == reference), None)
-                if source:
-                    probes[name] = source
-        if not probes:
-            return {}
-        containers = sorted({ids[source] for source in probes.values()})
-        ok, out, _err = self.run_command(["docker", "inspect", "--format", "{{.Id}} {{.Image}}", *containers], timeout=20)
-        if not ok:
-            return {}
-        running = dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
-        local: Dict[str, str] = {}
-        held: Dict[str, str] = {}
-        for name, source in probes.items():
-            image = next(
+                probes[name] = [other for other in unchanged if after_images[other] == reference]
+        # One at a time: a container that is gone fails the whole of a docker inspect.
+        images: Dict[str, str] = {}
+        for source in sorted({source for sources in probes.values() for source in sources}):
+            ok, out, _err = self.run_command(
+                ["docker", "inspect", "--format", "{{.Id}} {{.Image}}", ids[source]], timeout=20)
+            running = dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2) if ok else {}
+            images[source] = next(
                 (value.strip() for cid, value in running.items()
                  if cid.startswith(ids[source]) or ids[source].startswith(cid)),
                 "",
             )
+        local: Dict[str, str] = {}
+        held: Dict[str, str] = {}
+        for name, sources in probes.items():
+            source = next((other for other in sources if images[other]), None)
+            if source is None:
+                continue
             reference = after_images[name]
             if reference not in local:
                 found, text, _ = self.run_command(["docker", "image", "inspect", "--format", "{{.Id}}", reference], timeout=15)
                 local[reference] = text.strip() if found else ""
-            if image and local[reference] and local[reference] != image:
+            if local[reference] and local[reference] != images[source]:
                 runs = "the one it runs" if source == name else f"the one {source} runs"
                 held[name] = f"{reference} now names another image than {runs}"
         return held

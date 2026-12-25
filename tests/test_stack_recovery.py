@@ -529,6 +529,35 @@ class ImageDriftTests(unittest.TestCase):
         with patch.object(launcher, "run_command", side_effect=run_command):
             self.assertEqual(launcher._image_drift(["worker"], baseline, after), {})
 
+    def _held_after_a_repair_replaced(self, *replaced):
+        """What is held of db and worker (added) when the pulled images differ and ``replaced`` have new containers."""
+        launcher = DockerComposeLauncher()
+        before = _model(db={"image": "postgres:17"}, **{"smtp-relay": {"image": "app:2"}}, web={"image": "app:2"})
+        after = _model(**before["services"], worker={"image": "app:2"})
+        ids = {"db": "d1", "smtp-relay": "s1", "web": "w1"}
+        baseline = {"images": {"db": "postgres:17", "smtp-relay": "app:2", "web": "app:2"},
+                    "containers": [_row(name, cid=cid) for name, cid in ids.items()]}
+        there = {cid for name, cid in ids.items() if name not in replaced}
+
+        def run_command(argv, timeout=None, env=None):
+            if argv[:2] == ["docker", "inspect"]:
+                asked = argv[4:]
+                return set(asked) <= there, "".join(f"{cid} sha256:old\n" for cid in asked if cid in there), ""
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return True, "sha256:new\n", ""
+            return False, "", ""
+
+        with patch.object(launcher, "run_command", side_effect=run_command):
+            return launcher._image_drift(["db", "worker"], baseline, after)
+
+    def test_a_container_a_repair_replaced_does_not_let_the_others_onto_a_pulled_image(self):
+        held = self._held_after_a_repair_replaced("smtp-relay")
+        self.assertEqual(sorted(held), ["db", "worker"])
+        self.assertIn("than the one web runs", held["worker"])
+
+    def test_an_added_service_follows_the_image_the_repairs_already_moved_the_stack_to(self):
+        self.assertEqual(sorted(self._held_after_a_repair_replaced("smtp-relay", "web")), ["db"])
+
 
 def _ok(name):
     return {"level": OK, "name": name, "message": ""}
