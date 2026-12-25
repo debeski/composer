@@ -26,6 +26,7 @@
 - **The Resident Pair**: an Operations result stays within the 64 KiB DjangoLux reads (the oldest log lines go, the longest diffs are shortened with a note, then the longest findings), where a longer one arrived empty; a broken answer from the control plane no longer ends `composer-agent`.
 - **`image-floor` With The Stack Stopped**: a stack updated from its Updates card and then stopped was judged by its image alone, failed, and was told to put its old files back. The active release on the runtime volume counts now.
 - **A Retired Service Behind A Profile**: a `pgadmin` kept under `profiles:` made `check --fix` fail on `db-backup` and skip every repair after it. It removes only the services it named, and the one behind the profile stays.
+- **`registry-login` After A Repair**: a `check --fix` that passed the login on still said that it cannot repair it. It asks the registry now and says what the answer is.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

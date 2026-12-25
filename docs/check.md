@@ -767,7 +767,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   login is needed; the secrets file has a login the pair does not receive; no such
   tag; an untrusted certificate. **FAIL** the login is refused.
 - **`--fix`:** passes the login keys to `composer-agent` and `composer-executor`
-  (resident-block repair); nothing for the other outcomes. Details:
+  (resident-block repair), then asks the registry: a login it refuses is a WARN in that
+  run, and a FAIL in the next `check`. Nothing for the other outcomes. Details:
   [private registry](private-registry.md#the-registry-login-finding).
 
 #### `update-policy`

@@ -1,8 +1,8 @@
 """Every finding of `check`, in the order of the report, and which of them are read again after a repair. A new check goes into both lists."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from .findings import FAIL
+from .findings import FAIL, WARN
 
 
 class DiagnosisMixin:
@@ -99,6 +99,15 @@ class DiagnosisMixin:
             self._run_deep(args.deep_service, args.deep_command) if args.deep else None,
         ]
 
+    def _registry_login_after_fix(self, results: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """``registry-login`` read again. The registry gets the login only once the repair passed it on, and
+        its refusal then is news, not something this run broke: it warns here, and the next `check` fails on it."""
+        found = self._check_registry_login()
+        failed = any(result.get("name") == "registry-login" and result.get("level") == FAIL for result in results)
+        if found is not None and found["level"] == FAIL and not failed:
+            return {**found, "level": WARN}
+        return found
+
     def _recheck_after_fix(self, results: List[Dict[str, Any]]) -> None:
         """Report, in place, what the repairs changed as it now stands.
 
@@ -134,6 +143,7 @@ class DiagnosisMixin:
             "signin-env": self._check_signin_env,
             "https": self._check_https,
             "relay-env": self._check_relay_env,
+            "registry-login": lambda: self._registry_login_after_fix(results),
             "removed-services": self._check_removed_services,
             "orphan-containers": self._check_orphan_containers,
             "agent-temp-files": lambda: self._check_agent_temp(report_ok=True),

@@ -452,6 +452,25 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("both 1.12.6", results[1]["message"])
         self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
 
+    def test_the_registry_login_is_read_again_and_a_refusal_first_seen_then_only_warns(self):
+        from composer.checkup import FAIL, OK, WARN
+
+        def after(earlier, found, confirmed=True):
+            launcher = DockerComposeLauncher()
+            launcher._fix_confirmed = confirmed
+            results = [{"level": earlier, "name": "registry-login", "message": "not passed on"}]
+            again = None if found is None else {"level": found, "name": "registry-login", "message": "asked"}
+            with patch.object(launcher, "_check_registry_login", return_value=again) as check, \
+                    patch.object(launcher, "_check_pending_recreate", return_value=None):
+                launcher._recheck_after_fix(results)
+            return results[0]["level"], results[0]["message"], check.call_count
+
+        self.assertEqual(after(WARN, OK), (OK, "asked", 1))
+        self.assertEqual(after(WARN, FAIL), (WARN, "asked", 1))
+        self.assertEqual(after(FAIL, FAIL), (FAIL, "asked", 1))
+        self.assertEqual(after(WARN, None), (WARN, "not passed on", 1))
+        self.assertEqual(after(WARN, OK, confirmed=False), (WARN, "not passed on", 0))
+
     def test_a_repaired_page_and_an_installed_composer_do_not_still_need_you(self):
         from composer import guidance
 
