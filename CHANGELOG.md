@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.13.2b1
+
+- **Inline Updates Stop Before The Swap When They Cannot Finish**: `dlux update` and `dlux rollback` load the secrets before they read the Compose files, and check before the backup that the restart can work with them. On a stack with `${VAR:?}` in its Compose file the restart could name a service the stack does not have; without usable secrets a good release was activated, rolled back and quarantined, with exit `3`. The first updates normally now; the second ends with exit `1` before the backup, with nothing changed.
+- **A Full Runtime Volume**: a release is copied under `staging/` and renamed into `releases/` when it is complete, so half of one is never left there for a rollback to pick.
+- **An Update Request That Cannot Be Run**: it is acknowledged as failed, like an update that fails, and the agent goes on.
+- **`redis-persistence` And Commands Over Several Lines**: a plain `command:` written over several lines is read whole and comes back on one line. When the resolved command would not keep its other flags, `check --fix` leaves it for an edit by hand.
+- **Proxy Repairs And The Secrets File**: the maintenance page, stored files and send-files repairs recreate the proxy with the values of the secrets file, also with an answer given in the same `check --fix`.
+- **The Deploy Record**: it is written to the runtime volume through a temporary file of its own, like the other documents there.
+- **Update Status And Console Log**: every line of the two files follows the same rule, the streamed lines and the warnings too: an address or a database's own words appear shortened. The terminal and the private result keep the full text.
+- **Tests**: two tests that failed now and then on a busy machine leave their request as the real sender does.
+
 ## v1.13.1
 
 - **Stable 1.13.1**: Promote the published and accepted 1.13.1b1: a failed DjangoLux update names its reason and every step of an update is reported, a server starts again after an update that failed late, `stored-files` judges proxy files from before DjangoLux 1.4.9 (security), and advice for a missing value names the pipeline's settings. No change in code since 1.13.1b1.

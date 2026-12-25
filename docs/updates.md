@@ -414,20 +414,25 @@ the quarantine still decide.
    and a check that could not run are each tried three times, 10 and 30 seconds
    apart, before the release is refused. An invalid attestation or a digest
    mismatch is never tried again;
-3. unpacks only the `dlux` package and its `django_lux-*.dist-info` into the
-   runtime volume's `staging/`. Any other top-level entry in the wheel (a
+3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: with
+   `composer-executor`, from the Updates card, into the runtime volume's `staging/`,
+   otherwise into the container's own temporary folder. Any other top-level entry in the wheel (a
    `sitecustomize.py`, a `.pth` file, another package) refuses the release, so
    nothing but DjangoLux reaches the app's interpreter path. So does an archive
-   that unpacks to more than 256 MB, or one the volume has no room for with 16 MB
+   that unpacks to more than 256 MB, or one that folder has no room for with 16 MB
    to spare (the message names the free space). A copy that is not staged, after
-   a refusal or a failure, is removed;
+   a refusal or a failure, is removed. A release appears in `releases/` only when it
+   is whole, so a volume that fills up on the way leaves nothing a rollback could
+   pick. A release staged again needs room for its second copy until then;
 4. refuses a release whose `requires.baked_image` floor the project image is
    below, read the way DjangoLux's supervisor reads it, before the backup: the
    supervisor would keep serving the baked DjangoLux, so activating it would only
    report a success that is not running. Composer reads the baked version as the
    rollback does ([below](#rolling-back-dlux-rollback)); when it cannot, the floor
    is not checked;
-5. takes a backup ([below](#backups));
+5. refuses, with nothing changed, when the deployment's secrets cannot be read or are
+   incomplete and step 7 needs them: to recreate a service, or to read the Compose files
+   (`${VAR:?}`, a missing `env_file`). Otherwise it takes a backup ([below](#backups));
 6. activates it under `state/active.json`;
 7. brings up the services that load DjangoLux (by default `web`, `worker` and
    `celery`, each where the stack defines it; `--restart-service` or
@@ -496,7 +501,9 @@ below the active one that is newer than the DjangoLux baked into the project ima
 else the image's own release. `--version X` names the target instead: a staged
 release below the active one, or the baked version for the image's own release.
 Any other version is refused with nothing changed, and the message lists the
-targets there are. DjangoLux's runtime supervisor runs a volume release
+targets there are. A rollback without the secrets that the restart needs is refused as
+an update is (step 5 above), except the one from an unusable `active.json`
+(below). DjangoLux's runtime supervisor runs a volume release
 only when it is newer than the baked one, so an older staged release would be
 activated and never run. Composer reads the baked version from the image in a fresh
 `web` container (`docker compose run --rm --no-deps`, `DLUX_BAKED_VERSION` else

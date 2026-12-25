@@ -144,6 +144,23 @@ class PackageTriggerTests(unittest.TestCase):
             json.loads(Path(f"{self.package}.ack").read_text(encoding="utf-8"))["exit_code"], 127
         )
 
+    def test_a_runner_that_raises_is_acked_as_failed(self):
+        self._write_request(mode="apply", target_version="1.8.0")
+        runtime = self._runtime(status_file=str(self.state / "deploy-status.json"))
+
+        def runner(mode, version, token, operation_id):
+            raise RuntimeError("the runner stopped")
+
+        exit_code = runtime.process_package(runtime.pending_package_request(), runner=runner)
+
+        self.assertEqual(exit_code, 1)
+        ack = json.loads(Path(f"{self.package}.ack").read_text(encoding="utf-8"))
+        self.assertEqual((ack["token"], ack["exit_code"]), ("tok-1", 1))
+        status = json.loads((self.state / "deploy-status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["status"], "failed")
+        self.assertIn("the runner stopped", status["error"])
+        self.assertIsNone(runtime.pending_package_request())
+
     def test_the_critical_exit_code_is_reported_distinctly(self):
         """exit 3 means the rollback was also unhealthy — not a routine failure."""
         self._write_request(mode="apply", target_version="1.8.0")

@@ -2730,6 +2730,11 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 break
             except (OSError, ValueError):
                 continue
+        # An answer of this run, whichever file it went to.
+        environment.update(getattr(self, "_written_secrets", None) or {})
+        if self.dev_mode:
+            own = self.build_compose_env()
+            environment.update({key: own[key] for key in ("NGINX_PORT", "DEBUG", "DEBUG_STATUS") if key in own})
         return environment
 
     def _check_maintenance_page(self) -> Dict[str, Any]:
@@ -4491,7 +4496,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                     outcome = maintenance_migration.migrate(
                         ".",
                         self._maintenance_compose_files(),
-                        environment=self.build_compose_env(),
+                        environment=self._compose_env_with_secrets(),
                     )
                     detail = f"Migrated {', '.join(outcome['files'])}"
                     if outcome["override"]:
@@ -4539,7 +4544,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             else:
                 try:
                     outcome = media_migration.migrate(
-                        ".", self._maintenance_compose_files(), environment=self.build_compose_env()
+                        ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
                     )
                     detail = (
                         f"Made stored files private: {', '.join(outcome['files'])}" if media_exposed
@@ -4969,7 +4974,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             try:
                 # Last schema step: it reads the layout the steps above left.
                 outcome = send_files.migrate(
-                    ".", self._maintenance_compose_files(), environment=self.build_compose_env()
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
                 )
                 if outcome["applied"]:
                     detail = f"The proxy sends the stored files DjangoLux approves: {', '.join(outcome['files'])}"

@@ -4,14 +4,17 @@ The layout is a cross-repo contract with dlux/updater/runtime.py, so these tests
 pin the shape as much as the behaviour.
 """
 
+import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -89,6 +92,63 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(
             self.runtime.staged_versions(), ["1.8.9", "1.8.10", "1.9.0", "1.10.0"]
         )
+
+    def test_a_copy_that_fails_half_way_leaves_nothing_to_activate(self):
+        """From another filesystem the move is a copy, and the volume can fill up under it."""
+        rename, copyfile = os.rename, shutil.copyfile
+
+        def rename_on_one_filesystem(source, target, **kwargs):
+            if str(target).startswith(str(self.runtime.root)) != str(source).startswith(str(self.runtime.root)):
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return rename(source, target, **kwargs)
+
+        def copy_until_full(source, target, **kwargs):
+            if Path(source).name == "models.py":
+                Path(target).write_text("half", encoding="utf-8")
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return copyfile(source, target, **kwargs)
+
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        for version in ("1.8.0", "1.8.1"):
+            with self.subTest(version=version):
+                src = _stage_source(self.root, version)
+                (src / "dlux" / "models.py").write_text("whole", encoding="utf-8")
+                with patch.object(os, "rename", rename_on_one_filesystem):
+                    with patch.object(shutil, "copyfile", copy_until_full), self.assertRaises(OSError):
+                        self.runtime.stage_release(version, src, overwrite=True)
+                    self.assertEqual(self.runtime.staged_versions(), ["1.8.0"])
+                    self.assertFalse((self.runtime.release_path("1.8.0") / "dlux" / "models.py").exists())
+                    self.assertEqual(list(self.runtime.staging.iterdir()), [])
+
+    def test_what_a_killed_run_left_in_staging_is_cleared(self):
+        src = _stage_source(self.root, "1.8.0")
+        (self.runtime.staging / "incoming-x" / "1.8.0" / "dlux").mkdir(parents=True)
+        (self.runtime.staging / "unpacked").mkdir()
+        target = self.runtime.stage_release("1.8.0", src)
+        self.assertEqual([entry.name for entry in target.iterdir()], ["dlux"])
+        self.assertFalse(src.exists())
+        self.assertEqual([entry.name for entry in self.runtime.staging.iterdir()], ["unpacked"])
+
+    def test_staging_is_always_a_folder_of_the_volume(self):
+        other = self.root / "other"
+        for name in ("incoming", "incoming-x"):
+            (other / name).mkdir(parents=True)
+            (other / name / "keep.txt").touch()
+        staging = self.runtime.staging
+        for number, plant in enumerate((
+            lambda: staging.symlink_to(other), lambda: staging.symlink_to(self.root / "nowhere"), staging.touch,
+            lambda: (staging.mkdir(), (staging / "incoming-x").symlink_to(other)),
+        )):
+            with self.subTest(number), patch("sys.stdout"):
+                if staging.is_dir():
+                    shutil.rmtree(staging)
+                self.runtime.root.mkdir(parents=True, exist_ok=True)
+                plant()
+                self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
+                self.assertTrue((self.runtime.release_path("1.8.0") / "dlux").is_dir())
+                self.assertFalse(staging.is_symlink())
+                self.assertEqual(sorted(str(p.relative_to(other)) for p in other.rglob("*.txt")),
+                                 ["incoming-x/keep.txt", "incoming/keep.txt"])
 
     def test_staging_rejects_a_directory_without_the_package(self):
         empty = self.root / "empty"

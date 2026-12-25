@@ -104,6 +104,21 @@ class ReasonTests(unittest.TestCase):
              "password authentication failed for user […]"),
             ("IntegrityError: duplicate key: Key (phone)=(0912345678) already exists.",
              "IntegrityError: duplicate key: Key (phone)=[…] already exists."),
+            ('psycopg.errors.UniqueViolation: could not create unique index "a_key"\nDETAIL:  Key (email)=(someone@example.com) is duplicated.',
+             "psycopg.errors.UniqueViolation: could not create unique index […]\nDETAIL: […]"),
+            ("db-1  | DETAIL:  Failing row contains (1, Test Person).", "db-1  | DETAIL: […]"),
+            ('MIGRATE FAILED: invalid input syntax for type integer: "Test Person"',
+             "MIGRATE FAILED: invalid input syntax for type integer: […]"),
+            ('CommandError: insert or update violates foreign key constraint "shop_fk"',
+             "CommandError: insert or update violates foreign key constraint […]"),
+            ("LINE 1: SELECT 'Test Person'", "LINE 1: […]"),
+            ("QUERY:  SELECT 1 FROM shop", "QUERY: […]"),
+            ('HINT:  Perhaps you meant "shop.owner".', "HINT: […]"),
+            ("\tHINT: Set it to [SELF, NONCE].", "\tHINT: Set it to [SELF, NONCE]."),
+            ('connection failed: FATAL:  password authentication failed for user "shop"',
+             "connection failed: FATAL:  password authentication failed for user […]"),
+            ("DataError: the value isn't valid: \"Test Person who…", "DataError: the value isn't valid: […]"),
+            ("IntegrityError: Key (email)=(someone@exam…", "IntegrityError: Key (email)=[…]"),
             ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
             (W201, W201),
         ):
@@ -211,6 +226,28 @@ class LauncherTests(unittest.TestCase):
                 self.assertIn("DataError", text)
                 self.assertNotIn("Test Person", text)
                 self.assertLess(len(text), 7000)
+
+    def test_a_warning_is_masked_in_the_status_file(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.status_file = f"{tmp}/status.json"
+            self.launcher.deploy_warnings = ['Not recorded: psycopg.OperationalError: no user "shop" at 172.18.0.3']
+            self.launcher.write_status("ready")
+            self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["warnings"],
+                             ["Not recorded: psycopg.OperationalError: no user […] at [address]"])
+
+    def test_a_streamed_line_is_masked_in_the_console_log(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.log_file = f"{tmp}/log.txt"
+            refused = 'connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  no role for user "shop"'
+            with patch("sys.stdout"):
+                self.launcher.emit_status("Post-start", refused)
+                self.launcher.emit_status("Post-start", "DETAIL:  Key (email)=(someone@example.com) is duplicated.")
+                self.launcher.emit_status("Post-start", "\x1b[1m172.18.0.3 refused")
+                self.launcher.emit_progress("Recreate", f"Container stack-web-1 Starting: {refused}")
+            text = Path(tmp, "log.txt").read_text()
+            self.assertEqual((text.count("connection to server"), text.count("DETAIL")), (2, 1))
+            for value in ("172.18.0.3", "shop", "someone"):
+                self.assertNotIn(value, text)
 
     def test_any_other_failure_keeps_the_summary(self):
         detail = self.launcher.start_failure("Container x Starting\nError response from daemon: port is already allocated", "")
@@ -357,6 +394,13 @@ class UpdateTests(_Volume):
         self.assertEqual(result.message, f"Rollback did not become healthy: {W201}")
         self.assertEqual(result.detail, W201)
 
+    def test_a_quarantined_release_keeps_the_databases_line_apart(self):
+        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
+        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
+        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.status)), target_version="1.8.0")
+        self.assertIn("is quarantined", result.message)
+        self.assertNotIn('"shop"', self.status.read_text().replace('\\"', '"'))
+
     def test_nothing_is_written_without_a_status_file(self):
         self.update(_Ops(), package_report.PackageReport(None))
         self.assertFalse(self.status.exists() or self.result.exists())
@@ -409,6 +453,14 @@ class UpdateTests(_Volume):
         self.assertNotIn("shop", self.status.read_text())
         self.assertEqual(self.read(self.result)["message"], said)
 
+    def test_the_databases_own_line_is_masked_in_a_report(self):
+        report = package_report.PackageReport(str(self.status))
+        for said in ('db did not start: FATAL:  no role for user "shop"', 'web: ERROR:  duplicate key "shop"\nDETAIL:  Key (a)=(shop).'):
+            report.note(said)
+            report.finish(PackageUpdateResult(ok=False, message=said))
+            self.assertIn(said[:20], self.read(self.status)["error"])
+            self.assertNotIn("shop", self.status.read_text())
+
     def test_an_answered_request_is_not_this_update(self):
         self.ask("run-1", answered="run-1")
         self.assertEqual(package_report.pending_request_token(self.state), "")
@@ -439,6 +491,20 @@ class TwoContainersTests(_Volume):
     def test_the_executor_writes_the_status_and_answers_with_the_reason(self):
         self.assertEqual(self.swap(1, {"message": W201}), (1, W201))
         self.assertEqual(self.argv[-2:], ["--status-file", str(self.status)])
+
+    def test_an_error_the_agent_met_is_masked_for_anyone(self):
+        log = self.state / "deploy-log.txt"
+        for status_file in (str(self.status), None):
+            watch = WatchRuntime(SimpleNamespace(
+                trigger_file=str(self.state / "update-request.json"), status_file=status_file, log_file=str(log), interval=2,
+                dev=False, file=None, check_image=[], availability_file=None, check_interval=3600))
+            watch.maybe_check_package_availability = lambda force=False: None
+            with patch("sys.stdout"):
+                watch.process_package({"token": f"run-{status_file}"}, runner=lambda *a: (1, 'django.db.utils.DataError: bad "Test Person" at 10.1.2.3'))
+        for path in (self.status, log):
+            self.assertIn("DataError", path.read_text())
+            self.assertNotIn("Test Person", path.read_text())
+            self.assertNotIn("10.1.2.3", path.read_text())
 
     def test_the_answer_is_never_another_updates(self):
         self.assertEqual(self.swap(1, {"message": W201, "operation_id": "op-0"}, said="how it ended"), (1, "how it ended"))

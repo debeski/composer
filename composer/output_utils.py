@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 from .agent_protocol import redact_text
 
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
-from .failure_hints import hook_output, start_reason
+from .failure_hints import hook_output, public_text, start_reason
 from .session import plain_output
 
 #: Terminal control sequences: OSC (titles, links), CSI (colours, ``ESC[2K``
@@ -139,9 +139,10 @@ class OutputUtilsMixin:
         if not path:
             return
         try:
+            # The proxy serves this file to anyone while the app is down.
             with open(path, "a", encoding="utf-8") as handle:
                 for line in str(text).splitlines() or [""]:
-                    handle.write(redact_text(line.rstrip()) + "\n")
+                    handle.write(public_text(redact_text(line.rstrip())) + "\n")
         except OSError:
             pass
 

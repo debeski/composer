@@ -30,7 +30,7 @@ from typing import Callable, List, Optional
 from . import dlux_channel, dlux_key_env
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
-from .failure_hints import failure_reason
+from .failure_hints import failure_reason, one_line
 from .versions import try_parse
 
 # Releases kept on the volume besides the active one, so a rollback target is
@@ -192,7 +192,7 @@ def quarantine_message(runtime: DluxRuntime, version, *, refused=False) -> str:
     reason = runtime.quarantined_reason(version)
     if reason is None:
         return ""
-    reason = " ".join(reason.split()) or "no reason was recorded"
+    reason = one_line(reason) or "no reason was recorded"
     if len(reason) > QUARANTINE_REASON_LIMIT:
         reason = reason[: QUARANTINE_REASON_LIMIT - 1].rstrip() + "…"
     refusal = " Nothing was changed." if refused else ""
@@ -261,6 +261,7 @@ def apply_package_update(
     workdir=None,
     channel: Optional[str] = None,
     before_swap: Optional[Callable[[], tuple]] = None,
+    restart_problem: Optional[Callable[[], str]] = None,
     retry_quarantined: bool = False,
     baked_version: Optional[Callable[[], str]] = None,
     on_step: Optional[Callable[[str, str], None]] = None,
@@ -270,6 +271,9 @@ def apply_package_update(
     ``before_swap`` (``() -> (ok, detail)``) runs once the release is resolved
     and is not already active, before anything is staged: the operator CLI's
     pre-update backup. A failure stops the update with nothing changed.
+
+    ``restart_problem`` (``() -> str``, '' when there is none) runs just before
+    it: why ``restart`` would be refused. The update stops there too.
 
     `restart` and `health_check` each return ``(ok, detail)``; a failure's
     ``detail`` says why on its first line. ``on_step`` is told every step as it
@@ -376,6 +380,14 @@ def apply_package_update(
         if problem:
             _discard(unpacked)
             return PackageUpdateResult(ok=False, version=candidate.version, message=problem, steps=steps)
+
+    problem = restart_problem() if restart_problem is not None else ""
+    if problem:
+        _discard(unpacked)
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, version=candidate.version, message=f"Nothing was changed: {problem}", steps=steps,
+        )
 
     if before_swap is not None:
         step("backing-up", "Taking a pre-update DjangoLux backup")
@@ -577,6 +589,7 @@ def rollback_package_update(
     health_check: Callable[[], tuple],
     progress: Optional[Callable[[str], None]] = None,
     before_swap: Optional[Callable[[], tuple]] = None,
+    restart_problem: Optional[Callable[[], str]] = None,
     baked_version: Optional[Callable[[], str]] = None,
     target_version: str = "",
     force: bool = False,
@@ -594,6 +607,8 @@ def rollback_package_update(
     restarted: the operator route out of a pointer nothing else can read.
 
     ``before_swap`` is the pre-rollback backup, taken before the pointer moves.
+    ``restart_problem`` (``() -> str``, ``''`` when there is none) runs before
+    it: why ``restart`` would be refused. The rollback stops there too.
     ``baked_version`` (``() -> str``, ``''`` when unknown) reads the DjangoLux
     version baked into the project image; it is called only when a staged
     release is a candidate or a target is named.
@@ -694,6 +709,12 @@ def rollback_package_update(
         return PackageUpdateResult(
             ok=False, previous_version=current, steps=steps,
             message=f"{dlux_key_env.refusal(landing)} Nothing was changed.",
+        )
+    problem = restart_problem() if restart_problem is not None else ""
+    if problem:
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, previous_version=current, message=f"Nothing was changed: {problem}", steps=steps,
         )
     say(ROLLBACK_SCHEMA_WARNING)
     if before_swap is not None:

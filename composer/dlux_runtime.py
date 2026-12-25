@@ -32,11 +32,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from . import safe_files
+from . import request_files, safe_files
 from .app_permissions import SHARED_FILE_MODE
 from .versions import try_parse
 
 CONTRACT_SCHEMA_VERSION = 1
+#: A release on its way into ``releases/``, under ``staging/``.
+INCOMING_PREFIX = "incoming-"
 
 # Mirrors dlux/updater/runtime.py::_VERSION_DIR_RE. A version becomes a
 # directory name, so it is validated rather than trusted.
@@ -258,24 +260,45 @@ class DluxRuntime:
 
     # -- staging --------------------------------------------------------
 
+    def staging_folder(self) -> Path:
+        """``staging/`` as a folder of this volume; a link or a file at its name is set aside, never followed."""
+        if self.staging.is_symlink() or (self.staging.exists() and not self.staging.is_dir()):
+            request_files.refuse(self.staging, "it is not a folder")
+        self.staging.mkdir(parents=True, exist_ok=True)
+        return self.staging
+
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
 
         Staging is deliberately separate from activation: a release is put in
         place and verified *before* anything points at it, so a failure here
         never affects the running deployment.
+
+        A source on another filesystem is copied, which can fail half way. The
+        copy is made under ``staging/`` and renamed into place when it is whole:
+        a rollback takes whatever it finds in ``releases/``.
         """
         version = normalize_version(version)
         source = Path(source_dir)
         if not (source / "dlux").is_dir():
             raise DluxRuntimeError("Staged directory does not contain a 'dlux' package.")
         target = self.release_path(version)
-        if target.exists():
-            if not overwrite:
-                return target
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        if target.exists() and not overwrite:
+            return target
+        staging = self.staging_folder()
+        for entry in os.scandir(staging):  # A killed run's copy.
+            if entry.name.startswith(INCOMING_PREFIX) and entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+        holder = Path(tempfile.mkdtemp(prefix=INCOMING_PREFIX, dir=staging))
+        incoming = holder / version
+        try:
+            shutil.move(str(source), str(incoming))
+            if target.exists():
+                shutil.rmtree(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(incoming, target)
+        finally:
+            shutil.rmtree(holder, ignore_errors=True)
         return target
 
     def verify_release(self, version) -> dict:

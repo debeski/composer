@@ -148,13 +148,18 @@ print(json.dumps(out))
 # Runs in a throwaway Composer container: writes argv[2] (JSON) as the volume's
 # downgrade record, atomically and group-writable like every runtime writer.
 RUNTIME_WRITE_SCRIPT = """
-import os, pathlib, sys
+import os, pathlib, sys, tempfile
 path = pathlib.Path(sys.argv[1]) / "state" / "composer-deployed.json"
 path.parent.mkdir(parents=True, exist_ok=True)
-temporary = path.with_name("." + path.name + ".tmp")
-temporary.write_text(sys.argv[2] + "\\n", encoding="utf-8")
-os.chmod(temporary, 0o664)
-os.replace(temporary, path)
+descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+try:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o664)
+        stream.write(sys.argv[2] + "\\n")
+    os.replace(temporary, path)
+except BaseException:
+    os.unlink(temporary)
+    raise
 """
 
 # Runs in a throwaway container of an app image (``--network none``, read-only):
