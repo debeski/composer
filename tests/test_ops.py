@@ -131,6 +131,36 @@ class OpsResponderTests(unittest.TestCase):
         self.assertEqual(self._ack()["recent_tokens"], ["run-1"])
         self.assertIsNone(self.responder.pending())
 
+    def _answer_with(self, **result):
+        self._request()
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: {"exit_code": 0, **result}}):
+            self.assertEqual(self.responder.answer(), "run-1")
+        self.assertLessEqual(self.responder.result.stat().st_size, 65536, "DjangoLux reads no larger document")
+        return self._result()
+
+    def test_long_logs_lose_their_oldest_lines_until_djangolux_can_read_the_result(self):
+        lines = [json.dumps({"level": "info", "uri": f"/documents/{i}/", "msg": "handled"}) for i in range(1000)]
+        logs = "\n".join(lines)[-60000:]
+        shown = self._answer_with(logs=logs)["logs"]
+        self.assertTrue(logs.endswith(shown))
+        self.assertGreater(len(shown), 40000)
+        self.assertTrue(shown.startswith('{"level"'), "cut at a line")
+
+    def test_long_diffs_are_shortened_until_djangolux_can_read_the_result(self):
+        diff = "".join(f'-      OLD_{i}: "value"\n' for i in range(1000))[:20000]
+        repairs = [{"name": f"r{i}", "files": ["compose.yml"], "diff": diff, "note": ""} for i in range(4)]
+        findings = [{"level": "warn", "name": "topology", "message": "repairs pending"}]
+        result = self._answer_with(repairs=repairs, findings=findings)
+        self.assertEqual(result["findings"], findings)
+        self.assertEqual([repair["name"] for repair in result["repairs"]], ["r0", "r1", "r2", "r3"])
+        for repair in result["repairs"]:
+            self.assertTrue(diff.startswith(repair["diff"]))
+            self.assertEqual("Diff shortened" in repair["note"], repair["diff"] != diff)
+
+    def test_a_result_that_fits_is_not_changed(self):
+        logs = "line\n" * 100
+        self.assertEqual(self._answer_with(logs=logs)["logs"], logs)
+
     def test_a_new_request_replaces_an_answer_that_could_not_be_written(self):
         self._request(token="run-1")
         with self._findings([]), patch("builtins.print"):

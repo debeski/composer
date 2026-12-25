@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import request_files, safe_files
 from ..agent_protocol import redact_text
 from ..output_utils import strip_terminal_controls
+from ..result_size import shorten_diffs, shorten_logs
 
 REQUEST_FILENAME = "ops-request.json"
 ACK_FILENAME = f"{REQUEST_FILENAME}.ack"
@@ -19,6 +21,8 @@ MAX_FINDINGS = 200
 MAX_MESSAGE_CHARS = 2000
 #: A diff is shown in a browser and stored on the volume; cap it hard.
 MAX_DIFF_CHARS = 20000
+#: DjangoLux reads no larger document from the runtime volume.
+MAX_RESULT_BYTES = 65536
 
 
 def _now() -> str:
@@ -27,6 +31,17 @@ def _now() -> str:
 
 def _atomic_json(path: Path, payload: dict) -> None:
     safe_files.atomic_write_json(path, payload)
+
+
+def _fit_result(payload: dict) -> dict:
+    """``payload`` with its longest diffs and oldest log lines given up until the written file can be read."""
+    def excess():
+        return len(json.dumps(payload, sort_keys=True)) + 1 - MAX_RESULT_BYTES
+
+    shorten_diffs(payload.get("repairs"), excess)
+    if isinstance(payload.get("logs"), str):
+        shorten_logs(payload, excess)
+    return payload
 
 
 def _read_json(path: Path) -> dict:

@@ -10,7 +10,8 @@ from ..agent_protocol import redact_text
 from ..output_utils import strip_terminal_controls
 from .deployment_check import _apply_fixes, _preview_fixes, _run_check
 from .documents import (
-    _atomic_json, _now, _plain, _read_json, ACK_FILENAME, MAX_MESSAGE_CHARS, REQUEST_FILENAME, RESULT_FILENAME,
+    _atomic_json, _fit_result, _now, _plain, _read_json, ACK_FILENAME, MAX_MESSAGE_CHARS, REQUEST_FILENAME,
+    RESULT_FILENAME,
 )
 from .logs import _tail_logs
 from .resident_composer import _check_resident, _update_resident_pair
@@ -115,14 +116,14 @@ class OpsResponder:
             # The helper container owns this answer.
             return None
         error = strip_terminal_controls(error)
-        return {
+        return _fit_result({
             "schema_version": 1,
             "token": token,
             "operation": operation,
             "finished_at": _now(),
             "error": error,
             **_plain(result),
-        }
+        })
 
     def _publish(self, payload: dict) -> Optional[str]:
         token, operation = payload["token"], payload["operation"]

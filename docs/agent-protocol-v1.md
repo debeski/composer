@@ -63,6 +63,8 @@ services; optional for `logs-tail`) and `logs-tail` a `lines` count (1–1000).
 
 Findings and diffs are redacted and bounded (200 findings, 2000 characters each,
 20000 per diff) before publication, because DjangoLux renders them in a browser.
+DjangoLux reads a result of at most 64 KiB, so in a larger one the longest diffs are
+shortened (their notes say so) and the oldest log lines dropped until it fits.
 Every text a result carries (findings, repair notes and diffs, logs, the error) is
 plain text: terminal escape sequences (colours, the `ESC[2K` line erases of
 Composer's own progress output) and control characters other than tab and newline

@@ -93,6 +93,7 @@ subject, below.
 | `agent/`, `agent_store`, `agent_protocol`, `control_client` | `composer-agent`: its loop, its outbox, the control plane |
 | `watcher/`, `request_files`, `agent_temp`, `agent_check_publication` | Requests DjangoLux leaves on the runtime volume, and update checks |
 | `executor`, `executor_client`, `executor_protocol`, `executor_ops/` | The socket between the two, and what `composer-executor` does for the agent |
+| `result_size` | Shortening an operation's result until the socket and DjangoLux take it |
 | `ops/` | The Operations card: preview, repair, services, logs |
 | `relay/`, `relay_cli` | The egress relay |
 | `registry/`, `registry_login`, `update_policy`, `maintenance_page`, `maintenance_cli` | Image registries, the update policy, the published page |

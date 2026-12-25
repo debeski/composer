@@ -4,11 +4,11 @@ import os
 from typing import Dict
 
 from .. import executor_protocol as proto
+from ..result_size import shorten_diffs, shorten_logs, SHORTENED_DIFF_NOTE
 
-SHORTENED_DIFF_NOTE = (
-    "Diff shortened to fit the executor's reply: "
-    "applying makes the whole change, not only the part shown."
-)
+
+def _over_the_frame(result: Dict) -> int:
+    return proto.encoded_size(result) - proto.MAX_EXECUTOR_MESSAGE_BYTES
 
 
 def _fit_check_result(operation_id: str, report: Dict) -> Dict:
@@ -16,29 +16,12 @@ def _fit_check_result(operation_id: str, report: Dict) -> Dict:
 
     Diffs are the part of the report that grows with the stack (each up to
     ``ops.MAX_DIFF_CHARS``), and a result over the frame limit cannot be sent at
-    all. The longest diff gives way first, cut at a line end, and its repair's
-    note says so. A report that still does not fit is answered by
-    ``encode_result_frame`` with its size.
+    all. A report that still does not fit is answered by ``encode_result_frame``
+    with its size.
     """
     result = proto.build_result(operation_id, "succeeded")
     result["report"] = report
-    repairs = [
-        repair for repair in report.get("repairs") or []
-        if isinstance(repair, dict) and isinstance(repair.get("diff"), str) and repair["diff"]
-    ]
-    while repairs:
-        excess = proto.encoded_size(result) - proto.MAX_EXECUTOR_MESSAGE_BYTES
-        if excess <= 0:
-            break
-        repair = max(repairs, key=lambda item: len(item["diff"]))
-        note = str(repair.get("note") or "")
-        if SHORTENED_DIFF_NOTE not in note:
-            repair["note"] = f"{note}; {SHORTENED_DIFF_NOTE}" if note else SHORTENED_DIFF_NOTE
-            continue
-        kept = repair["diff"][: max(0, len(repair["diff"]) - excess)]
-        repair["diff"] = kept[: kept.rfind("\n") + 1]
-        if not repair["diff"]:
-            repairs.remove(repair)
+    shorten_diffs(report.get("repairs"), lambda: _over_the_frame(result))
     return result
 
 
@@ -67,21 +50,10 @@ def _read_services_state(operation_id: str, runtime) -> Dict:
 
 
 def _fit_logs_result(operation_id: str, text: str) -> Dict:
-    """A ``logs_tail`` result whose oldest lines give way until it fits one frame.
-
-    JSON escapes non-ASCII text to six bytes a character, so a tail that is under
-    the character cap can still be over the frame limit.
-    """
+    """A ``logs_tail`` result whose oldest lines give way until it fits one frame."""
     result = proto.build_result(operation_id, "succeeded")
     result["logs"] = text
-    while text:
-        excess = proto.encoded_size(result) - proto.MAX_EXECUTOR_MESSAGE_BYTES
-        if excess <= 0:
-            break
-        text = text[max(1, excess // 6 + 1):]
-        newline = text.find("\n")
-        text = text[newline + 1:] if newline >= 0 else ""
-        result["logs"] = text
+    shorten_logs(result, lambda: _over_the_frame(result))
     return result
 
 
