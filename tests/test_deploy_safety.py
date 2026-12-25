@@ -341,6 +341,25 @@ class ScopedStartTests(unittest.TestCase):
         self.assertEqual(launcher.prepared, [["caddy", "web"]])
 
 
+class StartedDatabaseTests(unittest.TestCase):
+    """Only a database that was certainly down before the guard read it may be stopped again."""
+
+    def _read(self, ps):
+        launcher = DockerComposeLauncher()
+        launcher.guard_started_db = ""
+        launcher.compose_config_json = lambda: {"services": {"db": {"volumes": [
+            {"type": "volume", "source": "data", "target": "/var/lib/postgresql/data"}]}}}
+        launcher.run_docker_compose = lambda args, **kwargs: ps if args[0] == "ps" else (True, "app 0001_initial\n", "")
+        self.assertEqual(launcher.applied_migrations({"volume": "data"})[0], {("app", "0001_initial")})
+        return launcher.guard_started_db
+
+    def test_the_cases(self):
+        self.assertEqual(self._read((True, "", "")), "db")
+        self.assertEqual(self._read((True, '{"Service": "db", "State": "exited"}\n', "")), "db")
+        self.assertEqual(self._read((True, '{"Service": "db", "State": "running"}\n', "")), "")
+        self.assertEqual(self._read((False, "", "Command timed out after 10 seconds")), "", "it may serve people")
+
+
 class RefusedStartTests(unittest.TestCase):
     """A start refused after the downgrade guard leaves the stack as it found it."""
 

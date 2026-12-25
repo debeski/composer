@@ -74,9 +74,10 @@ class StackDatabaseMixin:
             return None
         return {"volume": volume, "created_at": str(created)} if created else None
 
-    def service_running(self, service: str) -> bool:
+    def service_running(self, service: str) -> Optional[bool]:
+        """None when Docker does not say."""
         ok, entries, _ = self.get_compose_ps_entries()
-        return ok and any(
+        return None if not ok else any(
             entry.get("Service") == service and str(entry.get("State") or "").lower() == "running"
             for entry in entries
         )
@@ -92,7 +93,8 @@ class StackDatabaseMixin:
         service = database_service(self.compose_config_json() or {})
         if not service:
             return None, ""
-        if not self.service_running(service):
+        running = self.service_running(service)
+        if not running:
             if database == {}:
                 return set(), ""
             ok, out, err = self.run_docker_compose(
@@ -101,7 +103,9 @@ class StackDatabaseMixin:
             if not ok:
                 detail = (err or out or "").strip().splitlines()
                 return None, f"its {service} service did not start ({detail[-1][:200] if detail else 'no output'})"
-            self.guard_started_db = service
+            if running is False:
+                # Else it may have been running all along, and nobody may stop it.
+                self.guard_started_db = service
         last = ""
         for attempt in range(30):
             ok, out, err = self.run_docker_compose(
