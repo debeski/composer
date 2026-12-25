@@ -467,9 +467,12 @@ one a caller must not retry.
 
 **Why it failed.** The message names the reason in one line: the failed system check
 or the exception a start-up step ended with (`worker did not start: dlux.W201: …`),
-Compose's own error, or the services that did not become healthy with the error their
-log ends with. The same line is the quarantine's reason and what DjangoLux's card
-shows. The terminal prints the services' state and last log lines before it.
+how the step ended when it says neither (killed for memory, its exit code), Compose's
+own error, or the services that did not become healthy with what the first of them
+logged since its start. A start-up step is read from the container Compose keeps of it,
+since Compose quotes only its last ten lines. The same line is the quarantine's reason
+and what DjangoLux's card shows. The terminal prints the failed step, the services'
+state and their last log lines before it.
 
 **Reports.** With `--status-file` (the resident pair always passes it) the update
 writes two files as it works:
@@ -479,9 +482,12 @@ writes two files as it works:
   `downloading`, `checking`, `verifying`, `backing_up`, `staging`, `switching`,
   `restarting`, `verifying_health` and `rolling_back`, then `completed`, `rolled_back`
   or `failed` with `message` and `error`. The proxy serves this file to anyone, so it
-  never holds more than the one line on a failure;
-- `package-update-result.json` beside it, at the end: the same outcome with the whole
-  failure in `detail`. No proxy route leads to it. DjangoLux's worker reads it.
+  never holds more than the one line on a failure, without addresses and without the
+  names and values a database error quotes;
+- `package-update-result.json` beside it, at the end: the same outcome with the line in
+  full, `rolled_back`, and the whole failure in `detail`. No proxy route leads to it.
+  DjangoLux's worker reads it (from 1.20.0b2 on; an earlier one reads the status file
+  and shows an update that was undone as failed, with the reason).
 
 ### Rolling back: `dlux rollback`
 

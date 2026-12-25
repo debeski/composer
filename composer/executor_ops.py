@@ -13,11 +13,13 @@ sent the digest it must hash to (see composer/dlux_package_stage.py).
 import os
 import subprocess
 import sys
+from collections import deque
 from typing import Dict, Tuple
 
 from . import executor_protocol as proto
-from . import package_report, update_policy
-from .failure_hints import start_reason
+from . import package_report, request_files, update_policy
+from .failure_hints import error_line, failure_reason
+from .output_utils import strip_terminal_controls
 from .service_selection import (
     PROTECTED_LIFECYCLE_SERVICES,
     PROTECTED_RESTART_SERVICES,
@@ -54,25 +56,45 @@ _LOCK_REFUSAL = "Another Composer operation is running for this project"
 def _run(argv, env) -> Tuple[int, str]:
     """Run a Composer child; its output still goes to this executor's log.
 
-    A failure's detail is the child's operation-lock refusal when it printed one,
-    so the panel shows who holds the lock instead of "executor operation failed"
-    (R2-078). Nothing else of the output is forwarded.
+    A failure's detail is one line and never empty: the child's operation-lock
+    refusal when it printed one, so the panel shows who holds the lock (R2-078),
+    else what the child itself reported (``_said``).
     """
     try:
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")
     except OSError as exc:
         return 127, f"Composer process could not start: {exc}"
-    detail = ""
+    detail, tail = "", deque(maxlen=200)
     with proc.stdout:
         for line in proc.stdout:
+            tail.append(line)
             sys.stdout.write(line)
             sys.stdout.flush()
             found = line.find(_LOCK_REFUSAL)
             if found >= 0 and not detail:
                 detail = line[found:].strip()[:1500]
     code = proc.wait()
-    return code, detail if code else ""
+    return code, (detail or _said("".join(tail), code, env)) if code else ""
+
+
+def _said(output: str, code: int, env) -> str:
+    """Why a Composer child failed: its status record, else the line it marks with ✖, else how it ended."""
+    operation_id = env.get("COMPOSER_OPERATION_ID")
+    record = request_files.read_object(env.get("COMPOSER_STATUS_FILE") or DEPLOY_STATUS_FILE, package_report.RESULT_BYTES)
+    if operation_id and record.get("operation_id") == operation_id and record.get("status") == "failed" and record.get("error"):
+        return failure_reason(record["error"])
+    lines = [strip_terminal_controls(line).strip() for line in output.splitlines()]
+    marked = [index for index, line in enumerate(lines) if line.startswith("✖")]
+    if marked:
+        said = lines[marked[-1]].lstrip("✖ ")
+        if said in {"", "ERROR:"}:
+            said = next((line for line in lines[marked[-1] + 1:] if line), "")
+        if said:
+            return failure_reason(said)
+    if code < 0:
+        return f"The Composer process was ended by signal {-code}."
+    return failure_reason(error_line(output)) or f"The Composer process ended with exit code {code}."
 
 
 def _restart_policy(env) -> Tuple[set, list]:
@@ -117,7 +139,7 @@ def _run_recreate(operation_id: str, service: str) -> Tuple[int, str]:
     ok, out, err = launcher.run_docker_compose(
         ["up", "-d", "--no-deps", "--force-recreate", service], timeout=600,
     )
-    return (0, "") if ok else (1, (start_reason(f"{out}\n{err}") or f"Could not recreate {service}.")[:1000])
+    return (0, "") if ok else (1, failure_reason(launcher.start_failure(out, err)) or f"Could not recreate {service}.")
 
 
 def _run_restart(operation_id: str, service: str) -> Tuple[int, str]:
@@ -193,9 +215,10 @@ def _run_dlux_package(operation_id: str, args) -> Tuple[int, str]:
     status_file = env.get("COMPOSER_STATUS_FILE") or DEPLOY_STATUS_FILE
     exit_code, detail = _run(
         [sys.executable, "-m", "composer", "dlux", *args, "--status-file", status_file], env)
-    if exit_code and not detail:
+    if exit_code:
+        # The whole line: what the child printed may be cut, and the status file is for anyone to read.
         result = package_report.read_result(os.path.dirname(status_file), operation_id=operation_id)
-        detail = str(result.get("message") or "")
+        detail = str(result.get("message") or "") or detail
     return exit_code, detail
 
 

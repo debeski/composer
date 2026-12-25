@@ -76,15 +76,42 @@ class ReasonTests(unittest.TestCase):
         self.assertEqual(failure_hints.start_reason('service "web" post_start[0] exited with code 7: '),
                          "web did not start: its post_start step ended with exit code 7")
 
-    def test_a_failed_health_check_adds_what_the_log_ends_with(self):
-        detail = ("Containers failed to become healthy: web (unhealthy)\n\nService state:\n- web: state=running\n\n"
-                  "web logs:\nstarting\nImproperlyConfigured: no key\n\nNext steps:\n- read more")
-        self.assertEqual(failure_hints.failure_reason(detail),
-                         "Containers failed to become healthy: web (unhealthy). web: ImproperlyConfigured: no key")
+    def test_a_step_without_an_error_names_how_it_ended(self):
+        self.assertEqual(
+            failure_hints.start_reason('service "worker" pre_start[1] exited with code 137:   Applying dlux.0042_index...'),
+            "worker did not start: its pre_start step was killed (exit code 137), usually for running out of memory, "
+            "after: Applying dlux.0042_index...")
+        self.assertEqual(failure_hints.start_reason('service "worker" pre_start[0] exited with code 1: db is not ready'),
+                         "worker did not start: its pre_start step ended with exit code 1, after: db is not ready")
+
+    def test_a_warning_is_never_the_reason(self):
+        text = ("SystemCheckError: System check identified some issues:\n\nERRORS:\n"
+                "<class 'shop.admin.OrderAdmin'>: (admin.E108) The value of 'list_display[0]' refers to 'gone'.\n\n"
+                "WARNINGS:\n?: (admin.W411) a context processor\n\nSystem check identified 2 issues (0 silenced).\n")
+        self.assertEqual(failure_hints.error_line(text),
+                         "admin.E108: <class 'shop.admin.OrderAdmin'>: The value of 'list_display[0]' refers to 'gone'.")
+        self.assertEqual(failure_hints.error_line("ERRORS:\n?: The site has no key.\n\tHINT: Set one.\n"), "The site has no key.")
+        self.assertEqual(failure_hints.error_line(
+            "SystemCheckError: System check identified some issues:\nERRORS:\nWARNINGS:\n?: (a.W1) x"), "")
+
+    def test_a_file_for_anyone_names_no_address_and_no_value(self):
+        for line, public in (
+            ('worker did not start: django.db.utils.OperationalError: connection to server at "172.20.0.2", port 5432 failed: '
+             'password authentication failed for user "shop_admin"',
+             "worker did not start: django.db.utils.OperationalError: connection to server at […], port 5432 failed: "
+             "password authentication failed for user […]"),
+            ("IntegrityError: duplicate key: Key (phone)=(0912345678) already exists.",
+             "IntegrityError: duplicate key: Key (phone)=[…] already exists."),
+            ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
+            (W201, W201),
+        ):
+            self.assertEqual(failure_hints.public_line(line), public)
+
+    def test_the_card_gets_the_first_line(self):
         self.assertEqual(
             failure_hints.failure_reason("Services did not stay healthy:\n- web restarted once: it is crash-looping."),
             "Services did not stay healthy: web restarted once: it is crash-looping.")
-        self.assertEqual(failure_hints.failure_reason("web unhealthy"), "web unhealthy")
+        self.assertEqual(failure_hints.failure_reason("web unhealthy\n\ncelery logs:\nValueError: old"), "web unhealthy")
         self.assertEqual(failure_hints.failure_reason("\n"), "")
         self.assertEqual(len(failure_hints.failure_reason("x" * 900)), failure_hints.REASON_LIMIT)
 
@@ -100,10 +127,74 @@ class LauncherTests(unittest.TestCase):
         self.launcher.run_docker_compose = lambda args, timeout=None: (True, "", "")
 
     def test_the_reason_comes_first_even_when_the_summary_lost_it(self):
-        noise = "".join(f"error line {n}\n" for n in range(40))
+        noise = "".join(f"error line {n}\n" for n in range(80))
         detail = self.launcher.start_failure(CHECK_REFUSED + noise, "")
         self.assertEqual(detail.splitlines()[0], W201)
         self.assertNotIn("dlux.W201", "\n".join(detail.splitlines()[1:]))
+
+    def test_a_failed_step_is_quoted_whole_and_once(self):
+        detail = self.launcher.start_failure(CHECK_REFUSED, "")
+        self.assertEqual(detail.split("\n\n")[1].splitlines(), [
+            "worker, pre_start step, exit code 1:", "Applying", "SystemCheckError: System check identified some issues:", "ERRORS:",
+            "?: (dlux.W201) CONTENT_SECURITY_POLICY allows 'unsafe-inline', so injected script can run.",
+            "\tHINT: Set it to [SELF, NONCE].", "WARNINGS:", "?: (models.W042) other",
+            "System check identified 2 issues (0 silenced).",
+        ])
+
+    def test_the_whole_step_is_read_from_the_container_compose_kept(self):
+        """Compose quotes ten lines, and Django's warnings come after its errors."""
+        quoted = ('service "worker" pre_start[1] exited with code 1: ?: (models.W042) a\n\tHINT: b\n'
+                  "System check identified 4 issues (0 silenced). (hook container bbd3d1f7c53c retained for inspection)\n")
+        log = ("SystemCheckError: System check identified some issues:\n\nERRORS:\n?: (dlux.W201) CONTENT_SECURITY_POLICY "
+               "allows 'unsafe-inline', so injected script can run.\n\nWARNINGS:\n" + "?: (models.W042) a\n\tHINT: b\n" * 9)
+        asked = []
+
+        def run_command(argv, timeout=None, env=None):
+            asked.append(argv)
+            return True, "", log
+
+        self.launcher.run_command = run_command
+        detail = self.launcher.start_failure(quoted, "")
+        self.assertEqual(asked, [["docker", "logs", "--tail", "300", "bbd3d1f7c53c"]])
+        self.assertEqual(detail.splitlines()[0], W201)
+        self.assertIn("ERRORS:", detail)
+        self.launcher.run_command = lambda argv, timeout=None, env=None: (False, "", "no such container")
+        self.assertIn("System check identified 4 issues", self.launcher.start_failure(quoted, "").splitlines()[0])
+
+    def test_a_failed_health_check_names_its_own_services_reason(self):
+        logs = {
+            "web": "ImportError: cannot import name 'old_helper' from 'dlux.utils'\nWorker failed to boot.\n",
+            "celery": "ModuleNotFoundError: No module named 'celery'\n", "quiet": "listening\n",
+            "killed": "[INFO] Booting worker\n[ERROR] Worker (pid:7) was sent SIGKILL! Perhaps out of memory?\n[INFO] Booting worker\n",
+            "arch": "exec /usr/local/bin/python: exec format error\n",
+            "check": CHECK_REFUSED.split("Applying\n")[1],
+        }
+        asked = []
+
+        def compose(args, timeout=None):
+            asked.append(args)
+            return True, logs[args[-1]], ""
+
+        self.launcher.run_docker_compose = compose
+        self.launcher.health_baseline = {"web": {"c1": (0, "2026-12-25T10:00:00Z")}}
+        self.launcher.get_compose_ps_entries = lambda include_all=False: (True, [
+            {"Service": "celery", "State": "exited", "ExitCode": 1}, {"Service": "web", "State": "running", "Health": "unhealthy"}], "")
+        for service, reason in (
+            ("web", "ImportError: cannot import name 'old_helper' from 'dlux.utils'"), ("killed", "it ran out of memory."),
+            ("arch", "its image was built for another CPU architecture than this host."), ("quiet", "listening"),
+            ("check", W201.split("start: ")[1]),
+        ):
+            self.assertEqual(self.launcher.service_failure([service]), f" {service}: {reason}")
+        self.assertEqual(asked[0][-3:], ["--since", "2026-12-25T10:00:00Z", "web"])
+        self.launcher.service_state = {"web": "failed"}
+        detail = self.launcher.unstable_detail({"web": 1}, [])
+        self.assertEqual(failure_hints.failure_reason(detail),
+                         "Services did not stay healthy: web restarted once during the health check: it is crash-looping. "
+                         "web: ImportError: cannot import name 'old_helper' from 'dlux.utils'")
+
+    def test_any_other_failure_keeps_the_summary(self):
+        detail = self.launcher.start_failure("Container x Starting\nError response from daemon: port is already allocated", "")
+        self.assertEqual(detail.splitlines()[0], "Error response from daemon: port is already allocated")
 
     def test_the_updater_passes_the_whole_failure_on(self):
         args = SimpleNamespace(file=None, dev=False)
@@ -198,7 +289,9 @@ class UpdateTests(_Volume):
         for document in (public, private):
             self.assertEqual((document["status"], document["request_token"], document["operation_id"], document["kind"]),
                              ("rolled_back", "run-1", "op-1", "package"))
-            self.assertEqual((document["error"], document["rolled_back"]), (result.message, True))
+            self.assertEqual(document["error"], result.message)
+        self.assertTrue(private["rolled_back"])
+        self.assertNotIn("rolled_back", public, "DjangoLux before 1.20.0b2 shows that as a completed update")
         self.assertNotIn("Traceback line", json.dumps(public))
         self.assertIn("Traceback line", private["detail"])
 
@@ -248,6 +341,54 @@ class UpdateTests(_Volume):
         self.update(_Ops(), package_report.PackageReport(None))
         self.assertFalse(self.status.exists() or self.result.exists())
 
+    def test_a_full_disk_while_going_back_keeps_both_reasons(self):
+        full = OSError(28, "No space left on device")
+        with patch.object(DluxRuntime, "quarantine", side_effect=full):
+            result, _seen = self.update(
+                _Ops(restarts=[(False, W201), (True, "")]), package_report.PackageReport(str(self.status)))
+        self.assertEqual((result.critical, result.rolled_back), (False, True), "the site comes back first")
+        with patch.object(DluxRuntime, "restore", side_effect=full):
+            result, _seen = self.update(_Ops(restarts=[(False, W201)]), package_report.PackageReport(str(self.status)))
+        self.assertTrue(result.critical)
+        self.assertIn(W201, result.message)
+        self.assertIn("Rollback also failed: [Errno 28] No space left on device", result.message)
+
+    def test_an_unexpected_error_is_told_too(self):
+        args = dlux_package_cli.parse_dlux_update_args(
+            ["--runtime-root", str(self.runtime.root), "--backup", "skip", "--status-file", str(self.status)])
+
+        def apply(*_args, on_step, **_kwargs):
+            on_step("activating", "Activating DjangoLux 1.8.0")
+            raise RuntimeError("something odd")
+
+        with patch.object(dlux_package_cli, "_build_operations", return_value=(None, None)), \
+                patch.object(dlux_package_cli, "apply_package_update", apply), patch("sys.stderr"), patch("sys.stdout"):
+            self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 3)
+        self.assertEqual(self.read(self.status)["error"],
+                         "Composer stopped at the step “Activating DjangoLux 1.8.0”: RuntimeError: something odd")
+        self.assertIn("Traceback", self.read(self.result)["detail"])
+
+    def test_one_update_has_one_log(self):
+        """The agent downloads, the executor goes on."""
+        package_report.PackageReport(str(self.status), token="run-1").step("downloading", "Downloading it")
+        following = package_report.PackageReport(str(self.status), token="run-1")
+        following.step("staging", "Staging it")
+        self.assertEqual(self.read(self.status)["log"], ["Downloading it", "Staging it"])
+        self.assertEqual(package_report.PackageReport(str(self.status), token="run-2").lines, [])
+
+    def test_a_result_with_much_arabic_is_read(self):
+        report = package_report.PackageReport(str(self.status), operation_id="op-1")
+        report.finish(PackageUpdateResult(ok=False, message=W201, detail="خطأ في الخدمة " * 2000))
+        self.assertGreater(self.result.stat().st_size, 65536)
+        self.assertEqual(package_report.read_result(self.state, operation_id="op-1")["message"], W201)
+
+    def test_the_public_file_masks_what_the_database_said(self):
+        said = 'worker did not start: django.db.utils.OperationalError: server at "172.20.0.2" refused user "shop"'
+        package_report.PackageReport(str(self.status)).finish(PackageUpdateResult(ok=False, message=said))
+        self.assertNotIn("172.20.0.2", self.status.read_text())
+        self.assertNotIn("shop", self.status.read_text())
+        self.assertEqual(self.read(self.result)["message"], said)
+
     def test_an_answered_request_is_not_this_update(self):
         self.ask("run-1", answered="run-1")
         self.assertEqual(package_report.pending_request_token(self.state), "")
@@ -280,7 +421,7 @@ class TwoContainersTests(_Volume):
         self.assertEqual(self.argv[-2:], ["--status-file", str(self.status)])
 
     def test_the_answer_is_never_another_updates(self):
-        self.assertEqual(self.swap(1, {"message": W201, "operation_id": "op-0"}), (1, ""))
+        self.assertEqual(self.swap(1, {"message": W201, "operation_id": "op-0"}, said="how it ended"), (1, "how it ended"))
         self.assertEqual(self.swap(1, said="Another Composer operation is running"),
                          (1, "Another Composer operation is running"))
         self.assertEqual(self.swap(0, {"message": "active"}), (0, ""))
@@ -299,9 +440,48 @@ class TwoContainersTests(_Volume):
 
         self.assertEqual(watch.process_package({"token": "run-1"}, runner=runner), 1)
         document = self.read(self.status)
-        self.assertEqual((document["status"], document["request_token"], document["rolled_back"]), ("failed", "run-1", True))
+        self.assertEqual((document["status"], document["request_token"]), ("failed", "run-1"))
         self.assertEqual(document["error"], f"{W201} Rolled back to 1.7.0.")
         self.assertEqual(document["message"], document["error"])
+
+    def test_one_container_keeps_its_childs_reason(self):
+        """There the child's answer is only its exit code."""
+        self.ask()
+        log = self.state / "deploy-log.txt"
+        watch = WatchRuntime(SimpleNamespace(
+            trigger_file=str(self.state / "update-request.json"), status_file=str(self.status), log_file=str(log), interval=2,
+            dev=False, file=None, check_image=[], availability_file=None, check_interval=3600))
+        watch.maybe_check_package_availability = lambda force=False: None
+        said = f"{W201} Rolled back to 1.7.0."
+
+        def runner(mode, version, token, operation_id):
+            package_report.PackageReport(str(self.status), token=token).finish(
+                PackageUpdateResult(ok=False, rolled_back=True, message=said))
+            return 1, ""
+
+        watch.process_package({"token": "run-1"}, runner=runner)
+        self.assertEqual(self.read(self.status)["error"], said)
+        self.assertIn(said, log.read_text())
+
+    def test_every_failed_operation_says_why(self):
+        import sys
+
+        def run(script, record=None):
+            if record:
+                self.status.write_text(json.dumps(record))
+            env = {**os.environ, "COMPOSER_OPERATION_ID": "op-1", "COMPOSER_STATUS_FILE": str(self.status)}
+            with patch("sys.stdout"):
+                return executor_ops._run([sys.executable, "-c", script], env)
+
+        self.assertEqual(run("print('✖ Cannot do it.'); raise SystemExit(1)"), (1, "Cannot do it."))
+        self.assertEqual(run("print('✖ ERROR:'); print('  port is taken'); raise SystemExit(2)"), (2, "port is taken"))
+        self.assertEqual(run("raise ValueError('odd')"), (1, "ValueError: odd"))
+        self.assertEqual(run("raise SystemExit(4)"), (4, "The Composer process ended with exit code 4."))
+        self.assertEqual(run("import os; os.kill(os.getpid(), 9)"), (-9, "The Composer process was ended by signal 9."))
+        record = {"operation_id": "op-1", "status": "failed", "error": f"{W201}\n\nmore"}
+        self.assertEqual(run("raise SystemExit(1)", record), (1, W201))
+        self.assertEqual(run("raise SystemExit(1)", {**record, "operation_id": "op-0"})[1], "The Composer process ended with exit code 1.")
+        self.assertEqual(run("pass"), (0, ""))
 
     def test_the_download_is_a_step_too(self):
         from composer.agent import ComposerAgent
