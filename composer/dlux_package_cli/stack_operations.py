@@ -83,9 +83,9 @@ def _build_operations(args, services, *, only_defined=False):
                 f"Refusing to recreate {', '.join(appliers)} without the deployment's "
                 f"secrets: {secrets_error} The release was not activated."
             )
-        ok, _out, err = launcher.recreate_containers(appliers)
+        ok, out, err = launcher.recreate_containers(appliers)
         if not ok:
-            return False, err or ""
+            return False, launcher.start_failure(out, err)
         # A task service under the watching supervisor restarts itself when the
         # activation bumps the generation; a second restart from here stopped it
         # again mid-task. web is still restarted: the health gate reads a fresh
@@ -94,9 +94,9 @@ def _build_operations(args, services, *, only_defined=False):
         if not rest:
             return True, ""
         launcher.restart_services = list(rest)
-        ok, _out, err = launcher.restart_containers()
+        ok, out, err = launcher.restart_containers()
         launcher.restart_services = list(services)
-        return ok, err or ""
+        return ok, "" if ok else launcher.start_failure(out, err)
 
     def health_check():
         # Scope the health wait to the services actually restarted, so an

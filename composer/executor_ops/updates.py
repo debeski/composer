@@ -4,6 +4,7 @@ import os
 import sys
 from typing import Dict, Tuple
 
+from .. import package_report
 from . import child_process
 from .child_process import _capture
 
@@ -27,18 +28,29 @@ def _run_dlux_package_apply(operation_id: str, payload: Dict) -> Tuple[int, str]
     unhealthy) travels back to the agent unchanged — a caller that retries on
     failure must not retry that one.
     """
-    argv = [
-        sys.executable, "-m", "composer", "dlux", "update",
+    return _run_dlux_package(operation_id, [
+        "update",
         "--version", payload["version"],
         "--staged-wheel", payload["filename"],
         "--staged-sha256", payload["sha256"],
-    ]
-    return child_process._run(argv, child_process._op_env(operation_id))
+    ])
 
 
 def _run_dlux_package_rollback(operation_id: str) -> Tuple[int, str]:
-    argv = [sys.executable, "-m", "composer", "dlux", "rollback"]
-    return child_process._run(argv, child_process._op_env(operation_id))
+    return _run_dlux_package(operation_id, ["rollback"])
+
+
+def _run_dlux_package(operation_id: str, args) -> Tuple[int, str]:
+    """`composer dlux …`, reporting its steps on the runtime volume; a failure's detail is its one-line reason."""
+    env = child_process._op_env(operation_id)
+    status_file = env.get("COMPOSER_STATUS_FILE") or child_process.DEPLOY_STATUS_FILE
+    exit_code, detail = child_process._run(
+        [sys.executable, "-m", "composer", "dlux", *args, "--status-file", status_file], env)
+    if exit_code:
+        # The whole line: what the child printed may be cut, and the status file is for anyone to read.
+        result = package_report.read_result(os.path.dirname(status_file), operation_id=operation_id)
+        detail = str(result.get("message") or "") or detail
+    return exit_code, detail
 
 
 def _run_check_fix(operation_id: str, payload: Dict) -> Tuple[int, str]:

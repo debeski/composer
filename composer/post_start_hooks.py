@@ -255,6 +255,6 @@ class PostStartHooksMixin:
             )
             self.finish_progress_line()
             if not ok:
-                detail = self.build_failure_detail(out, err)
+                detail = self.failure_detail(out, err)
                 return False, f"{service}: post_start command failed\nCommand: {display}\n\n{detail}"
         return True, ""

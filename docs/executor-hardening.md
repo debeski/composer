@@ -189,7 +189,9 @@ The agent still holds no Docker authority: it stages a file and asks. Exit 3
 ("rolled back and still unhealthy") crosses back unchanged, so a caller that retries
 on failure does not retry a deployment that needs a human. The lock, quarantine and
 backup rules are the same as for an operator's `dlux update`
-([inline DjangoLux updates](updates.md#inline-djangolux-updates)).
+([inline DjangoLux updates](updates.md#inline-djangolux-updates)). The agent reports
+the download and the executor every later step in `deploy-status.json`; the executor's
+answer to a failed swap is its one-line reason.
 
 ### Not executor operations
 

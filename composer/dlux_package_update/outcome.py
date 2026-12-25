@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import List
 
 from ..dlux_runtime import DluxRuntimeError
+from ..failure_hints import failure_reason
 
 
 @dataclass
@@ -21,6 +22,9 @@ class PackageUpdateResult:
     critical: bool = False
     message: str = ""
     steps: List[str] = field(default_factory=list)
+    # A failure in full: the services' state and logs. For the terminal and the
+    # administrators; not part of ``as_dict``, which goes where anyone may read.
+    detail: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -36,6 +40,24 @@ class PackageUpdateResult:
 
 def _noop(_message: str) -> None:
     return None
+
+
+def _why(detail, otherwise: str) -> str:
+    """A failure's reason as a sentence."""
+    reason = failure_reason(detail) or otherwise
+    return reason if reason.endswith((".", "!", "?", "…")) else f"{reason}."
+
+
+def _stepper(steps, say, on_step):
+    """``step(name, message)``: record a step, say it, and tell ``on_step``."""
+
+    def step(name: str, message: str = "") -> None:
+        steps.append(name)
+        say(message or name)
+        if on_step is not None:
+            on_step(name, message)
+
+    return step
 
 
 def _exclusive(operation):

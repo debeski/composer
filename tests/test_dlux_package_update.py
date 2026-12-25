@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer.dlux_package_update import (
+    PackageUpdateResult,
     apply_package_update,
     prune_releases,
     rollback_package_update,
@@ -284,6 +285,7 @@ class ApplyFailureTests(_Base):
         """An unhealthy update; from the rollback on, these files cannot be written."""
         self._stage("1.7.1")
         self.runtime.activate("1.7.1")
+        self.said = []
         ops = _Ops(healths=[(False, "web unhealthy"), (True, "")])
         with _full_volume(*full) as fill:
             def health():
@@ -293,6 +295,7 @@ class ApplyFailureTests(_Base):
             result = apply_package_update(
                 self.runtime, restart=ops.restart, health_check=health,
                 target_version="1.8.0", source=self.source, workdir=self.root / "work",
+                progress=self.said.append,
             )
         return result, ops
 
@@ -309,7 +312,7 @@ class ApplyFailureTests(_Base):
         self.assertFalse(result.ok)
         self.assertFalse(result.critical)
         self.assertTrue(result.rolled_back)
-        self.assertIn("No space left", result.message)
+        self.assertIn("No space left", "\n".join(self.said))
         self.assertEqual(ops.restart_calls, 2)
         self.assertEqual(self.runtime.read_active()["version"], "1.7.1")
 
@@ -660,13 +663,12 @@ class BakedVersionProbeTests(unittest.TestCase):
             args = parse_dlux_update_args(
                 ["--runtime-root", tmp, "--backup", "skip"], action="rollback"
             )
-            done = unittest.mock.Mock(ok=True, critical=False, message="Rolled back.")
+            done = PackageUpdateResult(ok=True, message="Rolled back.")
             with (
                 unittest.mock.patch.object(dlux_package_cli.update_command, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
                 unittest.mock.patch.object(dlux_package_cli.update_command, "rollback_package_update",
                                            return_value=done) as rollback,
-                unittest.mock.patch.object(dlux_package_cli.update_command, "_publish"),
             ):
                 self.assertEqual(run_dlux_update(args, []), 0)
 
@@ -1163,13 +1165,12 @@ class RetryQuarantinedFlagTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             DluxRuntime(tmp).state_dir.mkdir(parents=True)
             args = parse_dlux_update_args(["--runtime-root", tmp, "--backup", "skip", *argv])
-            done = unittest.mock.Mock(ok=True, critical=False, message="DjangoLux 1.8.0 is active.")
+            done = PackageUpdateResult(ok=True, message="DjangoLux 1.8.0 is active.")
             with (
                 unittest.mock.patch.object(dlux_package_cli.update_command, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
                 unittest.mock.patch.object(dlux_package_cli.update_command, "apply_package_update",
                                            return_value=done) as apply,
-                unittest.mock.patch.object(dlux_package_cli.update_command, "_publish"),
                 unittest.mock.patch("sys.stdout"), unittest.mock.patch("sys.stderr"),
             ):
                 code = run_dlux_update(args, [])

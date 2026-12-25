@@ -93,7 +93,7 @@ class HealthSettleWindowTests(HealthHarness, unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("celery restarted once during the health check", detail)
         self.assertIn("No module named 'celery'", detail)
-        self.assertEqual(self.logs_requested, ["celery"])
+        self.assertEqual(set(self.logs_requested), {"celery"})
         self.assertIn("celery: Likely cause: its image has no Python module 'celery'", detail)
         self.assertIn("./start.sh logs celery", detail)
         self.assertIn("COMPOSER_EXCLUDE_SERVICES=celery", detail)

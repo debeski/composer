@@ -18,10 +18,10 @@ from .availability import (
 from .channel_command import parse_dlux_channel_args, run_dlux_channel
 from .image_version import _baked_version_probe, BAKED_VERSION_SCRIPT, read_baked_dlux, resident_baked_probe
 from .stack_operations import _build_operations, _pre_update_backup, _restart_services, restarts_on_generation
-from .update_command import _publish, run_dlux_update
+from .update_command import run_dlux_update
 
 __all__ = [
-    "_baked_version_probe", "_build_operations", "_pre_update_backup", "_publish", "_restart_services",
+    "_baked_version_probe", "_build_operations", "_pre_update_backup", "_restart_services",
     "availability_summary", "BAKED_VERSION_SCRIPT", "build_availability_payload", "installed_release",
     "parse_dlux_channel_args", "parse_dlux_update_args", "read_baked_dlux", "resident_baked_probe",
     "restarts_on_generation", "run_availability_check", "run_dlux_channel", "run_dlux_update", "write_availability",

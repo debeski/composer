@@ -78,8 +78,8 @@ class RollbackRuleMixin:
                           unknown: List[Tuple[str, str]]) -> List[Dict[str, object]]:
         """Every DjangoLux release Composer can read for the rollback rule.
 
-        The releases on the runtime volume (their manifests; their migrations
-        too when ``unknown`` needs them), and the images this deployment ran:
+        The releases on the runtime volume, failed updates included (their manifests; their
+        migrations too when ``unknown`` needs them), and the images this deployment ran:
         the records' images and the app containers' images, when they are local.
         """
         releases: List[Dict[str, object]] = []
@@ -89,9 +89,9 @@ class RollbackRuleMixin:
         if unknown and manifests and volume:
             from ..dlux_runtime_access import self_image
 
-            roots = tuple(f"{RUNTIME_ROOT}/releases/{name}" for name in manifests)
+            roots = tuple(f"{RUNTIME_ROOT}/{name}" for name in manifests)
             for group in self.scan_migrations(self_image(self.run_command), roots, volume, only=True) or []:
-                listed[group["root"].rsplit("/", 1)[-1]] = group["known"]
+                listed["/".join(group["root"].rsplit("/", 2)[-2:])] = group["known"]
         for name, entry in manifests.items():
             releases.append({**entry, "known": listed.get(name) if unknown else None})
         candidates: List[str] = []

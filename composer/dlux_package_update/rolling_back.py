@@ -8,7 +8,7 @@ from typing import Callable, List, Optional
 from .. import dlux_key_env
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
 from .eligibility import _secrets_key_state
-from .outcome import _exclusive, _noop, PackageUpdateResult
+from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
 
 ROLLBACK_SCHEMA_WARNING = (
     "Rolling back changes code and static files only and never reverses database "
@@ -54,26 +54,26 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
     return ""
 
 
-def _recover_pointer(runtime, problem, *, restart, health_check, say, steps):
+def _recover_pointer(runtime, problem, *, restart, health_check, step, steps):
     """`dlux rollback` on an unusable ``active.json``: set it aside, serve the image."""
-    steps.append("pointer-set-aside")
-    say(f"{problem} Setting it aside and returning to the DjangoLux release baked into the image")
+    step("pointer-set-aside",
+         f"{problem} Setting it aside and returning to the DjangoLux release baked into the image")
     try:
         kept = runtime.set_aside_pointer()
     except OSError as exc:
         return PackageUpdateResult(ok=False, message=f"{problem} It could not be set aside: {exc}",
                                    steps=steps)
-    steps.append("restarting")
+    step("restarting", "Restarting services on the image's release")
     ok, detail = restart()
     if ok:
-        steps.append("health-check")
+        step("health-check", "Waiting for services to become healthy")
         ok, detail = health_check()
     where = f" (kept as state/{kept.name})" if kept is not None else ""
     if not ok:
-        return PackageUpdateResult(ok=False, critical=True, steps=steps,
-                                   message=f"The unusable pointer was set aside{where}, but the "
-                                           f"deployment did not become healthy: {detail}")
-    steps.append("done")
+        return PackageUpdateResult(ok=False, critical=True, steps=steps, detail=detail or "",
+                                   message=f"The unusable pointer was set aside{where}, but the deployment "
+                                           f"did not become healthy: {_why(detail, 'no reason was given')}")
+    step("done")
     return PackageUpdateResult(
         ok=True, rolled_back=True, steps=steps,
         message=(f"The unusable runtime pointer was set aside{where}; the DjangoLux release baked "
@@ -100,6 +100,7 @@ def rollback_package_update(
     baked_version: Optional[Callable[[], str]] = None,
     target_version: str = "",
     force: bool = False,
+    on_step: Optional[Callable[[str, str], None]] = None,
 ) -> PackageUpdateResult:
     """Operator-requested rollback below the active release.
 
@@ -121,6 +122,7 @@ def rollback_package_update(
     """
     say = progress or _noop
     steps: List[str] = []
+    step = _stepper(steps, say, on_step)
     wanted = str(target_version or "").strip()
     try:
         active = runtime.read_active()
@@ -133,7 +135,7 @@ def rollback_package_update(
                         f"{wanted}: run './start.sh dlux rollback' without --version. Nothing was changed.",
             )
         return _recover_pointer(runtime, exc.problem, restart=restart, health_check=health_check,
-                                say=say, steps=steps)
+                                step=step, steps=steps)
     except DluxRuntimeError as exc:
         return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
 
@@ -223,8 +225,7 @@ def rollback_package_update(
         )
     say(ROLLBACK_SCHEMA_WARNING)
     if before_swap is not None:
-        steps.append("backing-up")
-        say("Taking a pre-rollback DjangoLux backup")
+        step("backing-up", "Taking a pre-rollback DjangoLux backup")
         backed_up, backup_detail = before_swap()
         if not backed_up:
             return PackageUpdateResult(ok=False, previous_version=current,
@@ -236,13 +237,11 @@ def rollback_package_update(
         if not chosen:
             # No staged release that would run below the active one: fall back to
             # the image copy.
-            steps.append("restore-image")
-            say("Returning to the DjangoLux release baked into the image"
-                + (f" ({baked})" if baked else ""))
+            step("restore-image", "Returning to the DjangoLux release baked into the image"
+                 + (f" ({baked})" if baked else ""))
             runtime.restore({})
         else:
-            steps.append("activating")
-            say(f"Activating DjangoLux {chosen}")
+            step("activating", f"Activating DjangoLux {chosen}")
             runtime.activate(chosen)
     except DluxRuntimeError as exc:
         return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
@@ -252,20 +251,20 @@ def rollback_package_update(
             message=f"The runtime volume could not be written, so DjangoLux {current} stays active: {exc}",
         )
 
-    steps.append("restarting")
+    step("restarting", "Restarting services on the earlier release")
     ok, detail = restart()
     if ok:
-        steps.append("health-check")
+        step("health-check", "Waiting for services to become healthy")
         ok, detail = health_check()
     if not ok:
         return PackageUpdateResult(ok=False, previous_version=current, critical=True,
-                                   message=f"Rollback did not become healthy: {detail}",
-                                   steps=steps)
+                                   message=f"Rollback did not become healthy: {_why(detail, 'no reason was given')}",
+                                   steps=steps, detail=detail or "")
     try:
         restored = runtime.read_active().get("version", "")
     except DluxRuntimeError:
         restored = ""
-    steps.append("done")
+    step("done")
     return PackageUpdateResult(ok=True, version=restored, previous_version=current,
                                rolled_back=True,
                                message=f"Rolled back to {restored or 'the image release'}.",

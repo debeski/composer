@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import stack_lifecycle
+from ..failure_hints import failure_reason
 from .findings import _result, FAIL, OK, WARN
 
 
@@ -163,7 +164,7 @@ class RecreationMixin:
             if finish is not None:
                 finish()
             if not ok:
-                detail = (str(err or out or "").strip().splitlines() or ["Compose gave no reason"])[-1][:500]
+                detail = failure_reason(self.start_failure(out, err)).rstrip(".")
                 return False, _result(
                     FAIL, name,
                     f"Could not recreate {join(services)}: {detail}. Read '{logs}', fix the cause, then run "

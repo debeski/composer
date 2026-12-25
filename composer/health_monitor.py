@@ -167,6 +167,9 @@ class HealthMonitorMixin:
         if unhealthy:
             details = "Containers failed to become healthy: " + ", ".join(unhealthy)
         stuck = [s for s in self.services if self.service_state.get(s) != SERVICE_HEALTHY]
+        why = self.service_failure(stuck)
+        if why:
+            details = f"{details or 'Containers failed to become healthy'}.{why}"
         diagnostics = self.collect_service_diagnostics(log_services=stuck)
         if diagnostics:
             details = f"{details}\n\n{diagnostics}".strip()
@@ -249,5 +252,7 @@ class HealthMonitorMixin:
             )
         names = sorted(set(restarts) | set(dropped))
         diagnostics = self.collect_service_diagnostics(log_services=names)
+        if lines:
+            lines[0] += self.service_failure(names)
         detail = "Services did not stay healthy:\n" + "\n".join(f"- {line}" for line in lines)
         return f"{detail}\n\n{diagnostics}".strip() if diagnostics else detail

@@ -3,27 +3,15 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
+import traceback
 
-from .. import safe_files
-from ..dlux_package_update import apply_package_update, rollback_package_update
+from ..dlux_package_update import apply_package_update, PackageUpdateResult, rollback_package_update
 from ..dlux_runtime import DluxRuntime
+from ..package_report import PackageReport
 from . import availability, image_version
 from .availability import _resolved_channel, run_availability_check
 from .stack_access import _active_files, _without_the_runtime_volume
 from .stack_operations import _build_operations, _pre_update_backup, _restart_problem, _restart_services
-
-
-def _publish(path, result) -> None:
-    if not path:
-        return
-    target = Path(path)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # deploy-status.json lives on the shared runtime volume: replace, never follow.
-        safe_files.atomic_write_json(target, result.as_dict())
-    except OSError:
-        pass
 
 
 def _staged_source(args, runtime):
@@ -102,32 +90,47 @@ def run_dlux_update(args, argv=None) -> int:
         return _dry_run(args, runtime, staged)
 
     restart, health_check = _build_operations(args, services, only_defined=not explicit)
-    progress = lambda message: print(f"⟳ {message}", flush=True)
+    report = PackageReport(args.status_file, mode=args.mode)
+
+    def progress(message):
+        print(f"⟳ {message}", flush=True)
+        if " " in message:  # A step without a message says only its name.
+            report.note(message)
+
     before_swap = _pre_update_backup(args)
     restart_problem = _restart_problem(args, services)
 
-    if args.mode == "rollback":
-        result = rollback_package_update(
-            runtime, restart=restart, health_check=health_check, progress=progress,
-            before_swap=before_swap, restart_problem=restart_problem, baked_version=image_version._baked_version_probe(args),
-            target_version=args.version, force=args.force,
-        )
-    else:
-        result = apply_package_update(
-            runtime, restart=restart, health_check=health_check,
-            target_version=args.version, progress=progress, before_swap=before_swap,
-            restart_problem=restart_problem,
-            retry_quarantined=args.retry_quarantined, baked_version=image_version._baked_version_probe(args),
-            **({"source": staged} if staged else {}),
+    try:
+        if args.mode == "rollback":
+            result = rollback_package_update(
+                runtime, restart=restart, health_check=health_check, progress=progress,
+                before_swap=before_swap, restart_problem=restart_problem, baked_version=image_version._baked_version_probe(args),
+                target_version=args.version, force=args.force, on_step=report.step,
+            )
+        else:
+            result = apply_package_update(
+                runtime, restart=restart, health_check=health_check,
+                target_version=args.version, progress=progress, before_swap=before_swap,
+                restart_problem=restart_problem,
+                retry_quarantined=args.retry_quarantined, baked_version=image_version._baked_version_probe(args),
+                on_step=report.step,
+                **({"source": staged} if staged else {}),
+            )
+    except Exception as exc:  # Whoever started it from the panel sees no traceback here.
+        result = PackageUpdateResult(
+            ok=False, critical=report.swapped, detail=traceback.format_exc(),
+            message=f"Composer stopped {report.where()}: {type(exc).__name__}: {exc}",
         )
 
     if not result.ok and not result.critical:
-        # The status file is what DjangoLux shows for a panel-started update.
+        # The report is what DjangoLux shows for a panel-started update.
         result.message = availability.stack_schema_way_out(
             result.message, runtime, baked=image_version._baked_version_probe(args), compose_files=_active_files(args),
         ) or result.message
-    _publish(args.status_file, result)
+    report.finish(result)
 
+    if result.detail:
+        print(f"\n{result.detail}\n", file=sys.stderr)
     if result.ok:
         print(f"✔ {result.message}", flush=True)
         return 0

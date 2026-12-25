@@ -6,7 +6,6 @@ from typing import List, NoReturn
 
 from .. import orphan_containers, post_check
 from ..constants import ERROR, OK, RUNNING
-from ..failure_hints import clarify_hook_lines, hook_failures
 from ..pre_check import EXIT_REFUSED
 from .command_line import _normalize_leading_global_options
 from .project_name import project_name_conflict
@@ -154,8 +153,7 @@ class PipelineMixin:
         ok, out, err = self.restart_containers()
         if not ok:
             self.sections["compose"] = ERROR
-            diagnostics = self.collect_service_diagnostics(culprits=hook_failures(f"{out}\n{err}"))
-            detail = clarify_hook_lines(self.build_failure_detail(out, err, diagnostics))
+            detail = self.start_failure(out, err)
             self._fail("compose", detail, title="Failed to restart containers")
         self.sections["compose"] = OK
         self._watch_health()
@@ -297,8 +295,7 @@ class PipelineMixin:
         self.record_deployed_release()
         if not ok:
             self.sections["compose"] = ERROR
-            diagnostics = self.collect_service_diagnostics(culprits=hook_failures(f"{out}\n{err}"))
-            detail = clarify_hook_lines(self.build_failure_detail(out, err, diagnostics))
+            detail = self.start_failure(out, err)
             self._fail("compose", self.keep_site_reachable(detail), title="Failed to start containers")
         self.sections["compose"] = OK
         started, _ = self.ensure_edge_proxy()

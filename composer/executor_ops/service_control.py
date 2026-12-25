@@ -4,6 +4,7 @@ import os
 import sys
 from typing import Tuple
 
+from ..failure_hints import failure_reason
 from ..service_selection import (
     join_service_list, parse_service_list, PROTECTED_LIFECYCLE_SERVICES, PROTECTED_RESTART_SERVICES,
 )
@@ -52,7 +53,7 @@ def _run_recreate(operation_id: str, service: str) -> Tuple[int, str]:
     ok, out, err = launcher.run_docker_compose(
         ["up", "-d", "--no-deps", "--force-recreate", service], timeout=600,
     )
-    return (0, "") if ok else (1, (err or out or f"Could not recreate {service}.").strip()[-1000:])
+    return (0, "") if ok else (1, failure_reason(launcher.start_failure(out, err)) or f"Could not recreate {service}.")
 
 
 def _run_restart(operation_id: str, service: str) -> Tuple[int, str]:

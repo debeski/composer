@@ -19,9 +19,10 @@ of Docker: the executor passes the real implementations
 
 from .applying import _discard, _published_availability, apply_package_update, prune_releases
 from .eligibility import image_floor_problem, manifest_floor, quarantine_message
+from .outcome import PackageUpdateResult
 from .rolling_back import rollback_package_update
 
 __all__ = [
     "_discard", "_published_availability", "apply_package_update", "image_floor_problem", "manifest_floor",
-    "prune_releases", "quarantine_message", "rollback_package_update",
+    "PackageUpdateResult", "prune_releases", "quarantine_message", "rollback_package_update",
 ]

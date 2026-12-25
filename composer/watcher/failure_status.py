@@ -41,8 +41,8 @@ def _publish_terminal_failure(
     error: str = "",
     operation_id: str = "",
     since: Optional[float] = None,
-) -> bool:
-    """Guarantee a terminal deploy status after a failed child process.
+) -> str:
+    """Guarantee a terminal deploy status after a failed child process; returns the reason it gives.
 
     The record describes this request only. What the file already says is kept
     when it is about this request (a detailed error the child published, the
@@ -62,7 +62,7 @@ def _publish_terminal_failure(
         current = {}
 
     detail = str(error or "").strip()
-    if not detail and current.get("status") == "failed":
+    if not detail and current.get("status") in ("failed", "rolled_back"):
         detail = str(current.get("error") or "").strip()
     if not detail:
         detail = f"Composer update process exited with status {exit_code}."
@@ -79,9 +79,9 @@ def _publish_terminal_failure(
         payload["operation_id"] = operation_id
     try:
         safe_files.atomic_write_json(target, payload, sort_keys=False)
-        return True
     except OSError:
-        return False
+        pass
+    return detail
 
 
 def _append_terminal_failure(log_file: Optional[str], error: str):

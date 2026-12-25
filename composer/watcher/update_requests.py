@@ -6,6 +6,7 @@ import time
 
 from .. import request_files, safe_files, update_policy
 from ..agent_protocol import redact_text
+from ..failure_hints import public_text
 from .failure_status import _append_terminal_failure, _publish_terminal_failure
 from .trigger_files import _read_ack, _write_ack, read_trigger
 
@@ -91,11 +92,12 @@ class UpdateRequestsMixin:
             if launch_error:
                 print(f"✖ {redact_text(launch_error)}", flush=True)
             if self.args.status_file:
-                _publish_terminal_failure(
+                fallback = _publish_terminal_failure(
                     self.args.status_file, token, exit_code,
-                    error=launch_error, operation_id=operation_id, since=started,
+                    error=public_text(launch_error), operation_id=operation_id, since=started,
                 )
-            _append_terminal_failure(self.log_file, fallback)
+            # Like the status file, this log is served to anyone.
+            _append_terminal_failure(self.log_file, public_text(fallback))
         self.seen_package_tokens.add(token)
         _write_ack(self.package_ack, token, exit_code, operation_id=operation_id,
                    recent=self.seen_package_tokens)

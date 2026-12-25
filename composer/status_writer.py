@@ -9,6 +9,7 @@ from typing import Optional
 
 from .agent_protocol import redact_text
 from .app_permissions import SHARED_FILE_MODE
+from .failure_hints import public_text
 
 
 class StatusWriterMixin:
@@ -34,6 +35,8 @@ class StatusWriterMixin:
     )
 
     def write_status(self, state: str, *, error: Optional[str] = None, extra: Optional[dict] = None):
+        # The proxy serves the status and the console log to anyone.
+        error = public_text(redact_text(error))[:2000] if error else error
         # Mirror the phase (and any error) into the console log — independent of
         # the status file, so a live progress page can show a readable timeline.
         if hasattr(self, "append_console"):
@@ -66,7 +69,7 @@ class StatusWriterMixin:
         if active_version:
             payload["active_version"] = active_version
         if error:
-            payload["error"] = redact_text(error)[:2000]
+            payload["error"] = error
         warnings = getattr(self, "deploy_warnings", None)
         if warnings:
             payload["warnings"] = [redact_text(text)[:1000] for text in warnings]

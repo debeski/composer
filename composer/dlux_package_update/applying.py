@@ -9,7 +9,7 @@ from typing import Callable, List, Optional
 from .. import dlux_channel, dlux_key_env, dlux_release_source as release_source
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError
 from .eligibility import _secrets_key_state, _shadowed_by_image, image_floor_problem, quarantine_message, release_floor
-from .outcome import _exclusive, _noop, PackageUpdateResult
+from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
 
 # Releases kept on the volume besides the active one, so a rollback target is
 # always present without the volume growing without bound.
@@ -74,6 +74,7 @@ def apply_package_update(
     restart_problem: Optional[Callable[[], str]] = None,
     retry_quarantined: bool = False,
     baked_version: Optional[Callable[[], str]] = None,
+    on_step: Optional[Callable[[str, str], None]] = None,
 ) -> PackageUpdateResult:
     """Fetch, stage, activate, restart, health-check — and undo if unhealthy.
 
@@ -84,7 +85,9 @@ def apply_package_update(
     ``restart_problem`` (``() -> str``, '' when there is none) runs just before
     it: why ``restart`` would be refused. The update stops there too.
 
-    `restart` and `health_check` each return ``(ok, detail)``. Without an
+    `restart` and `health_check` each return ``(ok, detail)``; a failure's
+    ``detail`` says why on its first line. ``on_step`` is told every step as it
+    begins, with its message. Without an
     explicit ``channel`` the deployment's published policy decides which
     releases an unpinned update may pick, exactly as `dlux check` does; an
     unreadable policy reads as stable.
@@ -104,10 +107,7 @@ def apply_package_update(
     """
     say = progress or _noop
     steps: List[str] = []
-
-    def step(name: str, message: str = "") -> None:
-        steps.append(name)
-        say(message or name)
+    step = _stepper(steps, say, on_step)
 
     def refused_quarantine(version) -> Optional[PackageUpdateResult]:
         if retry_quarantined:
@@ -252,7 +252,8 @@ def apply_package_update(
         )
 
     # -- the branch this whole design exists for ------------------------
-    reason = health_detail or restart_detail or "The updated deployment did not become healthy."
+    detail = health_detail or restart_detail or ""
+    reason = _why(detail, "The updated deployment did not become healthy")
     step("rolling-back", f"Rolling back to {previous_version or 'the image release'}")
     try:
         runtime.restore(previous)
@@ -260,18 +261,17 @@ def apply_package_update(
         return PackageUpdateResult(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=False, critical=True,
-            message=f"{reason} Rollback also failed: {exc}", steps=steps,
+            message=f"{reason} Rollback also failed: {exc}", steps=steps, detail=detail,
         )
     try:
-        runtime.quarantine(candidate.version, reason=reason)
-        not_quarantined = ""
+        runtime.quarantine(candidate.version, reason=reason.rstrip("."))
     except (DluxRuntimeError, OSError) as exc:
-        # The stack still has to come back on the restored release.
-        not_quarantined = f" (The quarantine of {candidate.version} could not be recorded: {exc}.)"
+        # The earlier release is active again: bringing the site back comes first.
+        say(f"Could not quarantine DjangoLux {candidate.version}, so it may be offered again: {exc}")
 
     recovered, recover_detail = restart()
     if recovered:
-        step("rollback-health-check")
+        step("rollback-health-check", "Waiting for the earlier release to become healthy")
         recovered, recover_detail = health_check()
 
     if not recovered:
@@ -280,14 +280,14 @@ def apply_package_update(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=True, critical=True,
             message=(f"{reason} The previous release was restored but did not become "
-                     f"healthy either: {recover_detail}{not_quarantined}"),
-            steps=steps,
+                     f"healthy either: {_why(recover_detail, 'no reason was given')}"),
+            steps=steps, detail=f"{detail}\n\nAfter the rollback:\n{recover_detail}".strip(),
         )
 
     step("rolled-back")
     return PackageUpdateResult(
         ok=False, version=candidate.version, previous_version=previous_version,
         rolled_back=True,
-        message=f"{reason} Rolled back to {previous_version or 'the image release'}.{not_quarantined}",
-        steps=steps,
+        message=f"{reason} Rolled back to {previous_version or 'the image release'}.",
+        steps=steps, detail=detail,
     )

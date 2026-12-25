@@ -171,7 +171,7 @@ class ExecutorForwardsTheRefusalTests(unittest.TestCase):
         with patch("sys.stdout", new=io.StringIO()):
             code, detail = executor_ops._run(
                 [sys.executable, "-c", "print('secret-ish line'); raise SystemExit(3)"], dict(os.environ))
-        self.assertEqual((code, detail), (3, ""))
+        self.assertEqual((code, detail), (3, "The Composer process ended with exit code 3."))
 
 
 class QuestionTimeoutTests(unittest.TestCase):
