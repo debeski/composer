@@ -24,7 +24,7 @@ def _read_bounded_json(path: Path, limit: int) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise OperationError(f"{path.name} is not readable JSON ({exc.__class__.__name__})") from None
 
 

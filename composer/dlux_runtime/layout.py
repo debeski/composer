@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
+from .. import request_files
 from ..versions import try_parse
 
 CONTRACT_SCHEMA_VERSION = 1
@@ -51,6 +57,17 @@ def normalize_version(value) -> str:
     return raw
 
 
+def _open_folder(path: Path) -> int:
+    return os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+
+
+def _clear(folder: int, *prefixes: str) -> None:
+    """Remove the folders whose names start with one of ``prefixes``; rmtree itself refuses a link."""
+    for name in os.listdir(folder):
+        if name.startswith(prefixes):
+            shutil.rmtree(name, ignore_errors=True, dir_fd=folder)
+
+
 class LayoutMixin:
     """The volume's paths and the releases staged on it."""
 
@@ -72,6 +89,30 @@ class LayoutMixin:
     def release_path(self, version) -> Path:
         return self.releases / normalize_version(version)
 
+    @contextmanager
+    def releases_folder(self) -> Iterator[int]:
+        """A descriptor of ``releases/``: what is deleted or renamed by its name below it stays on the volume, also when
+        somebody who writes the volume puts a link in its place meanwhile."""
+        try:
+            self.releases.mkdir(parents=True, exist_ok=True)
+            opened = _open_folder(self.releases)
+        except OSError as exc:
+            raise DluxRuntimeError(f"releases/ on the runtime volume cannot be used as a folder of its own: {exc}") from exc
+        try:
+            yield opened
+        finally:
+            os.close(opened)
+
+    def new_staging_folder(self) -> Path:
+        """A name for a folder under ``staging/`` that nobody can have prepared; what killed runs left there is removed."""
+        staging = request_files.volume_folder(self.staging)
+        opened = _open_folder(staging)
+        try:
+            _clear(opened, "unpacked", "incoming")
+        finally:
+            os.close(opened)
+        return staging / f"unpacked-{uuid.uuid4().hex}"
+
     def staged_versions(self) -> list:
         """Staged releases, oldest first — by version, not by string.
 
@@ -79,7 +120,7 @@ class LayoutMixin:
         time a two-digit patch is staged: the rollback would pick the wrong
         target and the prune would drop the wrong release.
         """
-        if not self.releases.is_dir():
+        if self.releases.is_symlink() or not self.releases.is_dir():
             return []
         found = []
         for entry in self.releases.iterdir():

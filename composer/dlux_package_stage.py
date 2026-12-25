@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from . import dlux_channel
+from . import dlux_channel, request_files
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
 
@@ -71,7 +71,7 @@ def stage_release(runtime_root, target_version="", *, source=release_source) -> 
     runtime = DluxRuntime(runtime_root)
     if not runtime.exists():
         raise StagingError(f"No DjangoLux runtime volume at {runtime.root}.")
-    runtime.downloads.mkdir(parents=True, exist_ok=True)
+    request_files.volume_folder(runtime.downloads)
     # The agent stages what this deployment is entitled to install. Resolving on
     # the deployment's own channel here — rather than trusting the caller — is
     # what stops a beta reaching a stable deployment through the staging path.
@@ -159,6 +159,5 @@ class StagedRelease:
         # assess() re-reads the manifest *inside* the wheel: it fails unless the
         # release names this version and declares itself inline-safe.
         release_source.assess(candidate, self.wheel)
-        workdir = Path(workdir or self.runtime.staging_folder())
-        workdir.mkdir(parents=True, exist_ok=True)
-        return candidate, release_source.unpack(self.wheel, workdir / "unpacked")
+        folder = Path(workdir) / "unpacked" if workdir else self.runtime.new_staging_folder()
+        return candidate, release_source.unpack(self.wheel, folder)

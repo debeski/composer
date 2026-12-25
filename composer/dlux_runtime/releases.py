@@ -2,35 +2,29 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
-import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .. import request_files
+from .. import request_files, safe_files
 from ..versions import try_parse
 from .activation import _atomic_write
-from .layout import _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
+from .layout import _clear, _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
 
 QUARANTINE_REASON_FILENAME = "quarantine-reason.txt"
-#: A release on its way into ``releases/``, under ``staging/``.
-INCOMING_PREFIX = "incoming-"
+#: Names in ``releases/`` that are no versions: a release on its way in, and the copy it replaces.
+INCOMING, REPLACED = ".incoming-", ".replaced-"
 
 
 class ReleasesMixin:
     """Stages, verifies and quarantines releases."""
 
     # -- staging --------------------------------------------------------
-
-    def staging_folder(self) -> Path:
-        """``staging/`` as a folder of this volume; a link or a file at its name is set aside, never followed."""
-        if self.staging.is_symlink() or (self.staging.exists() and not self.staging.is_dir()):
-            request_files.refuse(self.staging, "it is not a folder")
-        self.staging.mkdir(parents=True, exist_ok=True)
-        return self.staging
 
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
@@ -40,30 +34,36 @@ class ReleasesMixin:
         never affects the running deployment.
 
         A source on another filesystem is copied, which can fail half way. The
-        copy is made under ``staging/`` and renamed into place when it is whole:
-        a rollback takes whatever it finds in ``releases/``.
+        copy gets a name in ``releases/`` that is no version, and is renamed when
+        it is whole: a rollback takes whatever version it finds there. An earlier
+        copy of the same version goes only after that.
         """
         version = normalize_version(version)
         source = Path(source_dir)
         if not (source / "dlux").is_dir():
             raise DluxRuntimeError("Staged directory does not contain a 'dlux' package.")
         target = self.release_path(version)
-        if target.exists() and not overwrite:
-            return target
-        staging = self.staging_folder()
-        for entry in os.scandir(staging):  # A killed run's copy.
-            if entry.name.startswith(INCOMING_PREFIX) and entry.is_dir(follow_symlinks=False):
-                shutil.rmtree(entry.path, ignore_errors=True)
-        holder = Path(tempfile.mkdtemp(prefix=INCOMING_PREFIX, dir=staging))
-        incoming = holder / version
-        try:
-            shutil.move(str(source), str(incoming))
-            if target.exists():
-                shutil.rmtree(target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(incoming, target)
-        finally:
-            shutil.rmtree(holder, ignore_errors=True)
+        with self.releases_folder() as releases:
+            if os.path.lexists(target) and not overwrite:
+                return target
+            _clear(releases, INCOMING)
+            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{uuid.uuid4().hex}"
+            here = {"src_dir_fd": releases, "dst_dir_fd": releases}
+            try:
+                shutil.move(str(source), str(self.releases / incoming))
+                try:
+                    os.rename(version, replaced, **here)
+                except FileNotFoundError:
+                    replaced = ""
+                try:
+                    os.rename(incoming, version, **here)
+                except OSError:
+                    if replaced:
+                        os.rename(replaced, version, **here)
+                    raise
+                _clear(releases, REPLACED)
+            finally:
+                _clear(releases, INCOMING)
         return target
 
     def verify_release(self, version) -> dict:
@@ -80,8 +80,8 @@ class ReleasesMixin:
             raise DluxRuntimeError(f"Release {version} is not staged.")
         manifest_path = release / "dlux" / "release-manifest.json"
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            manifest = json.loads(safe_files.read_bounded(manifest_path))
+        except (OSError, ValueError, RecursionError) as exc:
             raise DluxRuntimeError(f"Release {version} has no readable release manifest.") from exc
         declared = str(manifest.get("version") or "").strip()
         if declared != version:
@@ -116,10 +116,16 @@ class ReleasesMixin:
         release = self.release_path(version)
         if not release.is_dir():
             return None
-        self.failed.mkdir(parents=True, exist_ok=True)
-        target = self.failed / version
+        target = request_files.volume_folder(self.failed) / version
         self.set_aside_quarantine(version)
-        shutil.move(str(release), str(target))
+        with self.releases_folder() as releases:
+            try:
+                os.rename(version, target, src_dir_fd=releases)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                shutil.copytree(self.releases / version, target, symlinks=True)
+                shutil.rmtree(version, dir_fd=releases)
         if reason:
             _atomic_write(target / QUARANTINE_REASON_FILENAME, reason.strip() + "\n")
         return target
@@ -137,9 +143,7 @@ class ReleasesMixin:
         if not record.is_dir():
             return None
         try:
-            return (record / QUARANTINE_REASON_FILENAME).read_text(
-                encoding="utf-8", errors="replace"
-            ).strip()
+            return safe_files.read_bounded(record / QUARANTINE_REASON_FILENAME).decode("utf-8", "replace").strip()
         except OSError:
             return ""
 

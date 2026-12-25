@@ -6,7 +6,7 @@ import json
 import shutil
 from typing import Callable, List, Optional
 
-from .. import dlux_channel, dlux_key_env, dlux_release_source as release_source
+from .. import dlux_channel, dlux_key_env, dlux_release_source as release_source, safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError
 from .eligibility import _secrets_key_state, _shadowed_by_image, image_floor_problem, quarantine_message, release_floor
 from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
@@ -19,8 +19,8 @@ DEFAULT_KEEP_RELEASES = 3
 def _published_availability(runtime, channel) -> str:
     """The newest release the last `dlux check` published for ``channel``, or ''."""
     try:
-        payload = json.loads((runtime.state_dir / "package-available.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        payload = json.loads(safe_files.read_bounded(runtime.state_dir / "package-available.json"))
+    except (OSError, ValueError, RecursionError):
         return ""
     if not isinstance(payload, dict) or not payload.get("available"):
         return ""
@@ -49,13 +49,16 @@ def prune_releases(runtime: DluxRuntime, keep=DEFAULT_KEEP_RELEASES, protected=(
     if active.get("version"):
         safe.add(active["version"])
     versions = [v for v in runtime.staged_versions() if v not in safe]
-    removed = []
-    for version in versions[: max(0, len(versions) - keep)]:
-        target = runtime.release_path(version)
-        if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-            removed.append(version)
-    return removed
+    old = versions[: max(0, len(versions) - keep)]
+    if not old:
+        return []
+    try:
+        with runtime.releases_folder() as releases:
+            for version in old:
+                shutil.rmtree(version, ignore_errors=True, dir_fd=releases)
+    except DluxRuntimeError:
+        return []
+    return old
 
 
 @_exclusive

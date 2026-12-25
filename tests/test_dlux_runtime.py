@@ -118,15 +118,17 @@ class StagingTests(unittest.TestCase):
                         self.runtime.stage_release(version, src, overwrite=True)
                     self.assertEqual(self.runtime.staged_versions(), ["1.8.0"])
                     self.assertFalse((self.runtime.release_path("1.8.0") / "dlux" / "models.py").exists())
-                    self.assertEqual(list(self.runtime.staging.iterdir()), [])
+                    self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"], "nothing is left behind")
 
-    def test_what_a_killed_run_left_in_staging_does_not_join_the_release(self):
+    def test_what_a_killed_run_left_does_not_join_the_release(self):
         src = _stage_source(self.root, "1.8.0")
-        (self.runtime.staging / "incoming" / "dlux").mkdir(parents=True)
-        (self.runtime.staging / "incoming" / "left-by-a-killed-run").touch()
+        left = self.runtime.releases / ".incoming-x"
+        (left / "dlux").mkdir(parents=True)
+        (left / "left-by-a-killed-run").touch()
         target = self.runtime.stage_release("1.8.0", src)
         self.assertEqual([entry.name for entry in target.iterdir()], ["dlux"])
         self.assertFalse(src.exists())
+        self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"])
 
     def test_staging_rejects_a_directory_without_the_package(self):
         empty = self.root / "empty"
@@ -168,35 +170,77 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(self.runtime.staged_versions(), [])
         self.assertIn("health check failed", (moved / "quarantine-reason.txt").read_text())
 
-    def test_what_a_killed_run_left_in_staging_is_cleared(self):
-        src = _stage_source(self.root, "1.8.0")
-        (self.runtime.staging / "incoming-x" / "1.8.0" / "dlux").mkdir(parents=True)
-        (self.runtime.staging / "unpacked").mkdir()
-        target = self.runtime.stage_release("1.8.0", src)
-        self.assertEqual([entry.name for entry in target.iterdir()], ["dlux"])
-        self.assertFalse(src.exists())
-        self.assertEqual([entry.name for entry in self.runtime.staging.iterdir()], ["unpacked"])
-
-    def test_staging_is_always_a_folder_of_the_volume(self):
+    def test_the_folder_a_wheel_is_unpacked_in_is_new_and_on_the_volume(self):
         other = self.root / "other"
-        for name in ("incoming", "incoming-x"):
+        for name in ("incoming", "unpacked"):
             (other / name).mkdir(parents=True)
             (other / name / "keep.txt").touch()
         staging = self.runtime.staging
+        self.runtime.root.mkdir(parents=True, exist_ok=True)
         for number, plant in enumerate((
             lambda: staging.symlink_to(other), lambda: staging.symlink_to(self.root / "nowhere"), staging.touch,
-            lambda: (staging.mkdir(), (staging / "incoming-x").symlink_to(other)),
+            lambda: (staging.mkdir(), (staging / "unpacked").symlink_to(other), (staging / "incoming-old").mkdir()),
         )):
             with self.subTest(number), patch("sys.stdout"):
                 if staging.is_dir():
                     shutil.rmtree(staging)
-                self.runtime.root.mkdir(parents=True, exist_ok=True)
                 plant()
-                self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
-                self.assertTrue((self.runtime.release_path("1.8.0") / "dlux").is_dir())
-                self.assertFalse(staging.is_symlink())
+                first, second = self.runtime.new_staging_folder(), self.runtime.new_staging_folder()
+                self.assertNotEqual(first, second)
+                self.assertFalse(first.exists() or staging.is_symlink())
+                self.assertEqual(first.parent, staging)
+                self.assertFalse((staging / "incoming-old").exists())
                 self.assertEqual(sorted(str(p.relative_to(other)) for p in other.rglob("*.txt")),
-                                 ["incoming-x/keep.txt", "incoming/keep.txt"])
+                                 ["incoming/keep.txt", "unpacked/keep.txt"])
+
+    def test_nothing_is_removed_or_moved_through_a_link_at_releases(self):
+        from composer.dlux_package_update import prune_releases
+
+        for version in ("1.7.0", "1.7.1", "1.7.2"):
+            self.runtime.stage_release(version, _stage_source(self.root, version))
+        other = self.root / "scans"
+        for year in range(2018, 2027):
+            (other / str(year)).mkdir(parents=True)
+        real = self.runtime.releases.with_name("releases-kept")
+        self.runtime.releases.rename(real)
+        self.runtime.releases.symlink_to(other)
+        self.assertEqual((self.runtime.staged_versions(), prune_releases(self.runtime, 1)), ([], []))
+        for act in (lambda: self.runtime.stage_release("2018", _stage_source(self.root, "2018"), overwrite=True),
+                    lambda: self.runtime.quarantine("2019", reason="x")):
+            with self.assertRaises(DluxRuntimeError):
+                act()
+        # The link comes after the folder was listed.
+        with patch.object(DluxRuntime, "staged_versions", return_value=[str(year) for year in range(2018, 2027)]):
+            self.assertEqual(prune_releases(self.runtime, 1), [])
+        self.assertEqual(sorted(os.listdir(other)), [str(year) for year in range(2018, 2027)])
+        self.runtime.releases.unlink()
+        real.rename(self.runtime.releases)
+        self.assertEqual(prune_releases(self.runtime, 1), ["1.7.0", "1.7.1"])
+
+    def test_a_quarantine_never_follows_a_link_at_failed(self):
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        other = self.root / "other"
+        (other / "1.8.0").mkdir(parents=True)
+        self.runtime.failed.symlink_to(other)
+        with patch("sys.stdout"):
+            self.runtime.quarantine("1.8.0", reason="why")
+        self.assertEqual(os.listdir(other), ["1.8.0"])
+        self.assertEqual(self.runtime.quarantined_reason("1.8.0"), "why")
+
+    def test_the_earlier_copy_stays_when_the_new_one_cannot_take_its_place(self):
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        (self.runtime.release_path("1.8.0") / "first").touch()
+        rename = os.rename
+
+        def refuse(source, target, **kwargs):
+            if str(source).startswith(".incoming-"):
+                raise OSError(errno.EIO, "Input/output error")
+            return rename(source, target, **kwargs)
+
+        with patch.object(os, "rename", refuse), self.assertRaises(OSError):
+            self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
+        self.assertTrue((self.runtime.release_path("1.8.0") / "first").exists())
+        self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"])
 
 
 class QuarantineRecordTests(unittest.TestCase):

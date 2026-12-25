@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Callable, List, Optional
 
-from .. import dlux_key_env
+from .. import dlux_key_env, safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
 from .eligibility import _secrets_key_state
 from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
@@ -45,7 +45,7 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
     for version in reversed(span):
         try:
             manifest = json.loads(
-                (runtime.release_path(version) / "dlux" / "release-manifest.json").read_text(encoding="utf-8")
+                safe_files.read_bounded(runtime.release_path(version) / "dlux" / "release-manifest.json")
             )
         except (OSError, ValueError, RecursionError, DluxRuntimeError):
             continue

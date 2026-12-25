@@ -237,6 +237,15 @@ def append_log(path: PathLike, text: str) -> None:
         pass
 
 
+def volume_folder(path: PathLike) -> Path:
+    """``path`` as a folder of its own, made when it is missing. A link or a file at its name is set aside, never followed."""
+    folder = Path(path)
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        refuse(folder, "it is not a folder")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def is_regular(path: PathLike) -> bool:
     """Whether ``path`` itself (not a link's target) is a regular file."""
     try:

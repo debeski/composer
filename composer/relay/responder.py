@@ -96,8 +96,8 @@ class RelayResponder:
             return 0
 
     def _answer(self) -> int:
-        for directory in (self.requests, self.results, self.processed):
-            directory.mkdir(parents=True, exist_ok=True)
+        for directory in (self.root, self.requests, self.results, self.processed):
+            request_files.volume_folder(directory)
         self.catalog = build_catalog(self.relay_dir)
         self._publish()
         pending = []

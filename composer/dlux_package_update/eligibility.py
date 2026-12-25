@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Dict
 
-from .. import dlux_key_env
+from .. import dlux_key_env, safe_files
 from ..dlux_runtime import DluxRuntime, version_sort_key
 from ..failure_hints import one_line
 from ..versions import try_parse
@@ -129,7 +129,7 @@ def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:
     """What DjangoLux's worker says locks the stored secrets; {} when it says nothing."""
     try:
         return dlux_key_env.read_state(json.loads(
-            (runtime.state_dir / dlux_key_env.STATE_FILE).read_text(encoding="utf-8")
+            safe_files.read_bounded(runtime.state_dir / dlux_key_env.STATE_FILE)
         ))
     except (OSError, ValueError, RecursionError):
         return {}
