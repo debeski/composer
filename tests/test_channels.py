@@ -175,6 +175,13 @@ class PolicyReadingTests(unittest.TestCase):
         self.assertEqual(channel, "stable")
         self.assertTrue(error)
 
+    def test_a_policy_that_is_not_utf8_reads_stable_and_reports(self):
+        self._write("")
+        (self.state / dlux_channel.POLICY_FILENAME).write_bytes(b'{"schema_version": 1, "channel": "b\xffta"}')
+        channel, error = dlux_channel.read_policy(self.state)
+        self.assertEqual(channel, "stable")
+        self.assertIn("could not be read", error)
+
     def test_a_future_schema_stays_on_stable(self):
         self._write({"schema_version": 99, "channel": "beta"})
         channel, error = dlux_channel.read_policy(self.state)

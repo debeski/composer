@@ -63,7 +63,7 @@ def read_policy(state_dir) -> tuple:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return STABLE, ""
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return STABLE, f"The release channel policy could not be read ({exc})."
     try:
         data = json.loads(raw)
