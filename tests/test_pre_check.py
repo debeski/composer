@@ -306,8 +306,9 @@ class ComplaintTests(unittest.TestCase):
 class DatabaseTests(unittest.TestCase):
     """Does a new stamp recreate Postgres? Only where it shares the app's block, runs, and would stay as it is."""
 
-    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n", block=None):
+    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n", block=None, started=""):
         launcher = DockerComposeLauncher()
+        launcher.guard_started_db = started
         launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}, "x-environment": block}
         launcher.run_docker_compose = lambda args, timeout=None: (True, containers if args[0] == "ps" else wanted, "")
         launcher.run_command = lambda command, timeout=None: (True, runs, "")
@@ -320,6 +321,12 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(self.judge(shared, containers=""), "nothing runs yet")
         self.assertFalse(self.judge(shared, wanted="db def\n"), "this start recreates it anyway")
         self.assertTrue(self.judge(shared, wanted=""), "unreadable counts as yes")
+
+    def test_a_database_this_run_started_to_read_it_serves_nobody_yet(self):
+        block = {"POSTGRES_DB": "x"}
+        self.assertFalse(self.judge({"DLUX_STACK_SCHEMA": "5"}, started="db"))
+        self.assertFalse(self.judge(dict(block), block=block, started="db"))
+        self.assertTrue(self.judge({"DLUX_STACK_SCHEMA": "5"}, started="other"))
 
     def test_a_line_in_the_shared_block_reaches_a_database_that_merges_it_stamped_or_not(self):
         block = {"POSTGRES_DB": "x", "DEFAULT_FROM_EMAIL": ""}

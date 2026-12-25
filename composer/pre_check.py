@@ -186,6 +186,9 @@ class PreCheckMixin:
         return False
 
     def _start_leaves_database_running(self) -> bool:
+        if getattr(self, "guard_started_db", "") == DATABASE:
+            # The downgrade guard started it a moment ago, from these files, to read it: nobody uses it yet.
+            return False
         ok, out, _ = self.run_docker_compose(["ps", "-q", DATABASE], timeout=15)
         containers = (out or "").split() if ok else []
         if not containers:
