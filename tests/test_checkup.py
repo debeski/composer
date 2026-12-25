@@ -203,6 +203,26 @@ class CheckupCheckTests(unittest.TestCase):
             result = self.launcher._check_required_vars()
         self.assertEqual(result["level"], OK)
 
+    def test_variables_composer_sets_itself_are_not_missing(self):
+        def level(dev, *names, compose_file=None):
+            self.launcher.dev_mode = dev
+            self.launcher.compose_file = compose_file
+            with (
+                patch.object(self.launcher, "required_compose_vars", return_value=set(names)),
+                patch.object(self.launcher, "plaintext_env_candidates", return_value=[]),
+                patch.object(self.launcher, "inherited_secret_keys", return_value=[]),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                return self.launcher._check_required_vars()["level"]
+
+        self.assertEqual(level(False, "COMPOSER_VERSION"), OK)
+        self.assertEqual(level(True, "COMPOSER_VERSION", "DEBUG", "DEBUG_STATUS", "NGINX_PORT"), OK)
+        self.assertEqual(level(False, "DEBUG"), FAIL)
+        self.assertEqual(level(True, "SECRET_KEY"), FAIL)
+        # build_compose_env gives the dev port only to the project's own files.
+        self.assertEqual(level(True, "NGINX_PORT", compose_file="one.yml"), FAIL)
+        self.assertEqual(level(True, "COMPOSER_VERSION", "DEBUG", "DEBUG_STATUS", compose_file="one.yml"), OK)
+
     def test_topology_legacy_is_a_fixable_warning(self):
         self.launcher.services = ["web", "composer-updater", "docker-socket-proxy"]
         result = self.launcher._check_topology()

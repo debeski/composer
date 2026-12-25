@@ -433,7 +433,9 @@ FAIL, the fix, and what `--fix` does.
 #### `env-vars`
 
 - **Checks:** that every variable the Compose files require has a value in the
-  environment, the inherited secrets or an env file.
+  environment, the inherited secrets or an env file. The ones Composer sets itself
+  (`COMPOSER_VERSION`; with `-d` also `DEBUG` and `DEBUG_STATUS`; with `-d` and no `-f`
+  also `NGINX_PORT`) count as set.
 - **OK** all set. **FAIL** names the missing ones.
 - **Fix:** add them, or give them a `${VAR:-default}`.
 - **`--fix`:** nothing.

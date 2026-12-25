@@ -175,7 +175,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         required = self.required_compose_vars()
         if not required:
             return _result(OK, "env-vars", "No externally-required compose variables are unmet.")
-        available = set(os.environ)
+        injected = self.injected_compose_vars() - ({"NGINX_PORT"} if self.compose_file else set())
+        available = set(os.environ) | injected
         inherited = self.inherited_secret_keys() or []
         available.update(inherited)
         for candidate in self.plaintext_env_candidates():
