@@ -127,9 +127,9 @@ def parse_enable_executor_args(argv):
     parser = argparse.ArgumentParser(
         prog="composer executor enable",
         description=(
-            "Harden a generated composer-agent stack: move Docker write authority "
-            "into a composer-executor, demote docker-socket-proxy to read-only, and "
-            "keep the agent read-only. The default is a read-only dry run."
+            "Harden a generated composer-agent stack: move the Docker socket into a "
+            "composer-executor, remove docker-socket-proxy, and leave the agent "
+            "without Docker access. The default is a read-only dry run."
         ),
     )
     parser.add_argument("--apply", action="store_true", help="Apply after Compose validation")

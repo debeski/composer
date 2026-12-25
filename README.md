@@ -11,7 +11,7 @@ There is no local Python setup. Composer runs from a container, so the only thin
 - **Deploys** a Compose project with secrets resolved from a plaintext env file, health-checked, with post-start tasks (DjangoLux's migrator) run exactly once. See [deploying](docs/deploying.md).
 - **Updates** in two ways: whole application images (`update`, `pull`) behind a version gate that refuses to recreate onto an older image, and **inline DjangoLux releases** (`dlux update`, `dlux rollback`) applied from PyPI onto a runtime volume, with Trusted Publisher attestation, SHA-256 and release-manifest checks, and automatic rollback. See [updates and channels](docs/updates.md).
 - **Diagnoses and repairs** the outside of a stack with `check` / `check --fix`: topology, obsolete services and proxy routes, retired wiring, wrapper drift, and deployer/resident version drift, always archived under `.xclude/` first. See [`composer check`](docs/check.md) and [stack migrations](docs/stack-migrations.md).
-- **Runs resident inside the stack** as a privilege-split pair, `composer-agent` (network-facing, read-only Docker) and `composer-executor` (sole holder of Docker write authority), so an update or repair can be triggered from the DjangoLux admin UI without giving the web-facing side the Docker socket. See [the resident pair](docs/resident-pair.md) and [executor hardening](docs/executor-hardening.md).
+- **Runs resident inside the stack** as a privilege-split pair, `composer-agent` (network-facing, no Docker access) and `composer-executor` (sole holder of the Docker socket), so an update or repair can be triggered from the DjangoLux admin UI without giving the web-facing side the Docker socket. See [the resident pair](docs/resident-pair.md) and [executor hardening](docs/executor-hardening.md).
 - **Publishes state for the application to show**: deploy status and a console log, image and package availability, the active DjangoLux channel, and results for the Operations card. Composer writes these files; DjangoLux reads them ([Agent Protocol v1](docs/agent-protocol-v1.md)).
 - **Manages release channels** for both Composer itself and DjangoLux (stable or beta, independently), and updates itself with `update self` (plain `update` refreshes it first).
 
@@ -26,8 +26,8 @@ There is no local Python setup. Composer runs from a container, so the only thin
                                           │                      │
                       ┌───────────────────┴──┐  private   ┌──────┴────────────┐
    DjangoLux admin ──►│ composer-agent       │──socket───►│ composer-executor │
-   (trigger files,    │ egress, read-only    │  typed ops │ docker.sock owner │
-    Operations card)  │ Docker via proxy     │            │ runs the pipeline │
+   (trigger files,    │ egress, no Docker:   │  typed ops │ docker.sock owner │
+    Operations card)  │ asks the executor    │            │ runs the pipeline │
                       └──────────────────────┘            └───────────────────┘
 ```
 
@@ -49,7 +49,7 @@ Put `start.sh` or `start.ps1` in your project root. The DLUX scaffold writes the
 ./start.sh
 ```
 
-Composer resolves secrets automatically: it uses the first of `.env`, `secrets/.env` and `.secrets/.env` that supplies every variable the compose file requires ([secrets](docs/deploying.md#secrets)). To leave DjangoLux's setup wizard available on a first deploy, use `./start.sh --skip-config` ([manual first-deploy setup](docs/first-deploy.md)).
+Composer resolves secrets automatically: the wrapper uses the first of `.env`, `secrets/.env` and `.secrets/.env` that exists, and refuses to start when another of them holds keys it lacks ([secrets](docs/deploying.md#secrets)). To leave DjangoLux's setup wizard available on a first deploy, use `./start.sh --skip-config` ([manual first-deploy setup](docs/first-deploy.md)).
 
 ## command map
 

@@ -14,8 +14,8 @@ Every line in them is Composer's own invocation contract: the self image, `-i`/`
 the `--env-file` secrets handoff, the `update self` route and the deployer refresh
 before `update`. Without a `docker` command they say so and exit `127`. Composer is the only component still running in a project after
 it is created: the DLUX scaffold writes the wrappers once and then refuses to
-overwrite them. DLUX's `scaffold_templates/project/` copies are mirrors of the files
-here, not the source. The wrappers also read the persisted `.composer-channel` file
+overwrite them. DLUX's `dlux/scaffold/templates/project/` copies are mirrors of the
+files here, not the source. The wrappers also read the persisted `.composer-channel` file
 before any Composer code runs (see [channels](updates.md#channels)).
 
 ### Wrapper versioning

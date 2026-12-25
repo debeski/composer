@@ -5,7 +5,7 @@ contract — the self image, `-i`/`-t`, the `--env-file` secrets handoff, the
 `update self` route — and composer is the only component that keeps running in
 a project after creation: the DLUX scaffold writes them once and then refuses
 to touch them (`_write_rendered` will not overwrite). The copies under DLUX's
-`scaffold_templates/project/` are mirrors of these files, not the source; they
+`dlux/scaffold/templates/project/` are mirrors of these files, not the source; they
 carry no `{{ }}` placeholders, so the comparison here is byte-exact.
 
 The wrapper version is a plain integer bumped only when the wrapper bytes
