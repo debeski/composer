@@ -189,6 +189,18 @@ class StageTests(unittest.TestCase):
                 self.assertIn("caddy rejects it", " ".join(self.launcher.deploy_warnings))
         self.assertEqual(self.snapshot(), before)
 
+    def test_report_names_the_repairs_a_start_would_make(self):
+        before = self.snapshot()
+        self.assertEqual(self.stage(mode="report"), (True, ""))
+        self.assertEqual(self.snapshot(), before)
+        warned = " ".join(getattr(self.launcher, "deploy_warnings", None) or [])
+        self.assertIn("Not up to date: downloads sent by the proxy", warned)
+        self.assertIn("while COMPOSER_PRE_CHECK is report", warned)
+        for state in ({"up_service": "caddy"}, {"environment": {"COMPOSER_IN_EXECUTOR": "1"}}):
+            with self.subTest(state):
+                self.assertEqual(self.stage(mode="report", **state), (True, ""))
+                self.assertFalse(getattr(self.launcher, "deploy_warnings", None))
+
     def test_a_plain_start_never_restarts_the_database(self):
         before = self.snapshot()
         self.assertEqual(self.stage(restarts_database=True), (True, ""))

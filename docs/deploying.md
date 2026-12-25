@@ -364,7 +364,7 @@ about to run, after the pull and the downgrade guard and before anything is recr
 | --- | --- |
 | `--no-pre-check` | this run skips the check |
 | `--force` | nothing is repaired and nothing is stopped; what would have stopped it is printed |
-| `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found. Any other value is refused before anything is deployed. |
+| `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found, the repairs it left out included. Any other value is refused before anything is deployed. |
 
 `./start.sh pre-check` gives the same answer without starting anything, by the same
 `COMPOSER_PRE_CHECK`: exit `2` when a start would be refused, `0` when it would go ahead

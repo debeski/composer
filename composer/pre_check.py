@@ -131,6 +131,11 @@ _SHARING = frozenset({"relay_env_files"})
 DATABASE = "db"
 
 
+def _left_undone(pending, mode: str) -> str:
+    return (f"Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
+            "'./start.sh check --fix' does it.")
+
+
 class PreCheckMixin:
     pre_check_mode = OFF
     skip_pre_check = False
@@ -283,6 +288,10 @@ class PreCheckMixin:
                     f"The repository owns the stack files and lacks {stack_files.describe(pending, repository=True)}. "
                     f"{stack_files.IN_THE_REPOSITORY}"
                 )
+        elif mode == REPORT and not resident and not scoped_service_list(self.up_service):
+            pending = self.safe_repairs()
+            if pending:
+                self.warn_operator(_left_undone(pending, mode))
         stops, warnings = self.certain_failures()
         if _RESTAMPING & set(held):
             # The running image on the files it runs on now: no reason to refuse it.
@@ -337,8 +346,7 @@ class PreCheckMixin:
         if pending and repository:
             print(f"⚠ The repository lacks {stack_files.describe(pending, repository=True)}. {stack_files.IN_THE_REPOSITORY}")
         elif pending and mode != ON:
-            print(f"⚠ Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
-                  "'./start.sh check --fix' does it.")
+            print(f"⚠ {_left_undone(pending, mode)}")
         elif pending:
             now = [key for key in pending if key not in later]
             if now:
