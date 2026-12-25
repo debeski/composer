@@ -13,6 +13,7 @@ folder on it (docs/stack-files.md, "Testing").
 """
 
 import errno
+import json
 import os
 import stat
 import struct
@@ -27,6 +28,7 @@ from composer import channel_config, downgrade_guard, guidance, image_pin, safe_
 from composer.agent_installer import _write_compose
 from composer.checkup import OK, WARN
 from composer.launcher import DockerComposeLauncher
+from composer.relay_cli import run_relay
 
 DEPLOY = (1000, 1000)
 OTHER = (2000, 2000)
@@ -216,6 +218,29 @@ class WritersTests(_Project):
         self.assertIsNone(downgrade_guard.write_record({"web": "2.0.0"}, "shop/web:2", replace=True, root=self.root))
         self.assertEqual(record.stat().st_ino, before.st_ino)
         self.assertIn('shop/web:2', record.read_text())
+
+    def test_the_relay_lock_goes_to_its_owner(self):
+        # New: its folder's owner. Existing: its own. Root's: the project folder's.
+        owners = {self.root: DEPLOY, self.root / "relay": OTHER}
+        self.write("relay/operations.json", "{}")
+        operations = self.root / "relay/operations.json"
+        lock = self.root / "relay/operations.lock"
+        given = []
+        for path, lock_owner, expected in (("/a/", None, OTHER), ("/b/", DEPLOY, DEPLOY), ("/c/", (0, 0), DEPLOY)):
+            operations.write_text(json.dumps({"schema_version": 1, "operations": [
+                {"name": "rates.page", "url": f"https://rates.example.com{path}", "response": {"type": "text"}},
+            ]}))
+            if lock_owner:
+                owners[lock] = lock_owner
+            with self.subTest(path), _in(self.root), \
+                 mock.patch("composer.safe_files.file_owner._owner_of",
+                            side_effect=lambda target, follow: owners[self.root / target]), \
+                 mock.patch("composer.safe_files.file_owner.os.chown",
+                            side_effect=lambda target, uid, gid, **_: given.append((uid, gid))), \
+                 mock.patch("builtins.print"):
+                self.assertEqual(run_relay("approve", []), 0)
+                self.assertEqual(given[-1:], [expected])
+                self.assertIn("rates.page", lock.read_text())
 
     def test_the_obsolete_services_cleanup(self):
         from tests.test_stack_cleanup import COMPOSE, _successful_lifecycle

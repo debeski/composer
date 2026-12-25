@@ -38,6 +38,9 @@ keep ACLs or hard links. The secrets file is never copied to an archive, so no
 second copy of the secrets outlives their rotation, and a failed write leaves no
 temp file behind.
 
+`composer relay approve` also writes `relay/operations.lock` by rename, and keeps its
+owner the same way.
+
 **A file or folder Composer creates** (a new `.composer-image`, an archive under
 `.xclude/`, a kept maintenance page in `.proxy/maintenance/`) takes the owner of the
 folder it is created in. A new file whose first write fails is removed rather than
