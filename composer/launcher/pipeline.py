@@ -145,6 +145,7 @@ class PipelineMixin:
         self._show_start()
         self._load_secrets()
         self.sections["compose"] = RUNNING
+        self._read_services()
         self.mark_services_updating(
             self.restart_service or self.restart_services or None
         )
@@ -188,6 +189,12 @@ class PipelineMixin:
         if not ok:
             self._fail("secrets", err)
         self.sections["secrets"] = OK
+
+    def _read_services(self) -> None:
+        """Find the services again: a value only the secrets hold can keep Compose from reading the files before."""
+        if not self.discover_services():
+            detail = self.last_runtime_diagnostic or "Check the compose file and environment values."
+            self._fail("compose", detail, title="Failed to read compose services")
 
     def _pull(self) -> bool:
         """Fetch the images. False when the run ends here: a ``pull``, or a resident pair with nothing to update."""
@@ -244,9 +251,7 @@ class PipelineMixin:
         self.mark_services_updating(self.up_service)
         self.write_status("recreating")
         self.render()
-        if not self.discover_services():
-            detail = self.last_runtime_diagnostic or "Check the compose file and environment values."
-            self._fail("compose", detail, title="Failed to read compose services")
+        self._read_services()
         if self.pin_resident is None:
             self.hold_older_resident_tag()
 

@@ -80,6 +80,41 @@ class RestartCommandTests(unittest.TestCase):
 
                 configure_restart.assert_called_once_with(["web"])
 
+    def _restart(self, readable):
+        """Run `restart web` where Compose reads the files only once ``readable`` says so."""
+        launcher = DockerComposeLauncher()
+        secrets = []
+
+        def compose(args, timeout=None):
+            if args[:1] != ["config"]:
+                return True, "", ""
+            if not readable(bool(secrets)):
+                return False, "", "required variable MUST is missing a value"
+            return True, "web\nworker\n" if "--services" in args else "{}", ""
+
+        launcher.run_docker_compose = compose
+        launcher.take_project_lock = launcher.extract_config = lambda: None
+        launcher.render = lambda *args: launcher.rendered.append(args)
+        launcher.rendered, launcher.restarted, watched = [], [], []
+        launcher.resolve_secrets = lambda: (bool(secrets.append(1)) or True, "")
+        launcher.restart_containers = lambda: (launcher.restarted.append(1) or True, "", "")
+        launcher.monitor_health = lambda: (watched.extend(launcher.services) or True, "")
+        with patch.object(sys, "argv", ["composer", "restart", "web"]):
+            try:
+                launcher.run()
+            except SystemExit as exc:
+                return launcher, watched, exc.code
+        return launcher, watched, 0
+
+    def test_restart_watches_health_when_only_the_secrets_make_the_files_readable(self):
+        _launcher, watched, code = self._restart(lambda secrets_loaded: secrets_loaded)
+        self.assertEqual((watched, code), (["web", "worker"], 0))
+
+    def test_restart_stops_when_the_services_cannot_be_read(self):
+        launcher, _watched, code = self._restart(lambda secrets_loaded: False)
+        self.assertEqual((launcher.restarted, code), ([], 1))
+        self.assertIn("MUST is missing", str(launcher.rendered[-1]))
+
 
 if __name__ == "__main__":
     unittest.main()
