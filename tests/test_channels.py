@@ -195,7 +195,7 @@ class PolicyReadingTests(unittest.TestCase):
     def test_a_pipe_a_link_and_endless_brackets_read_as_stable_at_once(self):
         policy = self.state / dlux_channel.POLICY_FILENAME
         for plant in (lambda: os.mkfifo(policy), lambda: policy.symlink_to(self.state / "other"),
-                      lambda: policy.write_text("[" * 60000), lambda: policy.write_text("[" * 250000)):
+                      lambda: policy.write_bytes(b'{"channel": "\xff"}'), lambda: policy.write_text("[" * 60000), lambda: policy.write_text("[" * 250000)):
             with self.subTest(plant):
                 if policy.exists() or policy.is_symlink():
                     policy.rename(self.state / f"earlier-{os.urandom(4).hex()}")

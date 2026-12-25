@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
-import shutil
+import re
+import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from .. import request_files, safe_files
+from ..app_permissions import SHARED_FILE_MODE
 from ..versions import try_parse
-from .activation import _atomic_write
-from .layout import _clear, _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
+from ..volume_files import clear, move_folder, opened_folder, replace_file
+from .layout import _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
 
 QUARANTINE_REASON_FILENAME = "quarantine-reason.txt"
 #: Names in ``releases/`` that are no versions: a release on its way in, and the copy it replaces.
@@ -25,6 +26,16 @@ class ReleasesMixin:
     """Stages, verifies and quarantines releases."""
 
     # -- staging --------------------------------------------------------
+
+    @staticmethod
+    def bring_back(releases: int) -> None:
+        """Give a release its name again when Composer was stopped between putting it aside and the new copy."""
+        names = set(os.listdir(releases))
+        for name in sorted(names):
+            earlier = re.fullmatch(rf"{re.escape(REPLACED)}(.+)-[0-9a-f]{{32}}", name)
+            if earlier and earlier[1] not in names and _VERSION_DIR_RE.fullmatch(earlier[1]):
+                os.rename(name, earlier[1], src_dir_fd=releases, dst_dir_fd=releases)
+                names.add(earlier[1])
 
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
@@ -46,11 +57,12 @@ class ReleasesMixin:
         with self.releases_folder() as releases:
             if os.path.lexists(target) and not overwrite:
                 return target
-            _clear(releases, INCOMING)
-            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{uuid.uuid4().hex}"
+            self.bring_back(releases)
+            clear(releases, INCOMING)
+            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{version}-{uuid.uuid4().hex}"
             here = {"src_dir_fd": releases, "dst_dir_fd": releases}
             try:
-                shutil.move(str(source), str(self.releases / incoming))
+                move_folder(source, incoming, folder=releases)
                 try:
                     os.rename(version, replaced, **here)
                 except FileNotFoundError:
@@ -61,9 +73,9 @@ class ReleasesMixin:
                     if replaced:
                         os.rename(replaced, version, **here)
                     raise
-                _clear(releases, REPLACED)
+                clear(releases, REPLACED)
             finally:
-                _clear(releases, INCOMING)
+                clear(releases, INCOMING)
         return target
 
     def verify_release(self, version) -> dict:
@@ -83,6 +95,8 @@ class ReleasesMixin:
             manifest = json.loads(safe_files.read_bounded(manifest_path))
         except (OSError, ValueError, RecursionError) as exc:
             raise DluxRuntimeError(f"Release {version} has no readable release manifest.") from exc
+        if not isinstance(manifest, dict):
+            raise DluxRuntimeError(f"Release {version} has no readable release manifest.")
         declared = str(manifest.get("version") or "").strip()
         if declared != version:
             raise DluxRuntimeError(
@@ -118,16 +132,16 @@ class ReleasesMixin:
             return None
         target = request_files.volume_folder(self.failed) / version
         self.set_aside_quarantine(version)
-        with self.releases_folder() as releases:
-            try:
-                os.rename(version, target, src_dir_fd=releases)
-            except OSError as exc:
-                if exc.errno != errno.EXDEV:
-                    raise
-                shutil.copytree(self.releases / version, target, symlinks=True)
-                shutil.rmtree(version, dir_fd=releases)
-        if reason:
-            _atomic_write(target / QUARANTINE_REASON_FILENAME, reason.strip() + "\n")
+        with self.releases_folder() as releases, opened_folder(self.failed) as failed:
+            if stat.S_ISLNK(os.stat(version, dir_fd=releases, follow_symlinks=False).st_mode):
+                os.unlink(version, dir_fd=releases)
+                os.mkdir(version, dir_fd=failed)
+            else:
+                move_folder(version, version, source_folder=releases, folder=failed)
+            if reason:
+                with opened_folder(version, failed) as record:
+                    replace_file(record, QUARANTINE_REASON_FILENAME, f"{reason.strip()}\n".encode("utf-8", "replace"),
+                                 mode=SHARED_FILE_MODE)
         return target
 
     def quarantined_reason(self, version) -> Optional[str]:
@@ -164,14 +178,18 @@ class ReleasesMixin:
         That name is not a version, so the release stops counting as
         quarantined while its record stays on the volume.
         """
-        record = self.failed / normalize_version(version)
-        if self.failed.is_symlink() or not (record.exists() or record.is_symlink()):
+        name = normalize_version(version)
+        if self.failed.is_symlink() or not self.failed.is_dir():
             return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = self.failed / f"{record.name}.{label}-{stamp}"
-        suffix = 1
-        while target.exists() or target.is_symlink():
-            suffix += 1
-            target = self.failed / f"{record.name}.{label}-{stamp}-{suffix}"
-        record.rename(target)
-        return target
+        with opened_folder(self.failed) as failed:
+            names = set(os.listdir(failed))
+            if name not in names:
+                return None
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            kept = f"{name}.{label}-{stamp}"
+            suffix = 1
+            while kept in names:
+                suffix += 1
+                kept = f"{name}.{label}-{stamp}-{suffix}"
+            os.rename(name, kept, src_dir_fd=failed, dst_dir_fd=failed)
+        return self.failed / kept

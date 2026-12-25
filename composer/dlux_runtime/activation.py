@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .. import safe_files
+from .. import request_files, safe_files
 from ..app_permissions import SHARED_FILE_MODE
+from ..volume_files import opened_folder, replace_file
 from .layout import DluxRuntimeError, normalize_version
 
 VALID_SOURCES = frozenset({"image", "volume"})
@@ -37,19 +37,8 @@ def _atomic_write(path: Path, text: str) -> None:
     in flight. A partial ``active.json`` would send the next container start to a
     release that does not exist.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        os.fchmod(handle, SHARED_FILE_MODE)
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
+    with opened_folder(request_files.volume_folder(path.parent)) as folder:
+        replace_file(folder, path.name, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
 
 
 class ActivationMixin:
@@ -92,18 +81,22 @@ class ActivationMixin:
             version = normalize_version(payload.get("version"))
         except DluxRuntimeError as exc:
             raise UnusablePointer(f"state/active.json names {exc}.") from exc
+        try:
+            generation = int(payload.get("generation") or self.read_generation())
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise UnusablePointer("state/active.json has an invalid generation.") from exc
         result = {
             "version": version,
             "source": source,
             "path": str(payload.get("path") or ""),
-            "generation": int(payload.get("generation") or self.read_generation()),
+            "generation": generation,
         }
         if source == "volume":
             release = self.release_path(version).resolve()
             try:
                 release.relative_to(self.releases.resolve())
             except ValueError as exc:
-                raise DluxRuntimeError("active.json points outside releases/.") from exc
+                raise UnusablePointer("state/active.json points outside releases/.") from exc
             if not release.is_dir():
                 raise UnusablePointer(f"state/active.json points at a missing release: {version}.")
             result["path"] = str(release)

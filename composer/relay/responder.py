@@ -152,7 +152,7 @@ class RelayResponder:
         if len(json.dumps(payload)) > MAX_RESULT_BYTES:
             payload = {**{k: payload[k] for k in ("schema_version", "operation_id", "request_digest", "completed_at")},
                        "status": "error", "error": "response", "detail": "the answer is too large to return"}
-        _atomic_json(self.results / f"{operation_id}.json", payload)
+        _atomic_json(request_files.volume_folder(self.results) / f"{operation_id}.json", payload)
 
     def _archive(self, path: Path) -> None:
         try:
@@ -248,6 +248,7 @@ class RelayResponder:
     def _sweep(self) -> None:
         now = self._clock()
         for directory, keep in ((self.results, RESULT_RETENTION), (self.processed, PROCESSED_RETENTION)):
+            request_files.volume_folder(directory)
             for path in directory.glob("*.json"):
                 try:
                     if now - os.lstat(path).st_mtime > keep:

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 from contextlib import contextmanager
 
+from .. import request_files
 from ..app_permissions import SHARED_FILE_MODE
 from .layout import DluxRuntimeError
 
@@ -36,10 +38,13 @@ class OperationLockMixin:
 
         path = self.state_dir / PACKAGE_LOCK_FILENAME
         try:
-            self.state_dir.mkdir(parents=True, exist_ok=True)
+            request_files.volume_folder(self.state_dir)
             # flock needs no write access; O_NOFOLLOW refuses a symlink planted
-            # by another writer of this volume.
-            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, SHARED_FILE_MODE)
+            # by another writer of this volume, O_NONBLOCK never waits on a pipe.
+            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise OSError(errno.EINVAL, "it is not a regular file")
         except OSError as exc:
             raise DluxRuntimeError(
                 f"Could not open the DjangoLux update lock {path}: "

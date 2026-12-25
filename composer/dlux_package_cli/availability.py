@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Tuple
 
-from .. import safe_files
+from .. import request_files, safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError
 from . import image_version
 from .image_version import _once
@@ -65,7 +65,10 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, mem
 def write_availability(runtime, payload, path=None) -> Path:
     """Publish availability where DjangoLux reads it, atomically."""
     target = Path(path) if path else (runtime.state_dir / AVAILABILITY_FILENAME)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        request_files.volume_folder(target.parent)
     # The state directory is a shared volume: never follow a planted temp-file symlink.
     return safe_files.atomic_write_json(target, payload)
 

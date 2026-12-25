@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
-from .. import safe_files, update_policy
+from .. import request_files, safe_files, update_policy
 from ..agent_protocol import redact_text, utc_now
 
 #: How often the agent puts the published maintenance page back as it should be.
@@ -90,7 +90,12 @@ class PublishingMixin:
         if not force and fresh and self.store.get_meta("agent_status_digest") == digest:
             return
         self.store.set_meta("agent_status_digest", digest)
-        self._atomic_json(self.agent_status_path, status)
+        try:
+            if self.agent_status_path.is_dir():
+                request_files.refuse(self.agent_status_path, "it is a directory")
+            self._atomic_json(self.agent_status_path, status)
+        except OSError as exc:
+            print(f"⚠ could not write {self.agent_status_path.name}: {exc}", flush=True)
         self._status_written_at = now
 
     def publish_snapshot(self):

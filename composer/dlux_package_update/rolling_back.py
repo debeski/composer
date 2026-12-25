@@ -7,7 +7,7 @@ from typing import Callable, List, Optional
 
 from .. import dlux_key_env, safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
-from .eligibility import _secrets_key_state
+from .eligibility import _releases_problem, _secrets_key_state
 from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
 
 ROLLBACK_SCHEMA_WARNING = (
@@ -124,6 +124,9 @@ def rollback_package_update(
     steps: List[str] = []
     step = _stepper(steps, say, on_step)
     wanted = str(target_version or "").strip()
+    problem = _releases_problem(runtime)
+    if problem:
+        return PackageUpdateResult(ok=False, message=problem, steps=steps)
     try:
         active = runtime.read_active()
     except UnusablePointer as exc:

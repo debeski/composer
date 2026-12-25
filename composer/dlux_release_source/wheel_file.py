@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import posixpath
 import re
 import shutil
 import time
 import urllib.error
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from .. import safe_files
+from .. import request_files, safe_files
+from ..volume_files import make_folders, new_file, open_folder
 from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError
 
 MAX_WHEEL_BYTES = 64 * 1024 * 1024
@@ -38,6 +41,8 @@ def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.re
     actual = hashlib.sha256(payload).hexdigest()
     if actual != candidate.sha256:
         raise ReleaseSourceError("The downloaded wheel does not match PyPI's SHA-256 digest.")
+    if destination.is_dir():
+        request_files.refuse(destination, "it is a directory")
     safe_files.atomic_write_bytes(destination, payload)
     return destination
 
@@ -77,30 +82,36 @@ def _free_bytes(path: Path) -> Optional[int]:
         return None
 
 
-def unpack(wheel_path, destination) -> Path:
+def _member_path(member: zipfile.ZipInfo) -> PurePosixPath:
+    return PurePosixPath(posixpath.normpath(member.filename))
+
+
+def unpack(wheel_path, destination, *, parent: Optional[int] = None) -> Path:
     """Extract a wheel's ``dlux`` package into a fresh directory.
 
     Refused, with nothing left behind: a path that escapes the target, a
     top-level entry other than ``dlux/`` and its ``django_lux-*.dist-info/`` (a
     ``sitecustomize.py`` beside the package would run in every app process), an
     archive that unpacks to more than ``MAX_UNPACKED_BYTES``, and one the volume
-    has no room for, with ``UNPACK_SPACE_MARGIN`` to spare.
+    has no room for, with ``UNPACK_SPACE_MARGIN`` to spare. With ``parent``, the
+    descriptor of its folder, ``destination`` is made there, whatever its path leads to.
     """
     destination = Path(destination)
-    if destination.exists():
-        shutil.rmtree(destination)
-    destination.mkdir(parents=True)
-    root = destination.resolve()
+    name = destination if parent is None else destination.name
+    if parent is None:
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    os.mkdir(name, dir_fd=parent)
+    folder = open_folder(name, parent)
     try:
         with zipfile.ZipFile(wheel_path) as archive:
             members = archive.infolist()
             size = 0
             for member in members:
-                target = (root / member.filename).resolve()
-                try:
-                    relative = target.relative_to(root)
-                except ValueError as exc:
-                    raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}") from exc
+                relative = _member_path(member)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}")
                 if not relative.parts or not _allowed_top_level(relative.parts[0]):
                     raise ReleaseSourceError(
                         f"The wheel carries {member.filename!r} outside the dlux package; an "
@@ -112,17 +123,25 @@ def unpack(wheel_path, destination) -> Path:
                     f"The wheel unpacks to {size // (1024 * 1024)} MB, more than the "
                     f"{MAX_UNPACKED_BYTES // (1024 * 1024)} MB a DjangoLux release may take."
                 )
-            free = _free_bytes(root)
+            free = _free_bytes(destination)
             if free is not None and free < size + UNPACK_SPACE_MARGIN:
                 raise ReleaseSourceError(
                     f"The DjangoLux runtime volume has {free // (1024 * 1024)} MB free; unpacking "
                     f"DjangoLux needs {(size + UNPACK_SPACE_MARGIN) // (1024 * 1024)} MB. Free space "
                     "on the volume (old releases/, downloads/), then try again."
                 )
-            archive.extractall(root)
-        if not (root / "dlux").is_dir():
+            for member in members:
+                names = _member_path(member).parts
+                if member.is_dir():
+                    os.close(make_folders(folder, names))
+                else:
+                    with archive.open(member) as data, new_file(folder, names) as unpacked:
+                        shutil.copyfileobj(data, unpacked)
+        if "dlux" not in os.listdir(folder):
             raise ReleaseSourceError("The wheel does not contain a 'dlux' package.")
     except BaseException:
-        shutil.rmtree(destination, ignore_errors=True)
+        shutil.rmtree(name, ignore_errors=True, dir_fd=parent)
         raise
+    finally:
+        os.close(folder)
     return destination

@@ -13,6 +13,7 @@ import json
 import shutil
 import os
 import sys
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -26,6 +27,7 @@ from composer.dlux_package_update import (
     prune_releases,
     rollback_package_update,
 )
+from composer.dlux_package_update.eligibility import release_floor
 from composer.dlux_runtime import activation, DluxRuntime, releases
 
 
@@ -80,15 +82,15 @@ class _Ops:
 def _full_volume(*names):
     """Once the yielded function is called, writing a file with one of these names fails."""
     full = []
-    write = activation._atomic_write
+    write = activation.replace_file
 
-    def write_or_fail(path, text):
-        if full and path.name in names:
+    def write_or_fail(folder, name, data, **kwargs):
+        if full and name in names:
             raise OSError(errno.ENOSPC, "No space left on device")
-        write(path, text)
+        write(folder, name, data, **kwargs)
 
-    with (unittest.mock.patch.object(activation, "_atomic_write", write_or_fail),
-          unittest.mock.patch.object(releases, "_atomic_write", write_or_fail)):
+    with (unittest.mock.patch.object(activation, "replace_file", write_or_fail),
+          unittest.mock.patch.object(releases, "replace_file", write_or_fail)):
         yield lambda: full.append(True)
 
 
@@ -1023,6 +1025,35 @@ class OperationLockTests(_Base):
         result = rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health)
         self.assertTrue(result.ok, result.message)
         self.assertLockFree()
+
+    def test_a_pipe_never_holds_an_operation(self):
+        """At the lock's name, and in place of the manifest of the release being applied."""
+        lock = self.runtime.state_dir / "package-operation.lock"
+        os.mkfifo(lock)
+        unpacked = self.root / "unpacked"
+        (unpacked / "dlux").mkdir(parents=True)
+        os.mkfifo(unpacked / "dlux" / "release-manifest.json")
+        ops, done = _Ops(), []
+        waiting = threading.Thread(daemon=True, target=lambda: done.extend((
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health), release_floor(unpacked))))
+        waiting.start()
+        waiting.join(5)
+        self.assertEqual(len(done), 2, "it waits for ever")
+        self.assertIn("not a regular file", done[0].message)
+        self.assertEqual(done[1], "")
+
+    def test_neither_an_update_nor_a_rollback_goes_on_without_its_releases_folder(self):
+        self.runtime.releases.rename(self.runtime.root / "releases-before")
+        self.runtime.releases.symlink_to(self.runtime.root / "releases-before")
+        generation, ops, backups = self.runtime.read_generation(), _Ops(), []
+        before = lambda: backups.append(1) or (True, "")
+        for result in (
+            self._apply(ops=ops, before_swap=before)[0],
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health, before_swap=before),
+        ):
+            self.assertFalse(result.ok)
+            self.assertIn("Nothing was changed", result.message)
+        self.assertEqual((self.runtime.read_generation(), backups), (generation, []))
 
 
 class QuarantineTests(_Base):

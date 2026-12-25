@@ -223,7 +223,7 @@ def _owned_directory(target: Path) -> Path:
     The parent (``proxy/``) is app-writable, so an app service can swap the
     folder for its own or for a link; that one is moved aside and replaced.
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
+    request_files.volume_folder(target.parent)
     try:
         info = os.lstat(target)
     except FileNotFoundError:

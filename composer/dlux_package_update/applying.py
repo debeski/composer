@@ -8,7 +8,7 @@ from typing import Callable, List, Optional
 
 from .. import dlux_channel, dlux_key_env, dlux_release_source as release_source, safe_files
 from ..dlux_runtime import DluxRuntime, DluxRuntimeError
-from .eligibility import _secrets_key_state, _shadowed_by_image, image_floor_problem, quarantine_message, release_floor
+from .eligibility import _releases_problem, _secrets_key_state, _shadowed_by_image, image_floor_problem, quarantine_message, release_floor
 from .outcome import _exclusive, _noop, _stepper, _why, PackageUpdateResult
 
 # Releases kept on the volume besides the active one, so a rollback target is
@@ -136,6 +136,9 @@ def apply_package_update(
         if refused:
             return refused
 
+    problem = _releases_problem(runtime)
+    if problem:
+        return PackageUpdateResult(ok=False, message=problem, steps=steps)
     try:
         current = runtime.read_active()
     except DluxRuntimeError as exc:

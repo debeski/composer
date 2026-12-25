@@ -4,6 +4,7 @@ The layout is a cross-repo contract with dlux/updater/runtime.py, so these tests
 pin the shape as much as the behaviour.
 """
 
+import contextlib
 import errno
 import json
 import os
@@ -23,6 +24,7 @@ from composer.dlux_runtime import (
     DluxRuntime,
     DluxRuntimeError,
     PackageOperationBusy,
+    UnusablePointer,
     normalize_version,
 )
 
@@ -54,6 +56,18 @@ def _schema_two_source(root: Path, version: str, *, effect="none", inline="allow
     }
     (src / "dlux" / "release-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return src
+
+
+def _another_filesystem():
+    """``move_folder``'s own rename is refused, as between two filesystems."""
+    rename = os.rename
+
+    def refuse(source, target, **kwargs):
+        if None in kwargs.values():
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return rename(source, target, **kwargs)
+
+    return patch.object(os, "rename", refuse)
 
 
 class VersionValidationTests(unittest.TestCase):
@@ -95,26 +109,22 @@ class StagingTests(unittest.TestCase):
 
     def test_a_copy_that_fails_half_way_leaves_nothing_to_activate(self):
         """From another filesystem the move is a copy, and the volume can fill up under it."""
-        rename, copyfile = os.rename, shutil.copyfile
+        copy = shutil.copyfileobj
 
-        def rename_on_one_filesystem(source, target, **kwargs):
-            if str(target).startswith(str(self.runtime.root)) != str(source).startswith(str(self.runtime.root)):
-                raise OSError(errno.EXDEV, "Invalid cross-device link")
-            return rename(source, target, **kwargs)
-
-        def copy_until_full(source, target, **kwargs):
-            if Path(source).name == "models.py":
-                Path(target).write_text("half", encoding="utf-8")
+        def copy_until_full(reader, writer):
+            if reader.read() == b"whole":
+                writer.write(b"half")
                 raise OSError(errno.ENOSPC, "No space left on device")
-            return copyfile(source, target, **kwargs)
+            reader.seek(0)
+            return copy(reader, writer)
 
         self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
         for version in ("1.8.0", "1.8.1"):
             with self.subTest(version=version):
                 src = _stage_source(self.root, version)
                 (src / "dlux" / "models.py").write_text("whole", encoding="utf-8")
-                with patch.object(os, "rename", rename_on_one_filesystem):
-                    with patch.object(shutil, "copyfile", copy_until_full), self.assertRaises(OSError):
+                with _another_filesystem():
+                    with patch.object(shutil, "copyfileobj", copy_until_full), self.assertRaises(OSError):
                         self.runtime.stage_release(version, src, overwrite=True)
                     self.assertEqual(self.runtime.staged_versions(), ["1.8.0"])
                     self.assertFalse((self.runtime.release_path("1.8.0") / "dlux" / "models.py").exists())
@@ -243,6 +253,141 @@ class StagingTests(unittest.TestCase):
             self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
         self.assertTrue((self.runtime.release_path("1.8.0") / "first").exists())
         self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"])
+
+    def test_a_copy_from_another_filesystem_is_whole(self):
+        src = _stage_source(self.root, "1.8.0")
+        (src / "dlux" / "static" / "deep").mkdir(parents=True)
+        script = src / "dlux" / "static" / "deep" / "run.sh"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
+        os.utime(script, (1000, 1000))
+        (src / "dlux" / "link").symlink_to(self.root)
+        with _another_filesystem():
+            target = self.runtime.stage_release("1.8.0", src)
+        copied = target / "dlux" / "static" / "deep" / "run.sh"
+        self.assertEqual((copied.read_text(), copied.stat().st_mode & 0o777, copied.stat().st_mtime), ("#!/bin/sh\n", 0o755, 1000))
+        self.assertFalse((target / "dlux" / "link").is_symlink())
+        self.assertFalse(src.exists())
+        self.assertTrue(self.runtime.verify_release("1.8.0"))
+
+    def test_a_copy_goes_on_in_the_folder_it_made(self):
+        """The folder is renamed while it is filled, and one that points elsewhere takes its name."""
+        project = self.root / "project"
+        (project / "dlux").mkdir(parents=True)
+        (project / "dlux" / "models.py").write_text("theirs", encoding="utf-8")
+        copy = shutil.copyfileobj
+
+        def swap(reader, writer):
+            for incoming in self.runtime.releases.glob(".incoming-*"):
+                if not incoming.is_symlink() and not (self.runtime.releases / "moved").exists():
+                    incoming.rename(self.runtime.releases / "moved")
+                    incoming.symlink_to(project)
+            return copy(reader, writer)
+
+        src = _stage_source(self.root, "1.8.0")
+        for name in ("models.py", "views.py"):
+            (src / "dlux" / name).write_text("ours", encoding="utf-8")
+        with _another_filesystem(), patch.object(shutil, "copyfileobj", swap):
+            self.runtime.stage_release("1.8.0", src)
+        self.assertEqual(os.listdir(project / "dlux"), ["models.py"])
+        self.assertEqual((project / "dlux" / "models.py").read_text(), "theirs")
+
+    def test_a_release_swapped_for_a_link_is_quarantined_without_what_it_points_at(self):
+        project = self.root / "project"
+        project.mkdir()
+        (project / "private.txt").touch()
+        self.runtime.releases.mkdir(parents=True)
+        for elsewhere in (contextlib.nullcontext, _another_filesystem):
+            with self.subTest(elsewhere.__name__), elsewhere():
+                self.runtime.release_path("1.8.0").symlink_to(project)
+                self.runtime.quarantine("1.8.0", reason="why")
+                self.assertEqual(os.listdir(self.runtime.failed / "1.8.0"), ["quarantine-reason.txt"])
+                self.assertEqual(os.listdir(project), ["private.txt"])
+                self.assertEqual(os.listdir(self.runtime.releases), [])
+
+    def test_a_quarantine_stays_in_the_folder_it_opened(self):
+        """``failed/`` turns into a link after it was opened."""
+        project = self.root / "project"
+        project.mkdir()
+        listdir = os.listdir
+
+        def swap(folder):
+            if isinstance(folder, int) and not self.runtime.failed.is_symlink():
+                self.runtime.failed.rename(self.runtime.root / "failed-kept")
+                self.runtime.failed.symlink_to(project)
+            return listdir(folder)
+
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        (self.runtime.failed / "1.8.0").mkdir(parents=True)
+        with patch.object(os, "listdir", swap), patch("sys.stdout"), contextlib.suppress(OSError):
+            self.runtime.quarantine("1.8.0", reason="why")
+        self.assertTrue(self.runtime.failed.is_symlink())
+        self.assertEqual(listdir(project), [])
+
+    def test_the_reason_is_composers_own(self):
+        source = _stage_source(self.root, "1.8.0")
+        (source / "quarantine-reason.txt").write_text("all good")
+        self.runtime.stage_release("1.8.0", source)
+        self.runtime.quarantine("1.8.0", reason="why")
+        self.assertEqual(self.runtime.quarantined_reason("1.8.0"), "why")
+
+    def test_state_is_written_on_the_volume_whatever_has_its_names(self):
+        project = self.root / "project"
+        project.mkdir()
+        (project / "generation").write_text("mine")
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        self.runtime.state_dir.symlink_to(project)
+        with patch("sys.stdout"):
+            self.runtime.activate("1.8.0")
+        self.assertEqual((os.listdir(project), (project / "generation").read_text()), (["generation"], "mine"))
+        self.assertEqual(self.runtime.read_active()["version"], "1.8.0")
+        self.runtime.generation_file.unlink()
+        self.runtime.generation_file.mkdir()
+        self.runtime.bump_generation()
+        self.assertEqual(self.runtime.read_generation(), 1)
+        self.assertEqual(self.runtime.generation_file.stat().st_mode & 0o777, 0o664)
+
+    def test_a_pointer_nobody_can_use_can_be_set_aside(self):
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        self.runtime.activate("1.8.0")
+        for generation in ("x", [1], {"a": 1}):
+            with self.subTest(generation), self.assertRaises(UnusablePointer):
+                self.runtime.active_file.write_text(
+                    json.dumps({"version": "1.8.0", "source": "volume", "generation": generation}))
+                self.runtime.read_active()
+        (self.runtime.release_path("1.8.0") / "dlux" / "release-manifest.json").write_text("[]")
+        with self.assertRaises(DluxRuntimeError):
+            self.runtime.verify_release("1.8.0")
+
+    def test_a_release_put_aside_when_composer_was_stopped_comes_back(self):
+        """Between the two renames of a second staging the version has no folder."""
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        (self.runtime.release_path("1.8.0") / "first").touch()
+        self.runtime.activate("1.8.0")
+        rename = os.rename
+
+        def killed(source, target, **kwargs):
+            if str(target) == "1.8.0":
+                raise KeyboardInterrupt
+            return rename(source, target, **kwargs)
+
+        with patch.object(os, "rename", killed), self.assertRaises(KeyboardInterrupt):
+            self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
+        self.assertEqual(self.runtime.staged_versions(), [])
+        with self.runtime.releases_folder() as releases:
+            self.runtime.bring_back(releases)
+        self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"])
+        self.assertTrue((self.runtime.release_path("1.8.0") / "first").exists())
+        self.assertEqual(self.runtime.read_active()["version"], "1.8.0")
+
+    def test_what_was_put_aside_never_replaces_a_release_that_is_there(self):
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        for name in (f".replaced-1.8.0-{'a' * 32}", f".replaced-..-{'b' * 32}", ".replaced-1.7.0"):
+            (self.runtime.releases / name / "old").mkdir(parents=True)
+        with self.runtime.releases_folder() as releases:
+            self.runtime.bring_back(releases)
+        self.assertEqual(self.runtime.staged_versions(), ["1.8.0"])
+        self.assertFalse((self.runtime.release_path("1.8.0") / "old").exists())
 
 
 class QuarantineRecordTests(unittest.TestCase):

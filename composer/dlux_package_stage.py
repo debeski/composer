@@ -23,6 +23,7 @@ from pathlib import Path
 from . import dlux_channel, request_files
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
+from .volume_files import opened_folder
 
 # Wheels kept in downloads/ besides the one just staged. One spare is enough to
 # make a repeat request cheap without the volume growing for ever.
@@ -47,7 +48,7 @@ def prune_downloads(runtime: DluxRuntime, keep_filename: str, keep=DEFAULT_KEEP_
         return []
     wheels = sorted(
         (item for item in runtime.downloads.glob("*.whl") if item.name != keep_filename),
-        key=lambda item: item.stat().st_mtime,
+        key=lambda item: item.lstat().st_mtime,
         reverse=True,
     )
     removed = []
@@ -159,5 +160,8 @@ class StagedRelease:
         # assess() re-reads the manifest *inside* the wheel: it fails unless the
         # release names this version and declares itself inline-safe.
         release_source.assess(candidate, self.wheel)
-        folder = Path(workdir) / "unpacked" if workdir else self.runtime.new_staging_folder()
-        return candidate, release_source.unpack(self.wheel, folder)
+        if workdir:
+            return candidate, release_source.unpack(self.wheel, Path(workdir) / "unpacked")
+        folder = self.runtime.new_staging_folder()
+        with opened_folder(folder.parent) as staging:
+            return candidate, release_source.unpack(self.wheel, folder, parent=staging)

@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from .. import request_files
 from ..agent_protocol import ProtocolError, redact_text, validate_command
 from ..agent_store import AgentStore
 from ..app_permissions import share_runtime_dirs, SHARED_UMASK
@@ -60,8 +61,8 @@ class AgentLoopMixin:
         )
         self.bridge_requests = self.bridge_dir / "requests"
         self.bridge_results = self.bridge_dir / "results"
-        self.bridge_requests.mkdir(parents=True, exist_ok=True)
-        self.bridge_results.mkdir(parents=True, exist_ok=True)
+        for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
+            request_files.volume_folder(folder)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )

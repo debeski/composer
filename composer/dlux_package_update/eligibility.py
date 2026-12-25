@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict
 
 from .. import dlux_key_env, safe_files
-from ..dlux_runtime import DluxRuntime, version_sort_key
+from ..dlux_runtime import DluxRuntime, DluxRuntimeError, version_sort_key
 from ..failure_hints import one_line
 from ..versions import try_parse
 from .outcome import PackageUpdateResult
@@ -16,7 +16,7 @@ from .outcome import PackageUpdateResult
 def release_floor(unpacked) -> str:
     """``requires.baked_image`` of an unpacked release, or ''."""
     try:
-        manifest = json.loads((Path(unpacked) / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(safe_files.read_bounded(Path(unpacked) / "dlux" / "release-manifest.json"))
     except (OSError, ValueError, TypeError, RecursionError):
         return ""
     return manifest_floor(manifest)
@@ -123,6 +123,16 @@ def quarantine_message(runtime: DluxRuntime, version, *, refused=False) -> str:
         f"deployment ({reason}).{refusal} To try it again, run "
         f"'./start.sh dlux update --version {version} --retry-quarantined'."
     )
+
+
+def _releases_problem(runtime: DluxRuntime) -> str:
+    """Why ``releases/`` cannot be used, or ''; what it holds decides both an update and a rollback."""
+    try:
+        with runtime.releases_folder() as releases:
+            runtime.bring_back(releases)
+            return ""
+    except (DluxRuntimeError, OSError) as exc:
+        return f"{exc}. Nothing was changed: move it away on the volume, then try again."
 
 
 def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:

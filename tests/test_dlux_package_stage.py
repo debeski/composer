@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer import executor_ops, executor_protocol as proto
 from composer.agent_protocol import ProtocolError
-from composer.dlux_package_stage import StagedRelease, StagingError, stage_release
+from composer.dlux_package_stage import StagedRelease, StagingError, prune_downloads, stage_release
 from composer.dlux_release_source import ReleaseSourceError
 from composer.dlux_runtime import DluxRuntime
 
@@ -273,6 +273,37 @@ class PackageOpHandlerTests(unittest.TestCase):
         self.assertEqual(argv[1:4], ["-m", "composer", "dlux"])
         self.assertEqual(argv[4], "rollback")
         self.assertNotIn("--staged-wheel", argv)
+
+
+class PruneDownloadsTests(unittest.TestCase):
+    def test_a_link_to_nowhere_does_not_stop_it(self):
+        with TemporaryDirectory() as tmp:
+            runtime = DluxRuntime(tmp)
+            runtime.downloads.mkdir()
+            (runtime.downloads / "lost.whl").symlink_to("nowhere")
+            (runtime.downloads / "new.whl").touch()
+            self.assertEqual(prune_downloads(runtime, "new.whl", keep=0), ["lost.whl"])
+
+    def test_a_wheel_is_unpacked_below_the_folder_that_was_opened(self):
+        """``staging/`` turns into a link before the first file is written."""
+        from composer.dlux_release_source import unpack
+        from composer.volume_files import opened_folder
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wheel = root / "release.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dlux/release-manifest.json", "{}")
+            runtime = DluxRuntime(root / "volume")
+            folder = runtime.new_staging_folder()
+            (root / "project").mkdir()
+            with opened_folder(folder.parent) as staging:
+                runtime.staging.rename(root / "volume" / "kept")
+                runtime.staging.symlink_to(root / "project")
+                unpack(wheel, folder, parent=staging)
+            self.assertEqual(os.listdir(root / "project"), [])
+            self.assertTrue((root / "volume" / "kept" / folder.name / "dlux" / "release-manifest.json").is_file())
+
 
 
 if __name__ == "__main__":
