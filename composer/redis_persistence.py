@@ -128,6 +128,14 @@ def _keep_writing(tokens: Sequence[str]) -> List[str]:
     return tokens[:end] + list(KEEP_WRITING) + tokens[end:]
 
 
+def _without_keep_writing(tokens: Sequence[str]) -> List[str]:
+    tokens = list(tokens)
+    for index in range(len(tokens) - 1):
+        if tuple(tokens[index:index + 2]) == KEEP_WRITING:
+            return tokens[:index] + tokens[index + 2:]
+    return tokens
+
+
 def rdb_tokens(tokens: Sequence[str]) -> List[str]:
     """``tokens`` with the append-only file off and a snapshot every minute, every other flag kept."""
     result: List[str] = []
@@ -222,14 +230,28 @@ def _strip_comment(text: str) -> str:
     return text[: match.start()].rstrip() if match else text.rstrip()
 
 
+def _folded(lines: Sequence[str]) -> str:
+    """A plain string written over one or more lines, as YAML folds it into one."""
+    parts: List[str] = []
+    ended = False
+    for line in lines:
+        text = _strip_comment(line)
+        if ended and text:
+            raise ValueError("a comment inside it")
+        ended = ended or text != line
+        parts.append(text)
+    return " ".join(part for part in parts if part)
+
+
 def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
     """The ``command:`` value of a Compose service, without a YAML library.
 
     ``body`` starts with the ``command:`` line. Compose files write it as a flow
     list (``["redis-server", "--appendonly", "yes"]``, on one or more lines), a
-    block list (``- redis-server`` items) or a plain or quoted string; anything
-    else (block scalars, anchors, nested values) raises ``ValueError``. Every
-    item comes back as a string, as YAML's base loader reads it.
+    block list (``- redis-server`` items), a plain string (on one or more
+    lines) or a quoted one; anything else (block scalars, anchors, nested values)
+    raises ``ValueError``. Every item comes back as a string, as YAML's base loader
+    reads it.
     """
     after_key = body[0].split("command:", 1)[1].strip()
     if after_key.startswith(("|", ">", "&", "*", "!")):
@@ -255,8 +277,9 @@ def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
             elif not text.startswith("]"):
                 raise ValueError("a flow list without its closing ']'")
     if after_key and not after_key.startswith("#"):
-        stripped = after_key if after_key.startswith(("'", '"')) else _strip_comment(after_key)
-        value, rest = _scalar(stripped)
+        if not after_key.startswith(("'", '"')):
+            return _folded([after_key] + [line.strip() for line in body[1:]])
+        value, rest = _scalar(after_key)
         if rest.strip() and not rest.strip().startswith("#"):
             raise ValueError("text after the quoted command")
         return value
@@ -359,6 +382,12 @@ def _has_aof(text: str) -> bool:
     return classify(parse_command(lines[next(i for i, line in enumerate(lines) if _KEY.match(line)):])) == AOF
 
 
+def _redis_command(model: Mapping[str, Any]) -> List[str]:
+    services = model.get("services") if isinstance(model.get("services"), dict) else {}
+    redis = services.get(SERVICE) if isinstance(services.get(SERVICE), dict) else {}
+    return command_tokens(redis.get("command")) or []
+
+
 def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
     """What ``migrate`` would change, as unified diffs. Writes nothing."""
     project_root = Path(project_dir).resolve()
@@ -405,19 +434,23 @@ def migrate(
             command_runner, project_root, [staged.get(path, path) for path in sources],
             environment, "The Compose configuration with the new redis command",
         )
-        compose_edit.compare(
-            _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
-            model, lambda change: change[0][:3] == ("services", SERVICE, "command"),
-        )
+        before = _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is")
+        compose_edit.compare(before, model, lambda change: change[0][:3] == ("services", SERVICE, "command"))
     finally:
         for candidate in staged.values():
             if candidate.exists():
                 candidate.unlink()
-    services = model.get("services") if isinstance(model.get("services"), dict) else {}
-    redis = services.get(SERVICE) if isinstance(services.get(SERVICE), dict) else {}
-    if classify(redis.get("command")) == AOF:
+    old, new = _redis_command(before), _redis_command(model)
+    if classify(new) == AOF:
         raise RedisPersistenceError(
             "Another Compose file still turns redis's append-only file on; change its command there by hand."
+        )
+    # Unchanged is fine: another Compose file sets the command that runs. So is KEEP_WRITING
+    # beside a --save that a variable leaves empty.
+    if _without_keep_writing(new) not in (_without_keep_writing(old), _without_keep_writing(rdb_tokens(old))):
+        raise RedisPersistenceError(
+            "The new redis command would not keep its other flags as they are (a variable that holds several words, "
+            "for example); change it by hand."
         )
     archive = _archive_root(project_root)
     result["backup_root"] = str(archive)
