@@ -6,6 +6,8 @@ deployment must end up back on the previous one, with the bad release out of
 reach — and when even that fails, it must say so loudly instead of pretending.
 """
 
+import contextlib
+import io
 import json
 import shutil
 import os
@@ -702,18 +704,76 @@ class MigrationApplierRestartTests(unittest.TestCase):
         self.assertIn("not activated", detail)
         self.assertEqual(calls, [])
 
+    def _run_command(self, action, config, *, target="1.8.0"):
+        """`dlux update` or `dlux rollback` on a volume with 1.7.1 below the active 1.7.2."""
+        from composer import dlux_package_cli, dlux_release_source
+
+        with TemporaryDirectory() as tmp:
+            runtime = DluxRuntime(Path(tmp) / "dlux-runtime")
+            source = _FakeSource(Path(tmp))
+            for version in ("1.7.1", "1.7.2"):
+                runtime.stage_release(version, source.obtain(version)[1])
+                runtime.activate(version)
+            generation = runtime.read_generation()
+            args = dlux_package_cli.parse_dlux_update_args(
+                ["--runtime-root", str(runtime.root), "--backup", "skip"], action=action)
+            launcher = self._launcher(config, calls := [])
+            with (
+                unittest.mock.patch("composer.launcher.DockerComposeLauncher", return_value=launcher),
+                unittest.mock.patch.object(dlux_package_cli, "_baked_version_probe", return_value=lambda: ""),
+                unittest.mock.patch.object(dlux_release_source, "obtain",
+                                           side_effect=lambda *_a, **_k: source.obtain(target)),
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said,
+            ):
+                code = dlux_package_cli.run_dlux_update(args, [])
+            untouched = (runtime.read_generation() == generation and calls == []
+                         and not runtime.quarantined_versions())
+            return code, untouched, said.getvalue()
+
+    def test_missing_secrets_are_noticed_before_the_swap(self):
+        self.secrets, self.secrets_error = False, ".secrets/.env is missing variables."
+        applier = {"services": {"web": {}, "worker": {"pre_start": [{"command": "python manage.py migrator"}]}}}
+        for action in ("update", "rollback"):
+            with self.subTest(action=action):
+                code, untouched, said = self._run_command(action, applier)
+                self.assertEqual(code, 1, said)
+                self.assertTrue(untouched)
+                self.assertIn("Nothing was changed", said)
+                self.assertIn(self.secrets_error, said)
+
+    def test_missing_secrets_do_not_stop_a_run_that_recreates_nothing(self):
+        self.secrets = False
+        for action in ("update", "rollback"):
+            with self.subTest(action=action):
+                self.assertEqual(self._run_command(action, {"services": {"web": {}}})[:2], (0, False))
+        applier = {"services": {"web": {}, "worker": {"pre_start": [{"command": "python manage.py migrator"}]}}}
+        self.assertEqual(self._run_command("update", applier, target="1.7.2")[:2], (0, True), "already active")
+
+    def test_missing_secrets_that_make_the_compose_files_unreadable_are_noticed_too(self):
+        # `${VAR:?}`: the services cannot be read, and `docker compose -f … restart` fails too, also with a project name.
+        self.secrets, self.secrets_error = False, ".secrets/.env is missing variables."
+        with TemporaryDirectory() as project, contextlib.chdir(project), \
+                unittest.mock.patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "shop"}):
+            for action in ("update", "rollback"):
+                with self.subTest(action=action):
+                    code, untouched, said = self._run_command(action, None)
+                    self.assertEqual(code, 1, said)
+                    self.assertTrue(untouched)
+                    self.assertIn("Nothing was changed: the Compose files cannot be read", said)
+                    self.assertIn(self.secrets_error, said)
+
     def test_an_applier_outside_the_restart_set_is_left_alone(self):
         config = {"services": {"migrator-only": {"pre_start": [{"command": "python manage.py migrate"}]}}}
         calls = self._restart(config)
         self.assertEqual(calls[0], ("recreate", []))
 
-    def _restart_defaults(self, config):
+    def _restart_defaults(self, config, launcher=None, calls=None):
         from composer import dlux_package_cli
 
         services, explicit = dlux_package_cli._restart_services(_RestartArgs())
         self.assertFalse(explicit)
-        calls = []
-        launcher = self._launcher(config, calls)
+        if launcher is None:
+            launcher = self._launcher(config, calls := [])
         with unittest.mock.patch("composer.launcher.DockerComposeLauncher", return_value=launcher):
             restart, _health = dlux_package_cli._build_operations(
                 _RestartArgs(), services, only_defined=not explicit)
@@ -743,6 +803,19 @@ class MigrationApplierRestartTests(unittest.TestCase):
             "celery": {"pre_start": [{"command": "python manage.py migrator"}]}, "web": {},
         }}
         self.assertEqual(self._restart_defaults(config), [("recreate", ["celery"]), ("restart", ["web"])])
+
+    def test_a_compose_file_that_requires_a_secret_is_read_with_the_secrets(self):
+        """`${VAR:?}` makes `docker compose config` fail until the secrets are loaded."""
+        config = {"services": {
+            "worker": {"pre_start": [{"command": "python manage.py migrator"}]}, "web": {},
+        }}
+        launcher = self._launcher(config, calls := [])
+        loaded = []
+        launcher.resolve_secrets = lambda: (loaded.append(True) or (True, ""))
+        launcher.compose_config_json = lambda: config if loaded else None
+        self.assertEqual(
+            self._restart_defaults(config, launcher, calls), [("recreate", ["worker"]), ("restart", ["web"])]
+        )
 
     def test_an_operator_list_is_used_as_given(self):
         from composer import dlux_package_cli

@@ -414,6 +414,12 @@ def _build_operations(args, services, *, only_defined=False):
     launcher.compose_file = args.file
     launcher.dev_mode = args.dev
     launcher.resolve_active_compose_files()
+    # A recreated container is built from the interpolated compose config, so it
+    # needs the deployment's secrets — a restart reuses the existing container
+    # and never did. Without them the new container would come up on compose
+    # defaults and a placeholder SECRET_KEY; refuse instead (see restart()).
+    secrets_ok, secrets_error = launcher.resolve_secrets()
+    # They come before the config: `${VAR:?}` makes it unreadable without them.
     config = launcher.compose_config_json() or {}
     defined = config.get("services") if isinstance(config, dict) else None
     if not isinstance(defined, dict):
@@ -426,11 +432,6 @@ def _build_operations(args, services, *, only_defined=False):
     launcher.restart_mode = True
     launcher.restart_service = None
     launcher.restart_services = list(services)
-    # A recreated container is built from the interpolated compose config, so it
-    # needs the deployment's secrets — a restart reuses the existing container
-    # and never did. Without them the new container would come up on compose
-    # defaults and a placeholder SECRET_KEY; refuse instead (see restart()).
-    secrets_ok, secrets_error = launcher.resolve_secrets()
 
     def restart():
         # The service whose pre_start applies migrations must be RECREATED, not
@@ -466,6 +467,29 @@ def _build_operations(args, services, *, only_defined=False):
         return launcher.monitor_health()
 
     return restart, health_check
+
+
+def _restart_problem(args, services):
+    """``() -> str``: why the restart after the swap could not work, or ''.
+
+    A service that applies migrations is recreated, which needs the secrets, and
+    Compose files that cannot be read do not say which service that is. Noticed
+    after the swap, a release with nothing wrong would be rolled back and quarantined.
+    """
+
+    def problem():
+        launcher = _launcher_for(args)
+        secrets_ok, secrets_error = launcher.resolve_secrets()
+        if secrets_ok:
+            return ""
+        appliers = [name for name in launcher.migration_applier_services() if name in services]
+        if appliers:
+            return f"{', '.join(appliers)} cannot be recreated without the deployment's secrets: {secrets_error}"
+        if launcher.compose_config_json() is None:
+            return f"the Compose files cannot be read without the deployment's secrets: {secrets_error}"
+        return ""
+
+    return problem
 
 
 def _staged_source(args, runtime):
@@ -740,18 +764,21 @@ def run_dlux_update(args, argv=None) -> int:
             report.note(message)
 
     before_swap = _pre_update_backup(args)
+    restart_problem = _restart_problem(args, services)
 
     try:
         if args.mode == "rollback":
             result = rollback_package_update(
                 runtime, restart=restart, health_check=health_check, progress=progress,
-                before_swap=before_swap, baked_version=_baked_version_probe(args),
+                before_swap=before_swap, restart_problem=restart_problem,
+                baked_version=_baked_version_probe(args),
                 target_version=args.version, force=args.force, on_step=report.step,
             )
         else:
             result = apply_package_update(
                 runtime, restart=restart, health_check=health_check,
                 target_version=args.version, progress=progress, before_swap=before_swap,
+                restart_problem=restart_problem,
                 retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
                 on_step=report.step,
                 **({"source": staged} if staged else {}),
