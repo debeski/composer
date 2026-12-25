@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from .agent_protocol import redact_text
+from .failure_hints import public_line
 from . import registry_login, request_files, safe_files, update_policy
 from .registry import (
     DEFAULT_VERSION_LABEL,
@@ -483,8 +484,8 @@ def _publish_terminal_failure(
     error: str = "",
     operation_id: str = "",
     since: Optional[float] = None,
-) -> bool:
-    """Guarantee a terminal deploy status after a failed child process.
+) -> str:
+    """Guarantee a terminal deploy status after a failed child process; returns the reason it gives.
 
     The record describes this request only. What the file already says is kept
     when it is about this request (a detailed error the child published, the
@@ -504,7 +505,7 @@ def _publish_terminal_failure(
         current = {}
 
     detail = str(error or "").strip()
-    if not detail and current.get("status") == "failed":
+    if not detail and current.get("status") in ("failed", "rolled_back"):
         detail = str(current.get("error") or "").strip()
     if not detail:
         detail = f"Composer update process exited with status {exit_code}."
@@ -521,9 +522,9 @@ def _publish_terminal_failure(
         payload["operation_id"] = operation_id
     try:
         safe_files.atomic_write_json(target, payload, sort_keys=False)
-        return True
     except OSError:
-        return False
+        pass
+    return detail
 
 
 def _append_terminal_failure(log_file: Optional[str], error: str):
@@ -829,11 +830,12 @@ class WatchRuntime:
             if launch_error:
                 print(f"✖ {redact_text(launch_error)}", flush=True)
             if self.args.status_file:
-                _publish_terminal_failure(
+                fallback = _publish_terminal_failure(
                     self.args.status_file, token, exit_code,
-                    error=launch_error, operation_id=operation_id, since=started,
+                    error=public_line(launch_error), operation_id=operation_id, since=started,
                 )
-            _append_terminal_failure(self.log_file, fallback)
+            # Like the status file, this log is served to anyone.
+            _append_terminal_failure(self.log_file, public_line(fallback))
         self.seen_package_tokens.add(token)
         _write_ack(self.package_ack, token, exit_code, operation_id=operation_id,
                    recent=self.seen_package_tokens)

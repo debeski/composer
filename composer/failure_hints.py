@@ -22,9 +22,16 @@ _HOOK = re.compile(r'service "([^"]+)" (pre_start|post_start)\[\d+\] exited with
 _RETAINED = re.compile(r"\s*\(hook container \S+ retained for inspection\)\s*$")
 #: The headings of ``manage.py check`` that stop a command, and one finding under them.
 _CHECK_HEADING = re.compile(r"^(CRITICALS|ERRORS):$")
-_CHECK_FINDING = re.compile(r"^(\S+): \(([\w.]+)\) (.+)$")
-#: Where the logs begin that ``collect_service_diagnostics`` adds to a failure.
-_LOGS_SECTION = re.compile(r"^(\S+) logs:$")
+_CHECK_FINDING = re.compile(r"^(.+?): (?:\(([\w.]+)\) )?(.+)$")
+#: Where the list of refusals ends: what follows are warnings, never the reason.
+_CHECK_END = re.compile(r"^([A-Z]+S:$|System check identified )")
+_CHECK_FAILED = re.compile(r"SystemCheckError: System check identified some issues:$")
+#: The container Compose keeps of a failed start-up step.
+_KEPT_CONTAINER = re.compile(r"\(hook container ([0-9a-f]{6,64}) retained for inspection\)")
+#: In a database's own words, quoted parts are names, addresses and values of rows.
+_DATABASE_ERROR = re.compile(r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b")
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'|(?<=\)=)\([^)]*\)")
+_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
 #: ``SubprocessRunner``'s own word on a command it ended.
 _TIMED_OUT = re.compile(r"^Command timed out after ")
@@ -49,7 +56,7 @@ _CAUSES = (
         lambda m, svc: "its command or entrypoint does not exist in the image.",
     ),
     (
-        re.compile(r"address already in use", re.I),
+        re.compile(r"address already in use|Connection in use: ", re.I),
         lambda m, svc: "a port it listens on is already taken by another process or container.",
     ),
     (
@@ -66,6 +73,14 @@ _CAUSES = (
             "the database schema does not match this code: migrations have not run, or the "
             "image is older than the database."
         ),
+    ),
+    (
+        re.compile(r"\bout of memory\b|^MemoryError|Cannot allocate memory", re.I | re.M),
+        lambda m, svc: "it ran out of memory.",
+    ),
+    (
+        re.compile(r"No space left on device", re.I),
+        lambda m, svc: "the disk is full.",
     ),
     (
         re.compile(r"ImproperlyConfigured|SECRET_KEY", re.I),
@@ -123,10 +138,12 @@ def _check_error(lines: List[str]) -> Tuple[int, str]:
         if not _CHECK_HEADING.match(lines[index]):
             continue
         for line in lines[index + 1:]:
+            if _CHECK_END.match(line):
+                break
             found = _CHECK_FINDING.match(line)
-            if found:
-                where = "" if found.group(1) == "?" else f"{found.group(1)}: "
-                return index, f"{found.group(2)}: {where}{found.group(3)}"
+            if found and found.group(1) != "HINT":
+                where = "" if found.group(1) == "?" else found.group(1)
+                return index, ": ".join(part for part in (found.group(2), where, found.group(3)) if part)
     return -1, ""
 
 
@@ -135,7 +152,7 @@ def error_line(text: str) -> str:
     lines = [_clean(line) for line in (text or "").splitlines()]
     index, check = _check_error(lines)
     for later in reversed(range(index + 1, len(lines))):
-        if _EXCEPTION.match(lines[later]):
+        if _EXCEPTION.match(lines[later]) and not _CHECK_FAILED.search(lines[later]):
             return lines[later]
     return check
 
@@ -167,30 +184,90 @@ def hook_failures(text: str) -> List[str]:
     return found
 
 
-def start_reason(text: str) -> str:
-    """One line on why Compose could not start the services, from its whole output, or "".
+def kept_container(text: str) -> str:
+    """The container Compose kept of the last failed start-up step, or ""."""
+    return (_KEPT_CONTAINER.findall(text or "") or [""])[-1]
 
-    Compose prints a failed hook's output behind the hook's line, so the reason
-    is read there; without a failed hook it is Compose's own last word.
+
+def with_step_log(text: str, log: str) -> str:
+    """``text`` ending with the failed step's own log in place of the few lines Compose quotes of it.
+
+    Compose quotes the last ten lines. A refused system check names its error
+    first and its warnings after it, so the reason is what gets cut off.
+    """
+    found = _last_hook(text)
+    if found is None or not (log or "").strip():
+        return text
+    match = found[0]
+    return f'{text}\nservice "{match.group(1)}" {match.group(2)}[0] exited with code {match.group(3)}:\n{log}'
+
+
+def service_reason(service: str, log: str, exit_code: Optional[str] = None) -> str:
+    """Why ``service`` failed, from its own ``log``: its error, a known cause, else its last word."""
+    said = error_line(log)
+    if not said:
+        said = likely_cause(service, log, exit_code).removeprefix("Likely cause: ") or meaningful_line(log)
+    return said
+
+
+def public_line(text: str) -> str:
+    """``text`` for a file anyone may read: no addresses, and no names or values from the database."""
+    said = _ADDRESS.sub("[address]", text or "")
+    return _QUOTED.sub("[…]", said) if _DATABASE_ERROR.search(said) else said
+
+
+def _last_hook(text: str):
+    """``(match, output lines)`` of the last failed hook in ``text``, or None.
+
+    Compose prints a failed hook's output behind and below the hook's own line.
     """
     lines = (text or "").splitlines()
     for index in reversed(range(len(lines))):
         match = _HOOK.search(_clean(lines[index]))
         if match:
-            service, hook, code, first = match.groups()
-            said = meaningful_line("\n".join([first or "", *lines[index + 1:]]))
-            return f"{service}{_DID_NOT_START}: " + (said or f"its {hook} step ended with exit code {code}")
+            return match, [_RETAINED.sub("", line) for line in [match.group(4) or "", *lines[index + 1:]]]
+    return None
+
+
+def hook_output(text: str, limit: int = 60) -> str:
+    """What the failed start-up step said, at most its last ``limit`` lines, or ""."""
+    found = _last_hook(text)
+    if found is None:
+        return ""
+    match, output = found
+    said = "\n".join([line for line in output if line.strip()][-limit:])
+    return f"{match.group(1)}, {match.group(2)} step, exit code {match.group(3)}:\n{said}".rstrip()
+
+
+def start_reason(text: str) -> str:
+    """One line on why Compose could not start the services, from its whole output, or "".
+
+    A failed hook's reason is read from its output; without one it is Compose's
+    own last word.
+    """
+    found = _last_hook(text)
+    if found is not None:
+        match, output = found
+        service, step, code = match.group(1), match.group(2), match.group(3)
+        said, last = error_line("\n".join(output)), meaningful_line("\n".join(output))
+        if not said:
+            # Its last line may only say how far it came.
+            killed = code == "137"
+            said = f"its {step} step " + (
+                "was killed (exit code 137), usually for running out of memory" if killed else f"ended with exit code {code}")
+            if last:
+                said += f", after: {last}"
+        return f"{service}{_DID_NOT_START}: {said}"
+    lines = (text or "").splitlines()
     if lines and _TIMED_OUT.match(lines[-1].strip()):
         return lines[-1].strip()
     return meaningful_line(text)
 
 
 def failure_reason(detail: str) -> str:
-    """The one line of a failure's ``detail`` that belongs on a card or in a record.
+    """The one line of a failure's ``detail`` that belongs on a card or in a record: its first.
 
-    A failed start carries its reason on the first line (``failure_detail``). A
-    failed health check names the services there, so the error their logs end
-    with is added.
+    ``failure_detail`` and the health check put the reason there.
     """
     lines = [_clean(line) for line in (detail or "").splitlines()]
     while lines and not lines[0]:
@@ -200,16 +277,6 @@ def failure_reason(detail: str) -> str:
     reason = lines[0]
     if reason.endswith(":") and len(lines) > 1:
         reason = f"{reason} {lines[1].lstrip('- ')}"
-    if _DID_NOT_START not in reason:
-        for index, line in enumerate(lines):
-            section = _LOGS_SECTION.match(line)
-            if not section:
-                continue
-            end = next((at for at in range(index + 1, len(lines)) if not lines[at]), len(lines))
-            said = error_line("\n".join(lines[index + 1:end]))
-            if said and said not in reason:
-                reason = f"{reason.rstrip('.')}. {section.group(1)}: {said}"
-                break
     return reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1].rstrip() + "…"
 
 

@@ -3,8 +3,8 @@
 Two files on the runtime volume, both replaced whole at every step:
 
 - ``state/deploy-status.json``: the step, the versions and, at a failure, one line
-  on why. The proxy serves it to anyone, so the maintenance page and an open
-  Updates card can follow while ``web`` is down. Nothing longer goes in there.
+  on why (``failure_hints.public_line``). The proxy serves it to anyone, so the
+  maintenance page and an open Updates card can follow while ``web`` is down.
 - ``state/package-update-result.json``: the outcome with the whole failure (the
   services' state and their last log lines). No proxy serves it; DjangoLux's worker
   reads it for the administrators.
@@ -23,6 +23,7 @@ from typing import List
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
+from .failure_hints import public_line
 from .version import read_composer_version
 
 RESULT_FILENAME = "package-update-result.json"
@@ -49,6 +50,10 @@ STATUS = {
 LOG_LINES = 40
 LINE_LIMIT = 500
 DETAIL_LIMIT = 16000
+#: Every character of the detail can take six bytes in JSON.
+RESULT_BYTES = 1024 * 1024
+#: From the first of these steps on, the stack no longer runs what it ran before.
+_SWAPPED = frozenset({"activating", "restore-image", "pointer-set-aside"})
 
 
 def pending_request_token(state_dir) -> str:
@@ -69,6 +74,8 @@ class PackageReport:
     def __init__(self, status_file, *, mode: str = "apply", token: str = "", operation_id: str = ""):
         self.path = Path(status_file) if status_file else None
         self.lines: List[str] = []
+        self.swapped = False
+        self.last_step = ""
         self.common = {"kind": KIND, "mode": mode, "composer_version": read_composer_version()}
         if self.path is None:
             return
@@ -78,6 +85,11 @@ class PackageReport:
             self.common["request_token"] = token
         if operation_id:
             self.common["operation_id"] = operation_id
+        if token:
+            # The agent downloads and the executor goes on: one update, one log.
+            earlier = request_files.read_object(self.path, RESULT_BYTES)
+            if earlier.get("kind") == KIND and earlier.get("request_token") == token and isinstance(earlier.get("log"), list):
+                self.lines = [str(line) for line in earlier["log"]][-LOG_LINES:]
 
     def note(self, message: str) -> None:
         """One more line of the log the card shows."""
@@ -87,9 +99,14 @@ class PackageReport:
 
     def step(self, name: str, message: str = "") -> None:
         self.note(message)
+        self.last_step = message or name
+        self.swapped = self.swapped or name in _SWAPPED
         status = STATUS.get(name)
         if status:
             self._write(self.path, {"status": status, "step": name})
+
+    def where(self) -> str:
+        return f"at the step “{self.last_step}”" if self.last_step else "before its first step"
 
     def finish(self, result) -> None:
         """The outcome: ``completed``, ``rolled_back`` (an update undone by itself) or ``failed``."""
@@ -99,17 +116,24 @@ class PackageReport:
         outcome = {**result.as_dict(), "message": message, "status": status}
         if not result.ok:
             outcome["error"] = message
-        self._write(self.path, outcome)
+        # DjangoLux before 1.20.0b2 reads the outcome here and shows a rolled-back update as completed.
+        self._write(self.path, {key: value for key, value in outcome.items() if key != "rolled_back" or result.ok})
         if self.path is not None:
             self._write(self.path.with_name(RESULT_FILENAME),
-                        {**outcome, "detail": redact_text(result.detail, DETAIL_LIMIT)})
+                        {**outcome, "detail": redact_text(result.detail, DETAIL_LIMIT)}, public=False)
 
-    def _write(self, path, payload) -> None:
+    def _write(self, path, payload, public=True) -> None:
         if path is None:
             return
+        payload = {"log": self.lines, **payload}
+        if public:
+            payload = {
+                **payload, "log": [public_line(line) for line in payload["log"]],
+                **{key: public_line(payload[key]) for key in ("message", "error") if payload.get(key)},
+            }
         try:
             safe_files.atomic_write_json(path, {
-                **self.common, "updated_at": datetime.now(timezone.utc).isoformat(), "log": self.lines, **payload,
+                **self.common, "updated_at": datetime.now(timezone.utc).isoformat(), **payload,
             })
         except OSError:
             pass
@@ -117,5 +141,5 @@ class PackageReport:
 
 def read_result(state_dir, *, operation_id: str = "") -> dict:
     """The outcome the update of ``operation_id`` left on the volume, or {}."""
-    found = request_files.read_object(Path(state_dir) / RESULT_FILENAME)
+    found = request_files.read_object(Path(state_dir) / RESULT_FILENAME, RESULT_BYTES)
     return found if operation_id and str(found.get("operation_id") or "") == operation_id else {}

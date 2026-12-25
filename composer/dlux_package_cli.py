@@ -17,11 +17,12 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from typing import Tuple
 from pathlib import Path
 
 from . import safe_files
-from .dlux_package_update import apply_package_update, rollback_package_update
+from .dlux_package_update import PackageUpdateResult, apply_package_update, rollback_package_update
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
 from .package_report import PackageReport
 from .service_selection import parse_service_list
@@ -722,19 +723,25 @@ def run_dlux_update(args, argv=None) -> int:
 
     before_swap = _pre_update_backup(args)
 
-    if args.mode == "rollback":
-        result = rollback_package_update(
-            runtime, restart=restart, health_check=health_check, progress=progress,
-            before_swap=before_swap, baked_version=_baked_version_probe(args),
-            target_version=args.version, force=args.force, on_step=report.step,
-        )
-    else:
-        result = apply_package_update(
-            runtime, restart=restart, health_check=health_check,
-            target_version=args.version, progress=progress, before_swap=before_swap,
-            retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
-            on_step=report.step,
-            **({"source": staged} if staged else {}),
+    try:
+        if args.mode == "rollback":
+            result = rollback_package_update(
+                runtime, restart=restart, health_check=health_check, progress=progress,
+                before_swap=before_swap, baked_version=_baked_version_probe(args),
+                target_version=args.version, force=args.force, on_step=report.step,
+            )
+        else:
+            result = apply_package_update(
+                runtime, restart=restart, health_check=health_check,
+                target_version=args.version, progress=progress, before_swap=before_swap,
+                retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
+                on_step=report.step,
+                **({"source": staged} if staged else {}),
+            )
+    except Exception as exc:  # Whoever started it from the panel sees no traceback here.
+        result = PackageUpdateResult(
+            ok=False, critical=report.swapped, detail=traceback.format_exc(),
+            message=f"Composer stopped {report.where()}: {type(exc).__name__}: {exc}",
         )
 
     if not result.ok and not result.critical:

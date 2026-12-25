@@ -433,13 +433,17 @@ def apply_package_update(
     step("rolling-back", f"Rolling back to {previous_version or 'the image release'}")
     try:
         runtime.restore(previous)
-        runtime.quarantine(candidate.version, reason=reason.rstrip("."))
-    except DluxRuntimeError as exc:
+    except (DluxRuntimeError, OSError) as exc:
         return PackageUpdateResult(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=False, critical=True,
             message=f"{reason} Rollback also failed: {exc}", steps=steps, detail=detail,
         )
+    try:
+        runtime.quarantine(candidate.version, reason=reason.rstrip("."))
+    except (DluxRuntimeError, OSError) as exc:
+        # The earlier release is active again: bringing the site back comes first.
+        say(f"Could not quarantine DjangoLux {candidate.version}, so it may be offered again: {exc}")
 
     recovered, recover_detail = restart()
     if recovered:
@@ -706,12 +710,15 @@ def rollback_package_update(
         # the image copy.
         step("restore-image", "Returning to the DjangoLux release baked into the image"
              + (f" ({baked})" if baked else ""))
-        runtime.restore({})
+        try:
+            runtime.restore({})
+        except (DluxRuntimeError, OSError) as exc:
+            return PackageUpdateResult(ok=False, previous_version=current, message=str(exc), steps=steps)
     else:
         step("activating", f"Activating DjangoLux {chosen}")
         try:
             runtime.activate(chosen)
-        except DluxRuntimeError as exc:
+        except (DluxRuntimeError, OSError) as exc:
             return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
 
     step("restarting", "Restarting services on the earlier release")
