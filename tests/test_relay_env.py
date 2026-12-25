@@ -374,7 +374,7 @@ class FakeDocker:
 class MigrateTests(unittest.TestCase):
     def setUp(self):
         self.root = _copy(SCHEMA_4, self)
-        which = patch("composer.relay_env.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.relay_env.repair.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
@@ -428,7 +428,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual((outcome["applied"], outcome["recreated"]), (True, []))
 
     def test_a_rejected_config_changes_nothing(self):
-        with self.assertRaises(re_.StackCleanupError):
+        with self.assertRaises(re_.repair.StackCleanupError):
             self._migrate(FakeDocker(self.root, config=1))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
         self.assertFalse((self.root / ".xclude").exists())
@@ -455,7 +455,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("cannot start web", str(caught.exception))
 
     def test_docker_is_required(self):
-        with patch("composer.relay_env.shutil.which", return_value=None):
+        with patch("composer.relay_env.repair.shutil.which", return_value=None):
             with self.assertRaises(re_.RelayEnvError):
                 self._migrate(FakeDocker(self.root))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
