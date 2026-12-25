@@ -97,10 +97,14 @@ class PlantedSymlinkTests(_Tmp):
         self.assertNotClobbered(target)
 
     def test_relay_documents(self):
-        target = self.root / "stats.json"
-        self.plant(target)
-        relay._atomic_json(target, {"ok": True})
-        self.assertNotClobbered(target)
+        responder = relay.RelayResponder(self.root / "state", self.root / "agent", None)
+        for name in ("stats.json", "capabilities.json", "public-key.json"):
+            (responder.root).mkdir(parents=True, exist_ok=True)
+            self.plant(responder.root / name)
+        with patch("sys.stdout"):
+            responder.answer()
+        for name in ("stats.json", "capabilities.json", "public-key.json"):
+            self.assertNotClobbered(responder.root / name)
 
     def test_downloaded_wheel(self):
         payload = b"wheel bytes"

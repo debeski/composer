@@ -21,11 +21,12 @@ import traceback
 from typing import Tuple
 from pathlib import Path
 
-from . import request_files, safe_files
+from . import safe_files
 from .dlux_package_update import PackageUpdateResult, apply_package_update, rollback_package_update
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
 from .package_report import PackageReport
 from .service_selection import parse_service_list
+from .volume_files import volume_folder
 
 DEFAULT_RUNTIME_ROOT = "/opt/dlux-runtime"
 # Services that load DjangoLux from the runtime volume and must pick up a new
@@ -177,7 +178,7 @@ def write_availability(runtime, payload, path=None) -> Path:
     if path:
         target.parent.mkdir(parents=True, exist_ok=True)
     else:
-        request_files.volume_folder(target.parent)
+        volume_folder(target.parent)
     # The state directory is a shared volume: never follow a planted temp-file symlink.
     return safe_files.atomic_write_json(target, payload)
 

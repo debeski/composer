@@ -39,6 +39,7 @@ CLI and the executor reach named volumes only through Docker.
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import json
 import os
@@ -48,6 +49,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
+
+from .volume_files import open_folder, opened_folder, share
 
 APP_UID = 10001
 APP_GID = 0
@@ -95,12 +98,7 @@ def share_runtime_dirs(*paths) -> None:
     is left to ``check --fix``.
     """
     for path in paths:
-        try:
-            st = os.stat(path)
-            if st.st_uid == os.geteuid() and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) & 0o070 != 0o070:
-                os.chmod(path, stat.S_IMODE(st.st_mode) | 0o070)
-        except OSError:
-            continue
+        share(path)
 
 
 @dataclass
@@ -305,40 +303,86 @@ def _describe(want: int) -> str:
     return "".join(letter for bit, letter in ((READ, "r"), (WRITE, "w"), (SEARCH, "x")) if want & bit)
 
 
-def walk(root: str, max_depth: Optional[int] = None) -> Iterator[Tuple[str, os.stat_result]]:
-    """``root`` and what is below it, never following links or leaving its filesystem."""
+def walk(root: str, max_depth: Optional[int] = None) -> Iterator[Tuple[str, os.stat_result, int, str]]:
+    """``(path below root, stat, folder, name)`` of ``root`` and what is below it.
+
+    Never follows links or leaves its filesystem: ``folder`` is the descriptor of the folder that holds ``name``,
+    opened one name after the other from ``root`` and valid until the next entry is asked for.
+    """
+    name = os.path.basename(root.rstrip("/")) or "."
     try:
-        top = os.lstat(root)
+        with opened_folder(os.path.realpath(os.path.dirname(root.rstrip("/")) or ".")) as above:
+            top = os.stat(name, dir_fd=above, follow_symlinks=False)
+            yield ".", top, above, name
+            if not stat.S_ISDIR(top.st_mode):
+                return
+            stack = [((), 0)]
+            while stack:
+                parts, depth = stack.pop()
+                if max_depth is not None and depth >= max_depth:
+                    continue
+                try:
+                    folder = _below(above, (name, *parts))
+                except OSError:
+                    continue
+                try:
+                    for entry in sorted(_listed(folder)):
+                        try:
+                            st = os.stat(entry, dir_fd=folder, follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if st.st_dev != top.st_dev:
+                            continue
+                        yield "/".join((*parts, entry)), st, folder, entry
+                        if stat.S_ISDIR(st.st_mode):
+                            stack.append(((*parts, entry), depth + 1))
+                finally:
+                    os.close(folder)
     except OSError:
         return
-    yield root, top
-    stack = [(root, 0)]
-    while stack:
-        directory, depth = stack.pop()
-        if max_depth is not None and depth >= max_depth:
-            continue
+
+
+def _below(folder: int, names) -> int:
+    """A descriptor of ``names`` below ``folder``, none of them followed when it is a link."""
+    opened = os.dup(folder)
+    for name in names:
         try:
-            entries = sorted(os.scandir(directory), key=lambda entry: entry.name)
-        except OSError:
-            continue
-        for entry in entries:
-            try:
-                st = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if st.st_dev != top.st_dev:
-                continue
-            yield entry.path, st
-            if stat.S_ISDIR(st.st_mode):
-                stack.append((entry.path, depth + 1))
+            deeper = open_folder(name, opened)
+        finally:
+            os.close(opened)
+        opened = deeper
+    return opened
+
+
+def _listed(folder: int) -> List[str]:
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
 
 
 # ── inside the sibling container ────────────────────────────────────────────
 
 
-def _relative(root: str, path: str) -> str:
-    relative = os.path.relpath(path, root)
-    return "." if relative == "." else relative
+def _grant(folder: int, name: str, seen: os.stat_result, gid: Optional[int], mode: int) -> None:
+    """Group and mode of the very entry that was looked at: its name can mean another file by now."""
+    if not hasattr(os, "O_PATH"):  # Not Linux: the containers are, a test run may not be.
+        if gid is not None:
+            os.chown(name, -1, gid, dir_fd=folder, follow_symlinks=False)
+        os.chmod(name, mode, dir_fd=folder, follow_symlinks=False)
+        return
+    entry = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+    try:
+        now = os.fstat(entry)
+        if (now.st_dev, now.st_ino) != (seen.st_dev, seen.st_ino):
+            raise OSError(errno.ESTALE, "it was replaced meanwhile")
+        # O_PATH needs no right to read the entry, which is changed by its name under /proc.
+        target = f"/proc/self/fd/{entry}"
+        if gid is not None:
+            os.chown(target, -1, gid)
+        os.chmod(target, mode)
+    finally:
+        os.close(entry)
 
 
 def process_target(spec: dict, *, apply: bool, uid: int, gid: int, depth: Optional[int], manifest=None) -> dict:
@@ -355,11 +399,10 @@ def process_target(spec: dict, *, apply: bool, uid: int, gid: int, depth: Option
     empty = spec.get("kind") == "volume" and _is_empty_dir(root)
     if empty:
         summary["empty"] = True
-    for path, st in walk(root, depth):
+    for relative, st, folder, name in walk(root, depth):
         summary["entries"] += 1
         if stat.S_ISLNK(st.st_mode):
             continue
-        relative = _relative(root, path)
         parts = () if relative == "." else tuple(relative.split(os.sep))
         want = needs(st, spec["role"], spec["read_only"], parts)
         change = planned(st, uid, gid, want)
@@ -381,9 +424,7 @@ def process_target(spec: dict, *, apply: bool, uid: int, gid: int, depth: Option
             summary["hardlinks"] += 1
             continue
         try:
-            if new_gid is not None:
-                os.lchown(path, -1, new_gid)
-            os.chmod(path, new_mode)
+            _grant(folder, name, st, new_gid, new_mode)
         except OSError as exc:
             summary["errors"] += 1
             if len(summary["failed"]) < SAMPLE_LIMIT:
@@ -453,28 +494,36 @@ def revert_target(spec: dict, rows: List[List[str]]) -> dict:
     summary = {"label": spec["label"], "reverted": 0, "skipped": 0, "errors": 0}
     for row in rows:
         _label, relative, old_owner, old_mode, new_gid, new_mode = row
-        path = os.path.normpath(os.path.join(root, relative))
-        if path != root and not path.startswith(root.rstrip("/") + "/"):
+        names = [] if relative == "." else relative.split("/")
+        if any(name in ("", ".", "..") for name in names):
+            summary["skipped"] += 1
+            continue
+        names = [os.path.basename(root.rstrip("/")) or ".", *names]
+        try:
+            with opened_folder(os.path.realpath(os.path.dirname(root.rstrip("/")) or ".")) as above:
+                folder = _below(above, names[:-1])
+        except OSError:  # A link or nothing stands where a folder was: this entry is not the one that was granted.
             summary["skipped"] += 1
             continue
         try:
-            st = os.lstat(path)
-        except OSError:
-            summary["skipped"] += 1
-            continue
-        if stat.S_ISLNK(st.st_mode) or stat.S_IMODE(st.st_mode) != int(new_mode, 8) or st.st_gid != int(new_gid):
-            summary["skipped"] += 1
-            continue
-        old_gid = int(old_owner.partition(":")[2])
-        try:
-            if old_gid != st.st_gid:
-                os.lchown(path, -1, old_gid)
-            os.chmod(path, int(old_mode, 8))
-        except OSError:
-            summary["errors"] += 1
-            continue
-        summary["reverted"] += 1
+            summary[_reverted(folder, names[-1], int(old_owner.partition(":")[2]), int(old_mode, 8), int(new_gid), int(new_mode, 8))] += 1
+        finally:
+            os.close(folder)
     return summary
+
+
+def _reverted(folder: int, name: str, old_gid: int, old_mode: int, new_gid: int, new_mode: int) -> str:
+    try:
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        return "skipped"
+    if stat.S_ISLNK(st.st_mode) or stat.S_IMODE(st.st_mode) != new_mode or st.st_gid != new_gid:
+        return "skipped"
+    try:
+        _grant(folder, name, st, old_gid if old_gid != st.st_gid else None, old_mode)
+    except OSError:
+        return "errors"
+    return "reverted"
 
 
 class _LazyManifest:

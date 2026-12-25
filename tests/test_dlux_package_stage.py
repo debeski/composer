@@ -173,6 +173,26 @@ class PruneDownloadsTests(unittest.TestCase):
             (runtime.downloads / "new.whl").touch()
             self.assertEqual(prune_downloads(runtime, "new.whl", keep=0), ["lost.whl"])
 
+    def test_a_wheel_is_unpacked_below_the_folder_that_was_opened(self):
+        """``staging/`` turns into a link before the first file is written."""
+        from composer.dlux_release_source import unpack
+        from composer.volume_files import opened_folder
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wheel = root / "release.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dlux/release-manifest.json", "{}")
+            runtime = DluxRuntime(root / "volume")
+            folder = runtime.new_staging_folder()
+            (root / "project").mkdir()
+            with opened_folder(folder.parent) as staging:
+                runtime.staging.rename(root / "volume" / "kept")
+                runtime.staging.symlink_to(root / "project")
+                unpack(wheel, folder, parent=staging)
+            self.assertEqual(os.listdir(root / "project"), [])
+            self.assertTrue((root / "volume" / "kept" / folder.name / "dlux" / "release-manifest.json").is_file())
+
 
 class PackageOpProtocolTests(unittest.TestCase):
     def _request(self, op, payload):

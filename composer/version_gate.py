@@ -1,9 +1,9 @@
 import json
 import os
 import re
-from pathlib import Path
 from typing import List, Optional, Tuple
 
+from . import safe_files
 from .service_selection import scoped_service_list
 
 # Default image label carrying the release version. OCI-standard; override with
@@ -93,8 +93,8 @@ class VersionGateMixin:
         if not path:
             return None
         try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            payload = json.loads(safe_files.read_bounded(path))
+        except (OSError, ValueError, RecursionError):
             return None
         key = getattr(self, "active_version_key", None) or DEFAULT_ACTIVE_VERSION_KEY
         value = payload

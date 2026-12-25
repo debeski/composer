@@ -93,11 +93,23 @@ POSTGRES_DATA_TARGETS = ("/var/lib/postgresql/data", "/var/lib/postgresql")
 # active volume release (none while the image release is in force) and
 # {"record"} for the downgrade record kept on the volume.
 RUNTIME_STATE_SCRIPT = """
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/opt/dlux-runtime")
+import json, os, stat, sys
+root = os.open(sys.argv[1] if len(sys.argv) > 1 else "/opt/dlux-runtime", os.O_RDONLY | os.O_DIRECTORY)
 out = {}
+# Other services write the volume: no link is followed, nothing but a regular file is read, and never more than 1 MiB.
+def folder(*names):
+    opened = os.dup(root)
+    for name in names:
+        opened = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=opened)
+    return opened
+def read(*names):
+    entry = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder(*names[:-1]))
+    with os.fdopen(entry, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(entry).st_mode):
+            raise OSError("not a regular file")
+        return json.loads(stream.read(1048576).decode("utf-8"))
 try:
-    record = json.loads((root / "state" / "composer-deployed.json").read_text(encoding="utf-8"))
+    record = read("state", "composer-deployed.json")
     if isinstance(record, dict):
         out["record"] = {key: str(record[key]) for key in ("app", "dlux") if record.get(key)}
         out["record_image"] = {key: str(record[key]) for key in ("image", "image_id") if record.get(key)}
@@ -106,38 +118,38 @@ try:
 except Exception:
     pass
 try:
-    active = json.loads((root / "state" / "active.json").read_text(encoding="utf-8"))
+    active = read("state", "active.json")
     version = str(active.get("version") or "").strip()
     if active.get("source") == "volume" and version and "/" not in version and version not in (".", ".."):
         out["active"] = version
-        manifest = json.loads((root / "releases" / version / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
+        manifest = read("releases", version, "dlux", "release-manifest.json")
         requires = manifest.get("requires") or {}
         floor = str(requires.get("baked_image") or manifest.get("image_baseline") or "")
         out["floor"] = floor.strip().lstrip(">=").strip()
 except Exception:
     pass
 try:
-    out["secrets_key"] = json.loads((root / "state" / "secrets-key.json").read_text(encoding="utf-8"))
+    out["secrets_key"] = read("state", "secrets-key.json")
 except Exception:
     pass
 manifests = {}
 # An update that was rolled back by itself is moved to failed/, and its migrations stay in the database.
-for folder in ("releases", "failed"):
+for kind in ("releases", "failed"):
     try:
-        found = sorted((root / folder).iterdir())
+        found = sorted(os.listdir(folder(kind)))
     except Exception:
         continue
     for release in found:
-        if release.name.startswith("."):
+        if release.startswith("."):
             continue
         try:
-            manifest = json.loads((release / "dlux" / "release-manifest.json").read_text(encoding="utf-8"))
+            manifest = read(kind, release, "dlux", "release-manifest.json")
         except Exception:
             continue
         if isinstance(manifest, dict):
             compatible = (manifest.get("migrations") or {}).get("rollback_compatible")
-            manifests[folder + "/" + release.name] = {
-                "version": str(manifest.get("version") or release.name),
+            manifests[kind + "/" + release] = {
+                "version": str(manifest.get("version") or release),
                 "rollback_compatible": compatible if isinstance(compatible, bool) else None,
             }
 if manifests:
@@ -148,17 +160,23 @@ print(json.dumps(out))
 # Runs in a throwaway Composer container: writes argv[2] (JSON) as the volume's
 # downgrade record, atomically and group-writable like every runtime writer.
 RUNTIME_WRITE_SCRIPT = """
-import os, pathlib, sys, tempfile
-path = pathlib.Path(sys.argv[1]) / "state" / "composer-deployed.json"
-path.parent.mkdir(parents=True, exist_ok=True)
-descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+import os, sys, uuid
+name, temporary = "composer-deployed.json", ".composer-deployed.json." + uuid.uuid4().hex + ".tmp"
+os.makedirs(sys.argv[1], exist_ok=True)
+root = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
 try:
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+    os.mkdir("state", dir_fd=root)
+except FileExistsError:
+    pass
+state = os.open("state", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+entry = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o664, dir_fd=state)
+try:
+    with os.fdopen(entry, "w", encoding="utf-8") as stream:
         os.fchmod(stream.fileno(), 0o664)
         stream.write(sys.argv[2] + "\\n")
-    os.replace(temporary, path)
+    os.rename(temporary, name, src_dir_fd=state, dst_dir_fd=state)
 except BaseException:
-    os.unlink(temporary)
+    os.unlink(temporary, dir_fd=state)
     raise
 """
 
@@ -171,7 +189,7 @@ except BaseException:
 # names it ships, the ones a squashed migration ``replaces`` included; its
 # ``manifest`` is the DjangoLux release manifest found in it.
 MIGRATIONS_SCRIPT = r"""
-import ast, json, os, site, sys, sysconfig
+import ast, json, os, site, stat, sys, sysconfig
 SKIP = {"__pycache__", "node_modules", ".git", "static", "staticfiles", "media", "locale", "templates"}
 args = sys.argv[1:]
 only = bool(args) and args[0] == "--only"
@@ -187,11 +205,17 @@ if not only:
             roots.append((os.path.realpath(path), "project"))
     roots += [(path, "package") for path in packages]
 roots += [(os.path.realpath(path), "package") for path in extra if os.path.isdir(path)]
+def read(path):
+    # A release lies on a volume other services write: a pipe there is never waited for.
+    entry = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(entry, "rb") as stream:
+        info = os.fstat(entry)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 512 * 1024:
+            raise OSError("not read")
+        return stream.read(512 * 1024).decode("utf-8", "replace")
 def replaced(path):
     try:
-        if os.path.getsize(path) > 512 * 1024:
-            return []
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = read(path)
         if "replaces" not in text:
             return []
         for node in ast.walk(ast.parse(text)):
@@ -203,7 +227,7 @@ def replaced(path):
 def manifest_in(root):
     for candidate in (os.path.join(root, "dlux", "release-manifest.json"),):
         try:
-            data = json.load(open(candidate, encoding="utf-8"))
+            data = json.loads(read(candidate))
         except Exception:
             continue
         if isinstance(data, dict):

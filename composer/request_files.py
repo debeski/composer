@@ -15,19 +15,14 @@ import errno
 import json
 import os
 import stat
-import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Iterable, Optional, Tuple, Union
+from typing import Any, Iterable, Optional, Tuple
 
-PathLike = Union[str, os.PathLike]
+from .volume_files import log_refusal, PathLike, reached, refuse, set_aside_in
 
 #: The ceiling for one request, trigger or acknowledgement.
 MAX_REQUEST_BYTES = 65536
-#: A refused entry is renamed to ``<name>.refused`` beside it.
-REFUSED_SUFFIX = ".refused"
-#: The same refusal is logged again only after this many seconds.
-LOG_REPEAT_SECONDS = 300.0
 #: ``RecentTokens`` keeps this much of one; DjangoLux writes a UUID.
 MAX_TOKEN = 128
 
@@ -37,8 +32,6 @@ _OPEN_FLAGS = (
     | getattr(os, "O_NONBLOCK", 0)
     | getattr(os, "O_CLOEXEC", 0)
 )
-_logged: "OrderedDict[Tuple[str, str], float]" = OrderedDict()
-_LOGGED_MAX = 256
 
 
 def _kind(info: os.stat_result) -> str:
@@ -64,46 +57,6 @@ def _refusal(info: os.stat_result, limit: int) -> Optional[str]:
     return None
 
 
-def _log(path: Path, reason: str, aside: bool) -> None:
-    key = (str(path), reason)
-    now = time.monotonic()
-    last = _logged.get(key)
-    if last is not None and now - last < LOG_REPEAT_SECONDS:
-        return
-    _logged[key] = now
-    _logged.move_to_end(key)
-    while len(_logged) > _LOGGED_MAX:
-        _logged.popitem(last=False)
-    print(f"⚠ refused {path}: {reason}; {'set aside, ' if aside else ''}not read", flush=True)
-
-
-def set_aside(path: PathLike) -> Optional[Path]:
-    """Rename ``path`` out of the way without opening or following it.
-
-    ``<name>.refused`` is reused, so repeated plants do not pile up; a planted
-    directory under that name falls back to a unique one. None when the rename
-    is not possible (the entry is still never read).
-    """
-    source = Path(path)
-    for name in (f"{source.name}{REFUSED_SUFFIX}", f"{source.name}{REFUSED_SUFFIX}-{time.time_ns()}"):
-        target = source.with_name(name)
-        try:
-            os.replace(source, target)
-            return target
-        except FileNotFoundError:
-            return None
-        except OSError:
-            continue
-    return None
-
-
-def refuse(path: PathLike, reason: str, *, aside: bool = True) -> None:
-    path = Path(path)
-    if aside:
-        set_aside(path)
-    _log(path, reason, aside)
-
-
 def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
                aside: bool = True) -> Optional[Tuple[bytes, os.stat_result]]:
     """``(data, fstat)`` for a regular file of at most ``limit`` bytes, else None.
@@ -115,13 +68,23 @@ def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
     """
     path = Path(path)
     try:
-        info = os.lstat(path)
+        with reached(path.parent, make=False) as folder:
+            return read_in(folder, path.name, limit, aside=aside, where=path)
+    except OSError:
+        return None
+
+
+def read_in(folder: int, name: str, limit: int = MAX_REQUEST_BYTES, *, aside: bool = True,
+            where: PathLike = "") -> Optional[Tuple[bytes, os.stat_result]]:
+    """``read_bytes`` for ``name`` in an opened folder."""
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
     except OSError:
         return None
     reason = _refusal(info, limit)
     if reason is None:
         try:
-            descriptor = os.open(path, _OPEN_FLAGS)
+            descriptor = os.open(name, _OPEN_FLAGS, dir_fd=folder)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -137,7 +100,9 @@ def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
                     if len(data) <= limit:
                         return data, info
                     reason = f"it is larger than {limit} bytes"
-    refuse(path, reason, aside=aside)
+    if aside:
+        set_aside_in(folder, name)
+    log_refusal(where or name, reason, aside)
     return None
 
 
@@ -187,8 +152,8 @@ def append_text(path: PathLike, text: str) -> bool:
     flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
              | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, flags, 0o664)
+        with reached(path.parent) as folder:
+            descriptor = os.open(path.name, flags, 0o664, dir_fd=folder)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
             refuse(path, "it is not a regular file", aside=True)
@@ -199,15 +164,6 @@ def append_text(path: PathLike, text: str) -> bool:
             return False
         stream.write(text.encode("utf-8", "replace"))
     return True
-
-
-def volume_folder(path: PathLike) -> Path:
-    """``path`` as a folder of its own, made when it is missing. A link or a file at its name is set aside, never followed."""
-    folder = Path(path)
-    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-        refuse(folder, "it is not a folder")
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
 
 
 def is_regular(path: PathLike) -> bool:

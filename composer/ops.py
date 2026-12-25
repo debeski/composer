@@ -25,6 +25,7 @@ from typing import Optional
 from . import request_files, safe_files
 from .agent_protocol import redact_text
 from .output_utils import strip_terminal_controls
+from .volume_files import reached
 
 REQUEST_FILENAME = "ops-request.json"
 ACK_FILENAME = f"{REQUEST_FILENAME}.ack"
@@ -820,7 +821,8 @@ def _update_resident_pair(runtime, request, self_request_path=None) -> dict:
     # "does not perform the operation" over a run that was proceeding fine.
     # DjangoLux matches the ack by token and needs no request file to wait.
     try:
-        os.unlink(self_request_path)
+        with reached(Path(self_request_path).parent, make=False) as state:
+            os.unlink(Path(self_request_path).name, dir_fd=state)
     except OSError:
         pass
     return {"deferred": True}

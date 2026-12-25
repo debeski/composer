@@ -29,6 +29,7 @@ rate limit, and a request expiry. See ``docs/relay.md``.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import ipaddress
@@ -49,6 +50,8 @@ from urllib.parse import quote, urlencode
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
+from .app_permissions import SHARED_FILE_MODE
+from .volume_files import log_refusal, own_folder, reached, replace_file, volume_of
 
 SCHEMA_VERSION = 1
 ALGORITHM = "x25519-hkdf-sha256-chacha20poly1305"
@@ -798,8 +801,8 @@ def _aware(value: Any) -> datetime:
     return moment
 
 
-def _atomic_json(path: Path, payload: Dict[str, Any]) -> None:
-    safe_files.atomic_write_json(path, payload)
+def _write_json(folder: int, name: str, payload: Dict[str, Any]) -> None:
+    replace_file(folder, name, (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8"), mode=SHARED_FILE_MODE)
 
 
 class RelayResponder:
@@ -817,6 +820,9 @@ class RelayResponder:
         monotonic: Callable[[], float] = time.monotonic,
     ):
         self.root = Path(state_dir) / "relay"
+        volume_of(state_dir)
+        #: The spool folders by name, open while one round is answered.
+        self._at: Dict[str, int] = {}
         self.relay_dir = Path(relay_dir) if relay_dir else None
         self.keys = KeyStore(Path(agent_state_dir) / "relay-keys.json")
         self.composer_version = composer_version
@@ -852,41 +858,48 @@ class RelayResponder:
             return 0
 
     def _answer(self) -> int:
-        for directory in (self.root, self.requests, self.results, self.processed):
-            request_files.volume_folder(directory)
+        with reached(self.root) as root, contextlib.ExitStack() as opened:
+            self._at = {}
+            for name in ("requests", "results", "processed"):
+                self._at[name] = own_folder(name, root, where=self.root / name, write=name == "results")
+                opened.callback(os.close, self._at[name])
+            return self._answer_in(root)
+
+    def _answer_in(self, root: int) -> int:
         self.catalog = build_catalog(self.relay_dir)
-        self._publish()
+        self._publish(root)
         pending = []
-        for path in self.requests.glob("*.json"):
+        for name in os.listdir(self._at["requests"]):
+            if not name.endswith(".json"):
+                continue
             try:
-                info = os.lstat(path)
+                info = os.stat(name, dir_fd=self._at["requests"], follow_symlinks=False)
             except OSError:
                 continue
             if not stat.S_ISREG(info.st_mode):
                 # A link (dangling or not), FIFO or directory is never opened.
-                request_files.refuse(path, "it is not a regular file", aside=False)
-                self._archive(path)
+                log_refusal(self.requests / name, "it is not a regular file", False)
+                self._archive(name)
                 continue
-            pending.append((info.st_mtime, path.name, path))
-        pending = [path for _mtime, _name, path in sorted(pending)]
+            pending.append((info.st_mtime, name))
         handled = 0
-        for index, path in enumerate(pending):
+        for index, (_mtime, name) in enumerate(sorted(pending)):
             if index < PER_TICK:
-                self._process(path)
+                self._process(name)
             elif index >= MAX_PENDING:
-                self._reject(path, "limit", "too many requests are waiting")
+                self._reject(name, "limit", "too many requests are waiting")
             else:
                 continue
             handled += 1
         self._sweep()
         return handled
 
-    def _publish(self) -> None:
+    def _publish(self, root: int) -> None:
         due = self._monotonic() >= self._next_publish
         if not due and self.catalog.signature == self._published_signature:
             return
-        _atomic_json(self.root / "public-key.json", self.keys.public_document())
-        _atomic_json(self.root / "capabilities.json", {
+        _write_json(root, "public-key.json", self.keys.public_document())
+        _write_json(root, "capabilities.json", {
             "schema_version": SCHEMA_VERSION,
             "composer": self.composer_version,
             "algorithm": ALGORITHM,
@@ -896,7 +909,7 @@ class RelayResponder:
             "problems": self.catalog.problems,
             "updated_at": _now(),
         })
-        _atomic_json(self.root / "stats.json", {"schema_version": SCHEMA_VERSION, "operations": self.stats, "updated_at": _now()})
+        _write_json(root, "stats.json", {"schema_version": SCHEMA_VERSION, "operations": self.stats, "updated_at": _now()})
         self._published_signature = self.catalog.signature
         self._next_publish = self._monotonic() + PUBLISH_INTERVAL
 
@@ -908,22 +921,24 @@ class RelayResponder:
         if len(json.dumps(payload)) > MAX_RESULT_BYTES:
             payload = {**{k: payload[k] for k in ("schema_version", "operation_id", "request_digest", "completed_at")},
                        "status": "error", "error": "response", "detail": "the answer is too large to return"}
-        _atomic_json(request_files.volume_folder(self.results) / f"{operation_id}.json", payload)
+        _write_json(self._at["results"], f"{operation_id}.json", payload)
 
-    def _archive(self, path: Path) -> None:
+    def _archive(self, name: str) -> None:
+        requests = self._at["requests"]
         try:
-            os.replace(path, self.processed / path.name)
+            os.rename(name, name, src_dir_fd=requests, dst_dir_fd=self._at["processed"])
         except OSError:
-            path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=requests)
 
-    def _reject(self, path: Path, code: str, detail: str) -> None:
-        stem = path.stem
+    def _reject(self, name: str, code: str, detail: str) -> None:
+        stem = Path(name).stem
         try:
             uuid.UUID(stem)
             self._write_result(str(uuid.UUID(stem)), "", "rejected", error=code, detail=detail)
         except ValueError:
             pass
-        self._archive(path)
+        self._archive(name)
 
     def _count(self, name: str, ok: bool, size: int = 0) -> None:
         entry = self.stats.setdefault(name, {"calls": 0, "ok": 0, "errors": 0, "bytes": 0, "last_at": ""})
@@ -942,17 +957,17 @@ class RelayResponder:
         window.append(now)
         return True
 
-    def _process(self, path: Path) -> None:
-        got = request_files.read_bytes(path, MAX_REQUEST_BYTES, aside=False)
-        if got is None and not request_files.is_regular(path):
-            self._archive(path)
+    def _process(self, filename: str) -> None:
+        got = request_files.read_in(self._at["requests"], filename, MAX_REQUEST_BYTES, aside=False, where=self.requests / filename)
+        if got is None and not self._is_regular(filename):
+            self._archive(filename)
             return
         raw = got[0] if got else b""
         digest = hashlib.sha256(raw).hexdigest()
         try:
-            operation_id = str(uuid.UUID(path.stem))
+            operation_id = str(uuid.UUID(Path(filename).stem))
         except ValueError:
-            self._archive(path)
+            self._archive(filename)
             return
         name = ""
         try:
@@ -999,15 +1014,18 @@ class RelayResponder:
         else:
             self._count(operation.name, True, outcome.get("bytes", 0))
             self._write_result(operation_id, digest, "ok", **outcome)
-        self._archive(path)
+        self._archive(filename)
+
+    def _is_regular(self, name: str) -> bool:
+        try:
+            return stat.S_ISREG(os.stat(name, dir_fd=self._at["requests"], follow_symlinks=False).st_mode)
+        except OSError:
+            return False
 
     def _sweep(self) -> None:
         now = self._clock()
-        for directory, keep in ((self.results, RESULT_RETENTION), (self.processed, PROCESSED_RETENTION)):
-            request_files.volume_folder(directory)
-            for path in directory.glob("*.json"):
-                try:
-                    if now - os.lstat(path).st_mtime > keep:
-                        path.unlink()
-                except OSError:
-                    continue
+        for folder, keep in ((self._at["results"], RESULT_RETENTION), (self._at["processed"], PROCESSED_RETENTION)):
+            for name in os.listdir(folder):
+                with contextlib.suppress(OSError):
+                    if name.endswith(".json") and now - os.stat(name, dir_fd=folder, follow_symlinks=False).st_mtime > keep:
+                        os.unlink(name, dir_fd=folder)

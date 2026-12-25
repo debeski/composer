@@ -20,6 +20,7 @@ of Docker: the executor passes the real implementations
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import json
 import shutil
@@ -415,8 +416,11 @@ def apply_package_update(
         previous = runtime.activate(candidate.version)
     except (DluxRuntimeError, OSError) as exc:
         _discard(unpacked)
-        return PackageUpdateResult(ok=False, version=candidate.version,
-                                   message=str(exc), steps=steps)
+        message = str(exc)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            message = (f"The DjangoLux runtime volume is full. DjangoLux {candidate.version} is copied there whole before an "
+                       "earlier copy goes. Free space on the volume (old releases/, downloads/), then try again.")
+        return PackageUpdateResult(ok=False, version=candidate.version, message=message, steps=steps)
 
     previous_version = previous.get("version", "")
 
@@ -534,9 +538,10 @@ def rollback_schema_blocker(runtime: DluxRuntime, current: str, target: str) -> 
 def _releases_problem(runtime: DluxRuntime) -> str:
     """Why ``releases/`` cannot be used, or ''; what it holds decides both an update and a rollback."""
     try:
-        with runtime.releases_folder():
+        with runtime.releases_folder() as releases:
+            runtime.bring_back(releases)
             return ""
-    except DluxRuntimeError as exc:
+    except (DluxRuntimeError, OSError) as exc:
         return f"{exc}. Nothing was changed: move it away on the volume, then try again."
 
 

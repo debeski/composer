@@ -17,12 +17,17 @@ from the volume; what they must hash to may not.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
+import os
+import tempfile
 from pathlib import Path
 
-from . import dlux_channel, request_files
+from . import dlux_channel, safe_files
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime
+from .volume_files import opened_folder, reached
 
 # Wheels kept in downloads/ besides the one just staged. One spare is enough to
 # make a repeat request cheap without the volume growing for ever.
@@ -33,30 +38,16 @@ class StagingError(RuntimeError):
     """The release could not be staged, or a staged release is not trustworthy."""
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def prune_downloads(runtime: DluxRuntime, keep_filename: str, keep=DEFAULT_KEEP_DOWNLOADS) -> list:
     """Drop older staged wheels, never the one just staged."""
-    if not runtime.downloads.is_dir():
-        return []
-    wheels = sorted(
-        (item for item in runtime.downloads.glob("*.whl") if item.name != keep_filename),
-        key=lambda item: item.lstat().st_mtime,
-        reverse=True,
-    )
     removed = []
-    for wheel in wheels[max(0, int(keep)):]:
-        try:
-            wheel.unlink()
-            removed.append(wheel.name)
-        except OSError:
-            pass
+    with contextlib.suppress(OSError), reached(runtime.downloads, make=False) as downloads:
+        wheels = [name for name in os.listdir(downloads) if name.endswith(".whl") and name != keep_filename]
+        wheels.sort(key=lambda name: os.stat(name, dir_fd=downloads, follow_symlinks=False).st_mtime, reverse=True)
+        for name in wheels[max(0, int(keep)):]:
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=downloads)
+                removed.append(name)
     return removed
 
 
@@ -71,24 +62,30 @@ def stage_release(runtime_root, target_version="", *, source=release_source) -> 
     runtime = DluxRuntime(runtime_root)
     if not runtime.exists():
         raise StagingError(f"No DjangoLux runtime volume at {runtime.root}.")
-    request_files.volume_folder(runtime.downloads)
     # The agent stages what this deployment is entitled to install. Resolving on
     # the deployment's own channel here — rather than trusting the caller — is
     # what stops a beta reaching a stable deployment through the staging path.
     channel, _policy_error = dlux_channel.read_policy(runtime.state_dir)
-    try:
-        described = source.describe(target_version, channel=channel, workdir=runtime.downloads)
-    except Exception as exc:
-        raise StagingError(str(exc)) from exc
+    # Downloaded and verified in a folder of this process, and only then put on the volume.
+    with tempfile.TemporaryDirectory(prefix="composer-dlux-stage-", ignore_cleanup_errors=True) as own:
+        try:
+            described = source.describe(target_version, channel=channel, workdir=own)
+        except Exception as exc:
+            raise StagingError(str(exc)) from exc
+        verified = Path(own) / str(described.get("filename"))
+        wheel = verified.read_bytes() if verified.is_file() else None
     if not described.get("inline_safe"):
         raise StagingError(
             described.get("reason")
             or f"DjangoLux {described.get('version')} cannot be applied inline."
         )
     filename = str(described["filename"])
-    wheel = runtime.downloads / filename
-    if not wheel.is_file():
-        raise StagingError("The verified wheel was not written to the runtime volume.")
+    if wheel is None:
+        raise StagingError("The verified wheel was not downloaded.")
+    try:
+        safe_files.atomic_write_bytes(runtime.downloads / Path(filename).name, wheel)
+    except OSError as exc:
+        raise StagingError(f"The verified wheel could not be written to the runtime volume: {exc}") from exc
     prune_downloads(runtime, filename)
     # Deliberately just the identity: version, filename, digest. The channel
     # decided WHICH release was resolved; it is not part of what the release IS,
@@ -132,12 +129,14 @@ class StagedRelease:
             raise release_source.ReleaseSourceError(
                 f"The staged release is DjangoLux {self.version}, not {version}."
             )
-        if not self.wheel.is_file():
+        try:
+            # Read once: what is checked is what is unpacked, whatever takes its name on the volume meanwhile.
+            wheel = safe_files.read_bounded(self.wheel, release_source.MAX_WHEEL_BYTES)
+        except OSError as exc:
             raise release_source.ReleaseSourceError(
                 f"DjangoLux {self.version} is not staged on the runtime volume."
-            )
-        actual = _sha256(self.wheel)
-        if actual != self.sha256:
+            ) from exc
+        if hashlib.sha256(wheel).hexdigest() != self.sha256:
             raise release_source.ReleaseSourceError(
                 "The staged wheel does not match the digest the agent verified."
             )
@@ -146,6 +145,9 @@ class StagedRelease:
         )
         # assess() re-reads the manifest *inside* the wheel: it fails unless the
         # release names this version and declares itself inline-safe.
-        release_source.assess(candidate, self.wheel)
-        folder = Path(workdir) / "unpacked" if workdir else self.runtime.new_staging_folder()
-        return candidate, release_source.unpack(self.wheel, folder)
+        release_source.assess(candidate, io.BytesIO(wheel))
+        if workdir:
+            return candidate, release_source.unpack(io.BytesIO(wheel), Path(workdir) / "unpacked")
+        folder = self.runtime.new_staging_folder()
+        with opened_folder(folder.parent) as staging:
+            return candidate, release_source.unpack(io.BytesIO(wheel), folder, parent=staging)
