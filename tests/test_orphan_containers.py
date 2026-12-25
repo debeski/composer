@@ -167,7 +167,7 @@ class FixTests(_FixRun):
             (listed if listed is not None else []).extend(lines)
             return answer
 
-        with patch("composer.checkup.confirm", side_effect=confirm):
+        with patch("composer.confirmation.confirm", side_effect=confirm):
             args = __import__("types").SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
             with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
                     patch.object(self.launcher, "_container_states", return_value=[]):

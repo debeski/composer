@@ -322,9 +322,9 @@ class RecoveryFixTests(_Launcher):
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
             patch("composer.agent_installer.install_composer_stack", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             fixes = launcher._maybe_fix(_args(), results)

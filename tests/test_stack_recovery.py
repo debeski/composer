@@ -594,9 +594,9 @@ class CollectWiringTests(unittest.TestCase):
             patch("composer.agent_installer.normalize_restart_labels", side_effect=labels),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"unsupported": [], "recognized": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"unsupported": [], "recognized": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch.object(launcher, "_lifecycle_baseline", side_effect=baseline),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -627,11 +627,11 @@ class ConfirmationTests(unittest.TestCase):
             patch.object(launcher, "build_compose_env", return_value={}),
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             launcher._maybe_fix(_args(**args), [])

@@ -271,7 +271,7 @@ class CheckupCheckTests(unittest.TestCase):
 
     def test_legacy_proxy_routes_are_a_fixable_warning(self):
         with patch(
-            "composer.checkup.inspect_legacy_proxy_routes",
+            "composer.proxy_cleanup.inspect_legacy_proxy_routes",
             return_value={
                 "recognized": [".proxy/Caddyfile"],
                 "unsupported": [],
@@ -382,7 +382,7 @@ class InitContainerFixGatingTests(unittest.TestCase):
             patch.object(launcher, "build_compose_env", return_value={}),
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes",
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes",
                   return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
@@ -764,7 +764,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
             patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.agent_installer.enable_agent", return_value={"backup_root": "/x/.xclude/b"}) as enable,
             patch("composer.agent_installer.enable_executor", return_value={"backup_root": "/x/.xclude/h"}) as harden,
             patch("sys.stdout", new_callable=io.StringIO),
@@ -791,7 +791,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
             patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.agent_installer.enable_executor",
                 return_value={"backup_root": "/x/.xclude/h"},
@@ -816,10 +816,10 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch("composer.agent_installer.enable_executor", side_effect=fake_enable_executor),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -843,10 +843,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -875,10 +875,10 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "run_command", return_value=(True, "5.5.0", "")),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 8, 0)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True, dev=True), [])
 
@@ -901,10 +901,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 6, 2)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -924,10 +924,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 5, 11)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -949,10 +949,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 6, 2)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -980,7 +980,7 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome) as remove,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1007,7 +1007,7 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1034,13 +1034,13 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={
                     "recognized": [".proxy/Caddyfile"],
                     "unsupported": [],
                 },
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome) as remove,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1053,7 +1053,7 @@ class CheckupRunTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "composer-updater", "docker-socket-proxy"]
         with (
-            patch("composer.checkup.confirm", return_value=False),
+            patch("composer.confirmation.confirm", return_value=False),
             patch("composer.agent_installer.enable_agent") as enable,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1088,7 +1088,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.2.6\n", "")),
             patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.stack_cleanup.remove_obsolete_services",
                 side_effect=StackCleanupError("invalid"),

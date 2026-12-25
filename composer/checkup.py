@@ -12,14 +12,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import check_lock, wrappers
 from .agent_installer import version_text
 from .config import ConfigMixin
-from .confirmation import confirm
-from .proxy_cleanup import PROXY_ROUTE_FILES, inspect_legacy_proxy_routes
+from .proxy_cleanup import PROXY_ROUTE_FILES
 from .safe_files import read_stack_text
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES, SecretsMixin
 from . import (
     agent_installer,
     agent_temp,
     app_permissions,
+    confirmation,
     django_advisories,
     dlux_key_env,
     edge,
@@ -31,6 +31,7 @@ from . import (
     maintenance_page,
     media_migration,
     orphan_containers,
+    proxy_cleanup,
     redis_persistence,
     relay_env,
     safe_files,
@@ -831,7 +832,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         )
 
     def _check_proxy_routes(self) -> Dict[str, Any]:
-        inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
+        inspection = proxy_cleanup.inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if inspection["unsupported"]:
             return _result(
                 FAIL,
@@ -3050,7 +3051,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             return [_result(FAIL, "fix:composer-pin", str(exc))]
         if not preview.get("files"):
             return []
-        if not confirm(
+        if not confirmation.confirm(
             f"Pin the resident Composer pair to {lock.ref}",
             [
                 "The generated block's debeski/composer lines are rewritten; the original is kept under .xclude/.",
@@ -3118,7 +3119,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         except AgentInstallError as exc:
             return [_result(FAIL, "composer-channel-switch", str(exc))]
 
-        if not confirm(
+        if not confirmation.confirm(
             f"Switch this project to the {channel} Composer channel ({image})",
             [
                 "The wrapper and the resident agent/executor pair both move.",
@@ -3813,7 +3814,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             result.get("name") == "maintenance-page" and result.get("level") == WARN for result in results
         )
         obsolete = sorted(OBSOLETE_SERVICES.intersection(self.services))
-        proxy_inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
+        proxy_inspection = proxy_cleanup.inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if proxy_inspection["unsupported"]:
             fixes.append(
                 _result(
@@ -4386,7 +4387,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             ]
         )
         consequences.extend(self._lifecycle_consequences(plan, args))
-        if not confirm(
+        if not confirmation.confirm(
             "composer check --fix will apply safe stack migrations",
             consequences,
             assume_yes=getattr(args, "yes", False),

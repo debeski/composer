@@ -530,9 +530,9 @@ class CheckFixTests(unittest.TestCase):
                    "notes": []}
         with (
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=confirmed),
+            patch("composer.confirmation.confirm", return_value=confirmed),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),

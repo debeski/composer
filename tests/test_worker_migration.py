@@ -553,7 +553,7 @@ class CheckFixTests(unittest.TestCase):
             patch("composer.worker_migration.subprocess.run", compose),
             patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),

@@ -280,7 +280,7 @@ class CheckFindingTests(unittest.TestCase):
         (self.root / "compose.yml").write_text((LEGACY / "compose.yml").read_text(encoding="utf-8"), encoding="utf-8")
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "caddy", "composer-agent"]
-        with patch("composer.checkup.confirm", return_value=False), \
+        with patch("composer.confirmation.confirm", return_value=False), \
                 patch("composer.maintenance_migration.migrate") as migrate:
             launcher._maybe_fix(SimpleNamespace(fix=True, yes=False, file="", dry_run=False, json=False), [])
         migrate.assert_not_called()

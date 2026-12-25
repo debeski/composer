@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import (
     image_pin,
     media_migration,
+    proxy_cleanup,
     proxy_syntax,
     send_files,
     stack_files,
@@ -175,7 +176,7 @@ def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
             FAIL, "proxy-config", f"The Compose file mounts {', '.join(missing)}, which is not in the folder: Docker would "
             "create an empty directory in its place, and the proxy would not start.",
         ))
-    old = [(name, proxy_syntax.nginx) for name in media_migration.old_proxy_files(root, [compose])]
+    old = [(name, proxy_syntax.nginx) for name in proxy_cleanup.old_proxy_files(root, [compose])]
     for name, read in ((media_migration.CADDYFILE, proxy_syntax.caddy), (media_migration.NGINX_TEMPLATE, proxy_syntax.nginx), *old):
         path = root / name
         if path.is_file() and read(read_stack_text(path)) is None:

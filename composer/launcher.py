@@ -27,7 +27,7 @@ from .cli import (
 )
 from .checkup import CheckupMixin
 from .config import ConfigMixin
-from .confirmation import confirm
+from . import confirmation
 from .constants import (
     ERROR,
     EXECUTOR_SERVICE,
@@ -1013,7 +1013,7 @@ class DockerComposeLauncher(
             consequences.append("Locally built untagged images and orphan containers are removed.")
             consequences.append("Dangling builder cache is pruned (host-wide, unreferenced only).")
         consequences.append(f"Compose files: {', '.join(self.active_compose_files)}")
-        return confirm(action, consequences, assume_yes=self.assume_yes)
+        return confirmation.confirm(action, consequences, assume_yes=self.assume_yes)
 
     def configure_restart(self, argv):
         """Configure `composer restart [opts] [service...]` for the restart pipeline.

@@ -281,13 +281,13 @@ class ChoiceApplyTests(_Project):
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
             patch("composer.front_proxy.inspect", return_value={"files": [".proxy/Caddyfile"]}),
             patch("composer.front_proxy.blocked_reason", return_value=""),
             patch("composer.front_proxy.migrate", side_effect=migrate),
             patch("composer.redis_persistence.preview", return_value={"files": ["compose.yml"], "diff": "", "note": ""}),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch.object(launcher, "build_compose_env", return_value={}),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -321,7 +321,7 @@ class ChoiceApplyTests(_Project):
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
             patch("composer.agent_installer.install_composer_stack", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
             patch("composer.redis_persistence.preview", return_value={"files": ["compose.yml"], "diff": "", "note": ""}),
             patch.object(launcher, "build_compose_env", return_value={}),
@@ -574,7 +574,7 @@ class DevOverrideNoteTests(unittest.TestCase):
         migrated = {"files": ["compose.yml"], "notes": [worker_migration.DEV_WAITS_NOTE], "backup_root": "/b/w"}
         retired = {"applied": True, "files": celery_files, "backup_root": "/b/c"}
         with patch.object(launcher, "_fix_plan", return_value=copy.deepcopy(self.PLAN)), \
-                patch("composer.checkup.confirm", return_value=True), \
+                patch("composer.confirmation.confirm", return_value=True), \
                 patch.object(launcher, "build_compose_env", return_value={}), \
                 patch("composer.worker_migration.migrate", return_value=migrated), \
                 patch("composer.worker_migration.retire_celery", return_value=retired), \
