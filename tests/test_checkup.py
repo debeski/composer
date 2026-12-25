@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
@@ -1225,3 +1226,38 @@ class StackSchemaCheckTests(unittest.TestCase):
             result = self.launcher._check_stack_schema()
         self.assertEqual(result["level"], WARN)
         self.assertIn(".secrets/.env", result["message"])
+
+
+class ProxyRepairEnvironmentTests(unittest.TestCase):
+    """Each repair that recreates the proxy resolves the stack with the secrets file, not only this process."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        previous = os.getcwd()
+        os.chdir(holder.name)
+        self.addCleanup(os.chdir, previous)
+        Path(".secrets").mkdir()
+        Path(".secrets/.env").write_text("CADDY_SITE=from-the-file\n", encoding="utf-8")
+
+    def _environment(self, module, apply, **plan):
+        launcher = DockerComposeLauncher()
+        outcome = {"applied": True, "files": [], "recreated": [], "override": "", "backup_root": "/x"}
+        with (
+            patch.dict(os.environ, {"CADDY_SITE": "from-the-start"}),
+            patch.object(launcher, "_agent_running", return_value=True),
+            patch.object(launcher, "_resident_agent_version", return_value="9.0.0"),
+            patch(f"composer.{module}.migrate", return_value=outcome) as migrate,
+        ):
+            getattr(launcher, apply)(plan, [])
+        return migrate.call_args.kwargs["environment"]
+
+    def test_every_proxy_repair_reads_the_secrets_file(self):
+        for module, apply, plan in (
+            ("maintenance_migration", "_apply_maintenance_page",
+             {"maintenance_legacy": True, "maintenance_unpublished": False}),
+            ("media_migration", "_apply_stored_files", {"media_exposed": False, "media_headers": [".proxy/Caddyfile"]}),
+            ("send_files", "_apply_send_files", {"send_files": [".proxy/Caddyfile"]}),
+        ):
+            with self.subTest(module):
+                self.assertEqual(self._environment(module, apply, **plan)["CADDY_SITE"], "from-the-file")
