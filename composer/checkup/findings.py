@@ -29,7 +29,7 @@ def _stopped(exc: OSError, command: str = "check --fix") -> Dict[str, Any]:
     where = f" ({exc.filename})" if exc.filename else ""
     return _result(
         FAIL, "check-fix",
-        f"The fix stopped: {exc.strerror or exc}{where}. A file it had not finished is as it was, and nothing was restarted.",
+        f"The fix stopped: {exc.strerror or exc}{where}. A file it had not finished is as it was, and no service was recreated.",
         fix="Free some disk space, or make the project folder and .xclude/ writable for the user that runs ./start.sh, "
         f"then run './start.sh {command}' again.",
     )

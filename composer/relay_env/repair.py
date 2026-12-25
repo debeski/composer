@@ -153,6 +153,7 @@ def migrate(
     *,
     environment: Mapping[str, str] | None = None,
     command_runner=None,
+    recreate: bool = True,
 ) -> Dict[str, Any]:
     command_runner = command_runner or subprocess.run
     project_root = Path(project_dir).resolve()
@@ -192,7 +193,7 @@ def migrate(
     write_updates(project_root, updates, archive / "relay-env")
 
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
-    running = _running_services(command_runner, project_root, sources, environment)
+    running = _running_services(command_runner, project_root, sources, environment) if recreate else ()
     recreate = [name for name in RECREATE if name in services and name in running]
     if recreate:
         outcome = _run(

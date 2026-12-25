@@ -33,6 +33,8 @@
 - **A Service With Replicas**: one unhealthy container fails the deploy and shows in the Services table, whichever it is. Only the last one listed counted.
 - **No Update Offered Because Docker Did Not Answer**: a check while the executor or Docker was away took the local image for missing and offered an update for up to 15 minutes. It is unknown now, the last digest stands in, and `agent check` says so and exits `1`.
 - **The Way Up From An Old DjangoLux**: with today's number of releases Composer stopped looking too early and said that no release installs inline on the stack, and to rebuild the image. It reads as many as the search needs, and says so when it could not finish.
+- **`check --fix` Touches Containers Once, At The End**: the repairs for the proxy, HTTPS, the mail relay's settings and the maintenance page recreated their services themselves. So `--no-recreate` did not hold for them, an image that was pulled and not deployed could go live, and a service recreated early missed what a later repair changed. They only write files now; a proxy whose file alone changed is restarted. The stored-files repair still acts at once, with a restart.
+- **A `check --fix` That Stops Half-Way**: on a full disk it names the running services its finished repairs had changed, and `check` goes on naming them until they are recreated. It said only that nothing was restarted.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

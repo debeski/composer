@@ -30,6 +30,7 @@ from .proxy_files import _proxy_complaint, ProxyFilesMixin
 from .proxy_plan import ProxyPlanMixin
 from .proxy_repairs import ProxyRepairsMixin
 from .published_page import PublishedPageMixin
+from .proxy_reload import ProxyReloadMixin
 from .recreation import RecreationMixin
 from .redis_data import RedisDataMixin
 from .registry_access import RegistryAccessMixin
@@ -46,6 +47,7 @@ from .stack_file_state import StackFileStateMixin
 from .stored_files import StoredFilesMixin
 from .task_worker import TaskWorkerMixin
 from .visitor_entry import VisitorEntryMixin
+from .unfinished_work import UnfinishedWorkMixin
 
 
 class CheckupMixin(
@@ -77,7 +79,9 @@ class CheckupMixin(
     TaskWorkerMixin,
     CeleryServiceMixin,
     RedisDataMixin,
+    ProxyReloadMixin,
     RecreationMixin,
+    UnfinishedWorkMixin,
     LifecycleForecastMixin,
     LayoutPlanMixin,
     ProxyPlanMixin,

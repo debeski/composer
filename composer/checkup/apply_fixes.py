@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .. import confirmation
+from .. import confirmation, stack_lifecycle
 from ..proxy_cleanup import PROXY_ROUTE_FILES
 from ..stack_schema import read_only_files, read_only_message
 from .findings import _result, _stopped, FAIL, WARN
@@ -28,7 +28,7 @@ class ApplyFixesMixin:
             return self._apply_fixes(args, results, plan)
         except OSError as exc:
             # Nothing is recreated on files a stopped run left halfway through its list.
-            self._fix_confirmed = False
+            self._fix_confirmed, self._fix_stopped = False, True
             return [*fixes, _stopped(exc)]
 
     def _apply_fixes(self, args, results: List[Dict[str, Any]], plan: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -50,6 +50,9 @@ class ApplyFixesMixin:
             # After the answer, before the first write: what the stack runs now.
             self._fix_baseline = self._lifecycle_baseline()
         self._apply_owner_heal(plan, fixes)
+        if getattr(self, "_capture_lifecycle", False):
+            # Its place on the disk, before a repair writes: a run a full disk stops can still name what it left.
+            stack_lifecycle.reserve_pending(Path("."))
         self._apply_secret_writes(plan, fixes)
         self._apply_orphans(plan, fixes)
         self._apply_agent_temp(plan, fixes)

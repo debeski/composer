@@ -1,6 +1,5 @@
-"""Brings the running stack to the files the repairs wrote: the state before them, what changed, the recreate, the wait for health, and the record of what was left."""
+"""Brings the running stack to the files the repairs wrote: the state before them, what changed, the recreate and the wait for health."""
 
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import stack_lifecycle
@@ -20,13 +19,6 @@ class RecreationMixin:
         """
         return bool(getattr(self, "resident_check", False) or getattr(args, "resident_apply", False))
 
-    def _note_recreated(self, services) -> None:
-        """A repair recreated these itself; the lifecycle step waits for them but does not repeat it."""
-        recreated = getattr(self, "_fix_recreated", None)
-        if recreated is None:
-            recreated = self._fix_recreated = set()
-        recreated.update(services)
-
     def _lifecycle_baseline(self) -> Optional[Dict[str, Any]]:
         """What the stack runs before the repairs write anything, or None when Compose cannot say."""
         try:
@@ -42,6 +34,7 @@ class RecreationMixin:
             "images": stack_lifecycle.images(model),
             "project": str(model.get("name") or ""),
             "containers": containers,
+            "proxy_files": self._proxy_files(model),
         }
 
     def _finish_fix(self, args, baseline: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -59,7 +52,8 @@ class RecreationMixin:
         join = stack_lifecycle.join
         unreadable = (
             "Composer could not read the Compose configuration {when} the repairs, so it removed and recreated "
-            f"nothing. Run '{apply}' to apply the changed files."
+            f"nothing. Run '{apply}' to apply the changed files, and './start.sh restart' with the proxy's name when "
+            "its own file changed."
         )
         if baseline is None:
             return [_result(WARN, "fix:recreate", unreadable.format(when="before"))]
@@ -75,23 +69,22 @@ class RecreationMixin:
                                                     diff["dropped"]))
             rows = baseline.get("containers") or []
             live = {row["service"] for row in rows if row.get("state") in stack_lifecycle.LIVE_STATES}
-            ids: Dict[str, str] = {}
-            for row in rows:
-                if row.get("state") in stack_lifecycle.LIVE_STATES and row.get("id"):
-                    ids.setdefault(row["service"], row["id"])
-            done = set(getattr(self, "_fix_recreated", None) or ()) & live
             forced = set(getattr(self, "_fix_force_recreate", None) or ())
             changed = {name for name in diff["changed"] if name in live}
             # A development stack builds what it adds first ('./start.sh -d -b').
             added = set(diff["added"]) if live and not getattr(self, "dev_mode", False) else set()
-            targets = stack_lifecycle.ordered((changed | added | forced) - done)
-            if not targets and not done:
+            targets = stack_lifecycle.ordered(changed | added | forced)
+            # A proxy whose file changed and whose definition did not only has to read it.
+            reload = sorted((self._stale_proxies(baseline, after) & live) - set(targets))
+            done = (set(getattr(self, "_fix_restarted", None) or ()) & live) - set(targets)
+            if not targets and not done and not reload:
                 if (diff["changed"] or diff["added"]) and not live:
                     entries.append(_result(
                         OK, "fix:recreate",
                         f"Nothing of this stack is running, so nothing was recreated: '{apply}' starts it on the "
                         "changed files.",
                     ))
+                self._retire_page(live)
                 return entries
             pending: List[str] = []
             if getattr(args, "no_recreate", False):
@@ -104,6 +97,14 @@ class RecreationMixin:
                         f"'{apply}' when you are ready: it recreates them on the changed files.",
                     ))
                     pending += left
+                if reload:
+                    entries.append(_result(
+                        WARN, "fix:recreate",
+                        f"--no-recreate: {join(reload)} keep{'s' if len(reload) == 1 else ''} running the configuration "
+                        f"from before. Run './start.sh restart {' '.join(reload)}' when you are ready.",
+                    ))
+                    self._record_left(rows, reload, restart=True)
+                    reload = []
             held = self._image_drift(
                 [name for name in targets if name not in resident_services and name not in forced], baseline, after
             )
@@ -116,6 +117,12 @@ class RecreationMixin:
                 ))
                 pending += sorted(held)
                 targets = [name for name in targets if name not in held]
+            if reload:
+                restarted, trouble = self._restart_proxies(reload)
+                done |= set(restarted)
+                if trouble:
+                    entries.append(_result(FAIL, "fix:recreate", trouble))
+                    self._record_left(rows, [name for name in reload if name not in restarted], restart=True)
             resident = [name for name in targets if name in resident_services]
             app = [name for name in targets if name not in resident_services]
             if (app or resident) and not secrets_ok:
@@ -128,6 +135,7 @@ class RecreationMixin:
                 ))
                 pending += app + resident
                 app, resident = [], []
+            healthy = True
             if app or done:
                 healthy, entry = self._recreate_and_wait(app, sorted(done), "fix:recreate")
                 entries.append(entry)
@@ -143,12 +151,8 @@ class RecreationMixin:
                 pending += resident
             elif resident:
                 entries.append(self._recreate_and_wait(resident, [], "fix:recreate-resident")[1])
-            leftover = {name: ids[name] for name in pending if name in ids}
-            if leftover:
-                try:
-                    stack_lifecycle.record_pending(Path("."), leftover)
-                except OSError:
-                    pass
+            self._record_left(rows, pending)
+            self._retire_page(live - set(app if healthy else ()))
         return entries
 
     def _recreate_and_wait(self, services: List[str], already: List[str], name: str) -> Tuple[bool, Dict[str, Any]]:
@@ -180,7 +184,7 @@ class RecreationMixin:
             )
         message = f"Recreated {join(services)} with their start-up steps" if services else ""
         if already:
-            by_repair = f"{join(already)} recreated or restarted by {'its' if len(already) == 1 else 'their'} own repair"
+            by_repair = f"{join(already)} restarted"
             message = f"{message} ({by_repair})" if message else by_repair[0].upper() + by_repair[1:]
         return True, _result(OK, name, f"{message}; healthy and up {settle_seconds():g} s.")
 
@@ -260,33 +264,3 @@ class RecreationMixin:
                 runs = "the one it runs" if source == name else f"the one {source} runs"
                 held[name] = f"{reference} now names another image than {runs}"
         return held
-
-    def _check_pending_recreate(self) -> Optional[Dict[str, Any]]:
-        """Services ``check --fix`` left on their old definition, until their container is replaced."""
-        recorded = stack_lifecycle.read_pending(Path("."))
-        if not recorded:
-            return None
-        current: Dict[str, set] = {}
-        for row in self._container_states():
-            if row.get("id"):
-                current.setdefault(row["service"], set()).add(row["id"])
-        pending = stack_lifecycle.still_pending(recorded, current)
-        if not pending:
-            return None
-        join = stack_lifecycle.join
-        since = min(recorded[name]["since"] for name in pending)
-        one = len(pending) == 1
-        message = (
-            f"{join(pending)} still run{'s' if one else ''} the Compose definition from before 'check --fix' "
-            f"changed it ({since})"
-        )
-        if set(pending) & set(stack_lifecycle.RESIDENT_SERVICES):
-            message += (
-                "; an Operations panel apply runs inside composer-agent and composer-executor, so it cannot "
-                "recreate them"
-            )
-        return _result(
-            WARN, "pending-recreate", message + ".",
-            fix=f"Run '{stack_lifecycle.APPLY_COMMAND}' on the server: it recreates "
-            f"{'it' if one else 'them'} on the changed files.",
-        )

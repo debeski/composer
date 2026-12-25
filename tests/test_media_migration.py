@@ -221,11 +221,17 @@ class CheckTests(unittest.TestCase):
         outcome = {"files": [".proxy/Caddyfile"], "recreated": ["caddy"], "backup_root": "/x"}
         with patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
                 patch("composer.media_migration.migrate", return_value=outcome) as migrate:
-            fixes = self._fix(launcher)
-        migrate.assert_called_once()
+            with patch.object(launcher, "_restart_proxies", return_value=(["caddy"], "")) as restart:
+                fixes = self._fix(launcher)
+            with patch.object(launcher, "_restart_proxies", return_value=([], "caddy still runs its old configuration")):
+                refused = self._fix(launcher)
+        self.assertIs(migrate.call_args.kwargs["recreate"], False)
+        restart.assert_called_once_with()
         stored = [entry for entry in fixes if entry["name"] == "fix:stored-files"]
         self.assertEqual(stored[0]["level"], OK)
         self.assertIn("serving headers", stored[0]["message"])
+        self.assertIn("restarted caddy", stored[0]["message"])
+        self.assertEqual([entry["level"] for entry in refused if entry["name"] == "fix:stored-files"], [FAIL])
 
     def _fix(self, launcher):
         args = SimpleNamespace(fix=True, yes=True, file="", dry_run=False, json=False)

@@ -141,6 +141,7 @@ def migrate(
     *,
     environment: Mapping[str, str] | None = None,
     command_runner=None,
+    recreate: bool = True,
 ) -> Dict[str, Any]:
     command_runner = command_runner or subprocess.run
     project_root = Path(project_dir).resolve()
@@ -196,15 +197,15 @@ def migrate(
     write_updates(project_root, updates, archive / "front-proxy")
 
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
-    if SERVICE in services and SERVICE in _running_services(command_runner, project_root, sources, environment):
-        recreate = _run(
+    if recreate and SERVICE in services and SERVICE in _running_services(command_runner, project_root, sources, environment):
+        outcome = _run(
             command_runner,
             _compose_args(project_root, sources, "up", "-d", "--no-deps", "--force-recreate", SERVICE),
             project_root,
             environment,
         )
-        if recreate.returncode != 0:
-            detail = str(recreate.stderr or recreate.stdout or "").strip()[:500]
+        if outcome.returncode != 0:
+            detail = str(outcome.stderr or outcome.stdout or "").strip()[:500]
             raise FrontProxyError(f"Could not recreate {SERVICE}; restore from {archive}: {detail}")
         result["recreated"].append(SERVICE)
     result["applied"] = True

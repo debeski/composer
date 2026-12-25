@@ -142,9 +142,9 @@ class MigrateTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _migrate(self):
+    def _migrate(self, **options):
         with patch("composer.maintenance_migration.shutil.which", return_value="/usr/bin/docker"):
-            return mm.migrate(str(self.root), ["compose.yml"], command_runner=self.docker)
+            return mm.migrate(str(self.root), ["compose.yml"], command_runner=self.docker, **options)
 
     def _commands(self):
         return [" ".join(call) for call in self.docker.calls]
@@ -165,6 +165,18 @@ class MigrateTests(unittest.TestCase):
         self.assertTrue(any("exec -T composer-agent python -m composer maintenance publish" in c for c in commands))
         self.assertTrue(any("up -d --no-deps --force-recreate caddy" in c for c in commands))
         self.assertEqual(outcome["recreated"], ["caddy"])
+
+    def test_check_fix_leaves_the_page_the_running_proxy_mounts(self):
+        """Without the file its container could not start again."""
+        page = self.root / ".proxy" / "maintenance.html"
+        page.write_bytes((FIXTURES / "maintenance-stock-1.8.html").read_bytes())
+        outcome = self._migrate(recreate=False)
+        self.assertTrue(outcome["applied"] and page.is_file())
+        self.assertEqual(outcome["recreated"], [])
+        self.assertTrue((Path(outcome["backup_root"]) / "maintenance-migration" / ".proxy" / "maintenance.html").is_file())
+        self.assertFalse(any("--force-recreate" in command for command in self._commands()))
+        mm.retire_page(self.root)
+        self.assertFalse(page.exists())
 
     def test_a_customised_page_becomes_the_override(self):
         (self.root / ".proxy" / "maintenance.html").write_text("<p>our own page</p>", encoding="utf-8")

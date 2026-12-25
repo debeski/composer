@@ -22,7 +22,7 @@ class ProxyRepairsMixin:
             consequences.append(
                 "Move the maintenance page to Composer: rewrite the proxy config to serve it from "
                 "the runtime volume, drop the .proxy/maintenance.html mount, keep a customised page "
-                "as .proxy/maintenance/, publish it through composer-agent and recreate the proxy."
+                "as .proxy/maintenance/, publish it through composer-agent."
             )
         if maintenance_unpublished:
             consequences.append("Publish the maintenance page through composer-agent.")
@@ -58,13 +58,12 @@ class ProxyRepairsMixin:
                         ".",
                         self._maintenance_compose_files(),
                         environment=self._compose_env_with_secrets(),
+                        recreate=False,
                     )
+                    self._fix_retire_page = True
                     detail = f"Migrated {', '.join(outcome['files'])}"
                     if outcome["override"]:
                         detail += f"; kept the customised page as {outcome['override']}"
-                    if outcome["recreated"]:
-                        detail += f"; recreated {', '.join(outcome['recreated'])}"
-                        self._note_recreated(outcome["recreated"])
                     fixes.append(_result(OK, "fix:maintenance-page", f"{detail}. Backup: {outcome['backup_root']}"))
                 except (OSError, StackCleanupError) as exc:
                     fixes.append(_result(FAIL, "fix:maintenance-page", str(exc)))
@@ -95,7 +94,7 @@ class ProxyRepairsMixin:
                 "media/public/, branding and managed images and fonts to everyone, and ask DjangoLux before "
                 "serving any other /media/ file. Uploads your site shows to signed-out visitors (product "
                 "photos, for example) must first be listed in DLUX_PUBLIC_MEDIA or moved under media/public/. "
-                "The proxy config is validated, archived under .xclude/composer-check/ and the proxy recreated."
+                "The proxy config is validated, archived under .xclude/composer-check/ and the proxy restarted at once."
             )
         if media_headers and not media_exposed:
             consequences.append(
@@ -103,7 +102,7 @@ class ProxyRepairsMixin:
                 "Content-Security-Policy and Content-Disposition: attachment (raster images and PDF stay inline) to "
                 "the /media/ routes, and the maintenance page's Content-Security-Policy, in "
                 + ", ".join(media_headers)
-                + ". The proxy config is validated, archived under .xclude/composer-check/ and the proxy recreated."
+                + ". The proxy config is validated, archived under .xclude/composer-check/ and the proxy restarted at once."
             )
 
     def _apply_stored_files(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
@@ -125,15 +124,18 @@ class ProxyRepairsMixin:
             else:
                 try:
                     outcome = media_migration.migrate(
-                        ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
+                        ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets(), recreate=False
                     )
                     detail = (
                         f"Made stored files private: {', '.join(outcome['files'])}" if media_exposed
                         else f"Added the stored-file serving headers: {', '.join(outcome['files'])}"
                     )
-                    if outcome["recreated"]:
-                        detail += f"; recreated {', '.join(outcome['recreated'])}"
-                        self._note_recreated(outcome["recreated"])
+                    restarted, trouble = self._restart_proxies()
+                    if restarted:
+                        detail += f"; restarted {', '.join(restarted)}"
+                    if trouble:
+                        fixes.append(_result(FAIL, "fix:stored-files", f"{detail}. {trouble}"))
+                        return
                     fixes.append(_result(OK, "fix:stored-files", f"{detail}. Backup: {outcome['backup_root']}"))
                 except (OSError, StackCleanupError) as exc:
                     fixes.append(_result(FAIL, "fix:stored-files", str(exc)))
@@ -145,8 +147,7 @@ class ProxyRepairsMixin:
                 "Let DLUX_FRONT_PROXY in the secrets file choose the front proxies Caddy trusts ("
                 + ", ".join(front_proxy_files)
                 + "). Left unset, Caddy keeps trusting every private network. The Compose and Caddy "
-                "configuration is validated, the originals archived under .xclude/composer-check/ and a "
-                "running caddy recreated."
+                "configuration is validated, the originals archived under .xclude/composer-check/."
             )
 
     def _apply_front_proxy(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
@@ -155,12 +156,9 @@ class ProxyRepairsMixin:
         if front_proxy_files:
             try:
                 outcome = front_proxy.migrate(
-                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets(), recreate=False
                 )
                 detail = f"Caddy reads its trusted front proxies from DLUX_FRONT_PROXY: {', '.join(outcome['files'])}"
-                if outcome["recreated"]:
-                    detail += f"; recreated {', '.join(outcome['recreated'])}"
-                    self._note_recreated(outcome["recreated"])
                 if outcome["notes"]:
                     detail += ". " + " ".join(outcome["notes"])
                 fixes.append(_result(OK, "fix:front-proxy", f"{detail}. Backup: {outcome['backup_root']}"))
@@ -218,6 +216,7 @@ class ProxyRepairsMixin:
                         "Could not locate removable service blocks for: "
                         + ", ".join(not_found)
                     )
+                self._note_loaded([*outcome["proxy_services_reloaded"], *outcome["proxy_services_restarted"]])
                 changes = []
                 if outcome["removed_services"]:
                     changes.append(
@@ -257,8 +256,8 @@ class ProxyRepairsMixin:
             consequences.append(
                 f"Set up Caddy for CADDY_HTTPS and CADDY_BIND as the secrets file says ({', '.join(plan['https_files'])}): "
                 "its ports, and with HTTPS port 443, the certificate switch and .proxy/sites/. The Compose and Caddy "
-                "configuration is validated, the originals archived under .xclude/composer-check/ and a running caddy "
-                "recreated; that fails when another program holds the port."
+                "configuration is validated, the originals archived under .xclude/composer-check/. Recreating caddy "
+                "fails when another program holds the port."
             )
 
     def _apply_https(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
@@ -266,12 +265,9 @@ class ProxyRepairsMixin:
         if plan.get("https_files"):
             try:
                 # After front-proxy, which brings the global block to the form this step knows.
-                outcome = edge.migrate(".", self._maintenance_compose_files(), self._compose_env_with_secrets())
+                outcome = edge.migrate(".", self._maintenance_compose_files(), self._compose_env_with_secrets(), recreate=False)
                 if outcome["applied"]:
                     detail = f"Caddy follows CADDY_HTTPS and CADDY_BIND: {', '.join(outcome['files'])}"
-                    if outcome["recreated"]:
-                        detail += f"; recreated {', '.join(outcome['recreated'])}"
-                        self._note_recreated(outcome["recreated"])
                     fixes.append(_result(OK, "fix:https", f"{detail}. Backup: {outcome['backup_root']}"))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:https", str(exc)))
@@ -281,8 +277,7 @@ class ProxyRepairsMixin:
             consequences.append(
                 f"Let the proxy send the stored files DjangoLux approves ({', '.join(plan['send_files'])}; stack "
                 "schema 6), so a slow download no longer holds one of the app's few threads. Who may open a file does "
-                "not change. The proxy config is validated, archived under .xclude/composer-check/ and the proxy "
-                "recreated."
+                "not change. The proxy config is validated and archived under .xclude/composer-check/."
             )
 
     def _apply_send_files(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
@@ -291,13 +286,10 @@ class ProxyRepairsMixin:
             try:
                 # Last schema step: it reads the layout the steps above left.
                 outcome = send_files.migrate(
-                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets(), recreate=False
                 )
                 if outcome["applied"]:
                     detail = f"The proxy sends the stored files DjangoLux approves: {', '.join(outcome['files'])}"
-                    if outcome["recreated"]:
-                        detail += f"; recreated {', '.join(outcome['recreated'])}"
-                        self._note_recreated(outcome["recreated"])
                     fixes.append(_result(OK, "fix:send-files", f"{detail}. Backup: {outcome['backup_root']}"))
             except (OSError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:send-files", str(exc)))

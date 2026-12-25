@@ -103,7 +103,7 @@ missing is a **WARN**. `composer check --fix` adds what is missing to the genera
 shape in place, with no particular DjangoLux needed: it inserts the snippet and the
 imports (Caddy), or the maps and `add_header` lines (nginx), and the maintenance
 CSP lines. It keeps the schema stamp, validates the new config, archives the
-originals under `.xclude/composer-check/` and recreates the proxy. A route that sets
+originals under `.xclude/composer-check/` and restarts the proxy. A route that sets
 some of these headers itself is left for a human; the finding says what to copy
 from a fresh `python -m dlux startproject`.
 

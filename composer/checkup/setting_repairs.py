@@ -156,8 +156,7 @@ class SettingRepairsMixin:
                 "Email step can show them, and pass the relay its certificate settings (SMTP_RELAY_TLS_VERIFY, "
                 "SMTP_RELAY_CA_FILE) (" + ", ".join(relay_env_files) + "). The password stays on "
                 "smtp-relay; web only learns whether one is set. The Compose configuration is validated, the "
-                "original archived under .xclude/composer-check/ and running web, worker and smtp-relay "
-                "recreated."
+                "original archived under .xclude/composer-check/."
             )
 
     def _apply_relay_env(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
@@ -166,7 +165,7 @@ class SettingRepairsMixin:
         if relay_env_files:
             try:
                 outcome = relay_env.migrate(
-                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets()
+                    ".", self._maintenance_compose_files(), environment=self._compose_env_with_secrets(), recreate=False
                 )
                 if outcome["applied"]:
                     sharing = stack_lifecycle.join(
@@ -176,9 +175,6 @@ class SettingRepairsMixin:
                         f"{sharing} share the SMTP relay's settings (password excepted): "
                         + ", ".join(outcome["files"])
                     )
-                    if outcome["recreated"]:
-                        detail += f"; recreated {', '.join(outcome['recreated'])}"
-                        self._note_recreated(outcome["recreated"])
                     fixes.append(_result(OK, "fix:relay-env", f"{detail}. Backup: {outcome['backup_root']}"))
             except (OSError, ValueError, StackCleanupError) as exc:
                 fixes.append(_result(FAIL, "fix:relay-env", str(exc)))

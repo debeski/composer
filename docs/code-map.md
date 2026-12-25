@@ -51,7 +51,7 @@ file says what it is for; this page says which file to open.
 4. `apply_fixes`: the confirmation and the repairs in their one order. Each repair is a pair of
    methods, `_explain_…` (what the operator reads) and `_apply_…` (what is done), side by side in
    `server_repairs`, `proxy_repairs`, `setting_repairs`, `layout_repairs` or `schema_repairs`.
-5. `recreation` and `lifecycle_forecast`: bringing the running stack to the files, and saying so
+5. `recreation`, `proxy_reload`, `unfinished_work` and `lifecycle_forecast`: bringing the running stack to the files, and saying so
    beforehand.
 
 The other modules each hold the findings of one topic (`stored_files`, `redis_data`,

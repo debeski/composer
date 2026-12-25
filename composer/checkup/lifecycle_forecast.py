@@ -114,6 +114,8 @@ class LifecycleForecastMixin:
             lines.append(
                 f"--no-recreate: running services keep the definition they were created from until you run "
                 f"'{apply}', which recreates the changed ones."
+                + (" The proxy is restarted all the same, so that the stored files are private at once."
+                   if plan.get("media_exposed") or plan.get("media_headers") else "")
             )
             return lines
         if not (life["recreate"] or life["resident"]):

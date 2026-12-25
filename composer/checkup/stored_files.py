@@ -124,7 +124,7 @@ class StoredFilesMixin:
         steps = []
         by_hand = ""
         if state["hardenable"]:
-            steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is recreated).")
+            steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is restarted).")
         if manual:
             restart = " or ".join(sorted({"caddy" if entry.endswith("Caddyfile") else "nginx" for entry in manual}))
             steps.append(

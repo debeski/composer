@@ -5,6 +5,7 @@ used to leave the running stack on its old definition (and dropped services
 running orphaned) until the operator found the right Compose command.
 """
 
+import errno
 import io
 import json
 import os
@@ -127,11 +128,11 @@ class FinishFixTests(_InTempProject):
     ROWS = [_row("web"), _row("caddy"), _row("smtp", state="exited"), _row("db"),
             _row("dlux-updater"), _row("composer-agent"), _row("composer-executor")]
 
-    def _launcher(self, *, recreated=(), forced=(), secrets=(True, "")):
+    def _launcher(self, *, restarted=(), forced=(), secrets=(True, "")):
         launcher = DockerComposeLauncher()
         launcher.services = sorted(self.BEFORE["services"])
         launcher.active_compose_files = ["compose.yml"]
-        launcher._fix_recreated = set(recreated)
+        launcher._fix_restarted = set(restarted)
         launcher._fix_force_recreate = set(forced)
         self.calls = []
 
@@ -191,12 +192,20 @@ class FinishFixTests(_InTempProject):
         self.assertNotIn("smtp", recreated)
         self.assertNotIn("db", recreated)
 
-    def test_a_service_its_repair_recreated_is_not_recreated_again_but_is_waited_for(self):
-        launcher = self._launcher(recreated={"caddy"})
+    def test_a_service_a_repair_restarted_is_recreated_when_its_definition_changed_too(self):
+        """A restart keeps the old definition: `web` never got the DLUX_KEY an earlier repair passed it."""
+        launcher = self._launcher(restarted={"caddy", "web"})
         launcher._finish_fix(_args(), self._baseline(launcher))
 
-        self.assertEqual(self.recreate.call_args_list[0].args[0], ["web"])
-        self.assertEqual(sorted(self.wait.call_args_list[0].args[0]), ["caddy", "web"])
+        self.assertEqual(self.recreate.call_args_list[0].args[0], ["caddy", "web"])
+
+    def test_a_service_that_was_only_restarted_is_waited_for(self):
+        launcher = self._launcher(restarted={"db"})
+        fixes = launcher._finish_fix(_args(), self._baseline(launcher))
+
+        self.assertEqual(self.recreate.call_args_list[0].args[0], ["caddy", "web"])
+        self.assertEqual(sorted(self.wait.call_args_list[0].args[0]), ["caddy", "db", "web"])
+        self.assertIn("(db restarted)", [f for f in fixes if f["name"] == "fix:recreate"][0]["message"])
 
     def test_a_panel_apply_leaves_the_pair_it_runs_in_to_start_sh(self):
         launcher = self._launcher()
@@ -293,6 +302,109 @@ class FinishFixTests(_InTempProject):
         self.assertTrue(all(f["level"] != FAIL for f in fixes), fixes)
 
 
+class ProxyFileTests(_InTempProject):
+    """A proxy whose own file changed while its definition stands: a restart loads it, `up` does not."""
+
+    MODEL = _model(web={"image": "app:1"}, caddy={"image": "caddy:2"})
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".proxy").mkdir()
+        self.file = self.root / ".proxy" / "Caddyfile"
+        self.file.write_text("one")
+        self.launcher = DockerComposeLauncher()
+        self.started = "2026-12-26T10:00:00Z"
+        self.compose, self.failing = [], ()
+
+        def compose(argv, timeout=None, **_kwargs):
+            self.compose.append(list(argv))
+            return (False, "", "cannot restart") if argv[0] in self.failing else (True, "", "")
+
+        self.recreate = Mock(return_value=(True, "", ""))
+        for name, new in {
+            "compose_config_json": Mock(side_effect=lambda: self.MODEL), "resolve_secrets": Mock(return_value=(True, "")),
+            "run_docker_compose": Mock(side_effect=compose), "recreate_containers": self.recreate,
+            "_wait_healthy": Mock(return_value=(True, "")), "_image_drift": Mock(return_value={}),
+            "_container_states": Mock(side_effect=lambda: [{**_row(name), "started_at": self.started} for name in ("web", "caddy")]),
+        }.items():
+            patcher = patch.object(self.launcher, name, new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.baseline = self.launcher._lifecycle_baseline()
+
+    def _finish(self, **over):
+        return self.launcher._finish_fix(_args(**over), self.baseline)
+
+    def test_it_is_restarted_once_and_never_recreated(self):
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(self.compose, [["restart", "--no-deps", "caddy"]])
+        self.recreate.assert_not_called()
+        self.assertEqual([(f["name"], f["level"]) for f in fixes], [("fix:recreate", OK)])
+        self.assertIn("Caddy restarted", fixes[0]["message"])
+
+    def test_an_unchanged_file_restarts_nothing(self):
+        self.assertEqual((self._finish(), self.compose), ([], []))
+
+    def test_no_recreate_leaves_it_and_names_the_restart_until_it_happened(self):
+        self.file.write_text("two")
+        fixes = self._finish(no_recreate=True)
+        self.assertEqual(self.compose, [])
+        self.assertIn("./start.sh restart caddy", fixes[0]["message"])
+        self.assertIn("'./start.sh restart caddy'", self.launcher._check_pending_recreate()["fix"])
+        self.started = "2026-12-26T11:00:00Z"
+        self.assertIsNone(self.launcher._check_pending_recreate())
+
+    def test_stored_files_do_not_wait_and_a_later_change_is_loaded_too(self):
+        self.file.write_text("two")
+        self.assertEqual(self.launcher._restart_proxies(), (["caddy"], ""))
+        self._finish(no_recreate=True)
+        self.assertEqual(self.compose, [["restart", "--no-deps", "caddy"]])
+        self.file.write_text("three")
+        self._finish()
+        self.assertEqual(len(self.compose), 2)
+
+    def test_a_restart_that_fails_is_a_failure_and_stays_on_the_list(self):
+        self.failing = ("restart",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(fixes[0]["level"], FAIL)
+        self.assertIn("cannot restart", fixes[0]["message"])
+        self.assertIsNotNone(self.launcher._check_pending_recreate())
+
+    def test_the_old_page_goes_once_no_running_proxy_can_mount_it(self):
+        page = self.root / ".proxy" / "maintenance.html"
+        page.write_text("old")
+        self.launcher._fix_retire_page = True
+        after = _model(web={"image": "app:1"}, caddy={"image": "caddy:2", "environment": {"A": "1"}})
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            self._finish(no_recreate=True)
+            self.assertTrue(page.exists(), "the running caddy still mounts it")
+            self._finish()
+        self.recreate.assert_called_once_with(["caddy"])
+        self.assertFalse(page.exists())
+        self.assertEqual(len(list(self.root.glob(".xclude/composer-check/*/maintenance-page/.proxy/maintenance.html"))), 1)
+
+    def test_a_run_the_disk_stopped_names_what_it_had_changed(self):
+        """It used to say only that nothing was restarted, and no later check knew better."""
+        from composer import stack_lifecycle
+
+        stack_lifecycle.reserve_pending(self.root)
+        size = (self.root / stack_lifecycle.PENDING_FILE).stat().st_size
+        self.file.write_text("two")
+        after = _model(web={"image": "app:1", "environment": {"DLUX_KEY": "x"}}, caddy={"image": "caddy:2"})
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            entries = self.launcher._report_unfinished(self.baseline)
+        self.assertEqual([entry["level"] for entry in entries], [WARN, WARN])
+        self.assertIn("had changed web", entries[0]["message"])
+        self.assertIn("./start.sh restart caddy", entries[1]["message"])
+        self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+        self.assertEqual(sorted(stack_lifecycle.read_pending(self.root)), ["caddy", "web"])
+        self.assertEqual((self.root / stack_lifecycle.PENDING_FILE).stat().st_size, size, "it needs no new room on a full disk")
+        finding = self.launcher._check_pending_recreate()
+        self.assertIn("Then run './start.sh restart caddy'", finding["fix"])
+
+
 class _FakeDocker:
     """Docker and Compose for one project, answered from the Compose files on disk.
 
@@ -387,6 +499,65 @@ DROPPED_AFTER = """services:
     image: composer:1
     environment: {COMPOSER_AGENT_RESTART_SERVICES: "web,worker"}
 """
+
+
+class StoppedRunTests(_InTempProject):
+    """A full disk in the middle of the repairs, through the whole run."""
+
+    def _run(self, **stubs):
+        (self.root / "compose.yml").write_text(DROPPED_BEFORE, encoding="utf-8")
+        docker = _FakeDocker({"web": "c-web", "worker": "c-worker"})
+        launcher = DockerComposeLauncher()
+        with patch("sys.stdout", new_callable=io.StringIO), patch.object(launcher, "run_command", side_effect=docker), \
+                patch.object(launcher, "resolve_secrets", return_value=(True, "")), \
+                patch.object(launcher, "_check_docker", return_value=[]), patch.object(launcher, "_diagnose", return_value=[]), \
+                patch.object(launcher, "_recheck_after_fix"):
+            for name, value in stubs.items():
+                patch.object(launcher, name, value).start()
+            self.addCleanup(patch.stopall)
+            _results, fixes = launcher.collect_checkup(_args())
+        return docker, fixes
+
+    def test_the_services_its_finished_repairs_changed_are_named(self):
+        from composer.stack_lifecycle import read_pending
+
+        plan = {"fixes": [], "refused": False, "pending": True}
+
+        def apply(launcher):
+            def run(_args, _results, plan):
+                launcher._fix_baseline = launcher._lifecycle_baseline()
+                (self.root / "compose.yml").write_text(DROPPED_AFTER, encoding="utf-8")
+                raise OSError(errno.ENOSPC, "No space left on device", ".xclude/x")
+            return run
+
+        with patch.object(DockerComposeLauncher, "_fix_plan", return_value=plan), \
+                patch.object(DockerComposeLauncher, "_apply_fixes", lambda self, *args: apply(self)(*args)):
+            docker, fixes = self._run(_fix_composer_pin=Mock(return_value=[]))
+        self.assertEqual([(f["name"], f["level"]) for f in fixes], [("check-fix", FAIL), ("fix:recreate", WARN)])
+        self.assertIn("web and worker", fixes[1]["message"])
+        self.assertEqual(docker.recreated, [])
+        self.assertEqual(sorted(read_pending(self.root)), ["web", "worker"])
+
+    def test_a_pin_the_disk_refuses_keeps_the_earlier_fixes_in_the_report(self):
+        done = {"level": OK, "name": "fix:one", "message": ""}
+        full = OSError(errno.ENOSPC, "No space left on device", ".composer-image")
+        _docker, fixes = self._run(_maybe_fix=Mock(return_value=[done]), _fix_composer_pin=Mock(side_effect=full))
+        self.assertEqual([f["name"] for f in fixes], ["fix:one", "check-fix"])
+
+    def test_no_repair_starts_when_the_record_has_no_room(self):
+        launcher = DockerComposeLauncher()
+        launcher._capture_lifecycle = True
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with patch("composer.stack_lifecycle.reserve_pending", side_effect=full), \
+                patch.object(launcher, "_lifecycle_baseline", return_value={}), \
+                patch.object(launcher, "_fix_plan", return_value={"fixes": [], "refused": False, "pending": True}), \
+                patch.object(launcher, "_fix_consequences", return_value=[]), \
+                patch.object(launcher, "_apply_owner_heal"), patch.object(launcher, "_apply_secret_writes") as first, \
+                patch("composer.confirmation.confirm", return_value=True), patch("sys.stdout", new_callable=io.StringIO):
+            fixes = launcher._maybe_fix(_args(), [])
+        self.assertEqual([f["name"] for f in fixes], ["check-fix"])
+        self.assertTrue(launcher._fix_stopped)
+        first.assert_not_called()
 
 
 class DroppedServiceRunTests(_InTempProject):

@@ -402,6 +402,12 @@ class MigrateTests(unittest.TestCase):
         outcome = self._migrate(again)
         self.assertEqual((outcome["applied"], outcome["files"], again.calls), (False, [], []))
 
+    def test_check_fix_has_the_file_written_and_no_container_touched(self):
+        docker = FakeDocker(self.root)
+        outcome = re_.migrate(str(self.root), ["compose.yml"], environment={}, command_runner=docker, recreate=False)
+        self.assertEqual((outcome["files"], outcome["recreated"]), (["compose.yml"], []))
+        self.assertFalse([call for call in docker.calls if "up" in call])
+
     def test_a_schema_5_stack_recreates_its_worker_too(self):
         from composer import worker_migration
 
@@ -622,14 +628,15 @@ class CheckFixTests(unittest.TestCase):
         shown = json.dumps(confirm.call_args.args if confirm.called else []) + stdout.getvalue()
         return fixes, migrate, shown
 
-    def test_the_fix_runs_and_reports_the_recreate(self):
+    def test_the_fix_writes_the_file_and_leaves_the_containers_to_the_end_of_the_run(self):
         fixes, migrate, printed = self._fix()
         migrate.assert_called_once()
         self.assertEqual(migrate.call_args.args[1], ["compose.yml"])
         self.assertEqual(migrate.call_args.kwargs["environment"], {})
         entry = [fix for fix in fixes if fix["name"] == "fix:relay-env"][0]
         self.assertEqual(entry["level"], OK)
-        self.assertIn("recreated web, smtp-relay", entry["message"])
+        self.assertIs(migrate.call_args.kwargs["recreate"], False)
+        self.assertNotIn("recreated", entry["message"])
         self.assertIn("Share the SMTP relay's host, port, encryption and user", printed)
 
     def test_the_fix_gets_the_secrets_so_a_recreate_never_runs_on_defaults(self):

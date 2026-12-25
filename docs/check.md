@@ -15,7 +15,7 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | --- | --- |
 | `--fix` | plan the repairs, list their consequences, ask, apply them, then bring the running stack to the changed files (see [below](#how---fix-is-guarded)) |
 | `-y`, `--yes` | answer the confirmation in advance ([confirmation guard](commands.md#confirmation-guard)) |
-| `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them ([after the repairs](#after-the-repairs)) |
+| `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them; only the stored-files repair still restarts the proxy ([after the repairs](#after-the-repairs)) |
 | `--deep` | also relay the app-level doctor ([`deep`](#deep)), and walk every entry for [`app-permissions`](#app-permissions) |
 | `--deep-service`, `--deep-command` | where and what `--deep` runs (default `web`, `python manage.py dlux_doctor`) |
 | `--files [FOLDER]`, `--dlux VERSION` | judge the files in FOLDER by their text alone ([below](#judging-files-alone)) |
@@ -145,7 +145,10 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    `celery` removal, stamp repair. A failed obsolete-services cleanup stops there.
    When the filesystem stops a repair (a full disk, a folder Composer cannot write),
    the run ends with a `check-fix` FAIL naming the path. The file it was writing is as it
-   was, nothing is restarted, and the report, `--json` included, is still printed.
+   was, no service is recreated, and the report, `--json` included, is still printed. A
+   `fix:recreate` WARN names the running services that finished repairs had already
+   changed, and [`pending-recreate`](#pending-recreate) keeps saying so until they are
+   recreated (its record takes its place on the disk before the first repair writes).
 5. **Finish what changed.** The stack is brought to the files the repairs wrote, in the
    same run ([after the repairs](#after-the-repairs)).
 6. **Re-check.** After a repair the services are discovered again. `app-permissions`
@@ -192,8 +195,11 @@ the repairs left them, and compares the two one service at a time, key order asi
   was running (or restarting), and every service the repairs added to a running stack,
   is recreated with `docker compose up -d --no-deps --force-recreate`, so its
   start-up steps run, with the deployment's secrets loaded and refused when they
-  cannot be read. A service its own repair already recreated (the proxy, `caddy`,
-  `web` for the relay settings) is not recreated twice. Then the health check runs
+  cannot be read. The repairs themselves only write files, so each service is
+  recreated once, on the files as the last repair left them. A proxy whose own file
+  changed while its definition stands is restarted (`docker compose restart
+  --no-deps`): it reads the file, on the container and image it has. The stored-files
+  repair restarts it at once, before the repairs after it. Then the health check runs
   for those services alone, with the per-container settle window
   ([health check](deploying.md#health-check)). A stopped service stays stopped and
   takes its new definition when it next starts; in development (`-d`) a service the
@@ -211,8 +217,10 @@ the repairs left them, and compares the two one service at a time, key order asi
   runs the new definition.
 - **`--no-recreate`** keeps the files-only behaviour for an operator who schedules
   the restart: nothing is recreated, dropped services are still removed (nothing else
-  would remove them), and `pending-recreate` names what `./start.sh` will recreate.
-  `-y` still recreates.
+  would remove them), and `pending-recreate` names what `./start.sh` will recreate, or
+  the proxy that only needs `./start.sh restart caddy`. The one exception is the
+  stored-files repair: it closes a security gap, so the proxy is restarted all the
+  same. `-y` still recreates.
 
 Each step reports itself as a fix: `fix:remove-services`, `fix:recreate` and
 `fix:recreate-resident`. A recreate that fails or does not stay healthy is a FAIL
@@ -1098,13 +1106,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** the services a `check --fix` or a `check --beta` / `--stable` switch
   left on the definition they were created from (`--no-recreate`, the resident pair
-  after an Operations panel apply, a recreate it refused), recorded with their
+  after an Operations panel apply, a recreate it refused, a run the filesystem
+  stopped), and a proxy that has not read its changed file, recorded with their
   container in
   `.xclude/composer-check/pending-recreate.json`. No finding when there is no record,
-  or once each recorded container has been replaced.
+  or once each recorded container has been replaced (for a proxy file: restarted).
 - **WARN** a recorded container still runs: a restart keeps it, and with it the old
   definition.
-- **Fix:** run `./start.sh`, which recreates the services whose definition changed.
+- **Fix:** run `./start.sh`, which recreates the services whose definition changed; for
+  a proxy file, `./start.sh restart caddy`.
 - **`--fix`:** nothing for this finding; checked again after the repairs.
 
 #### `versions`

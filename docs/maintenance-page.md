@@ -81,7 +81,8 @@ agent 1.7+) migrates it:
    anything;
 3. it keeps a customised page as the `.proxy/maintenance/` override;
 4. it archives the originals under `.xclude/composer-check/`, publishes through the
-   agent and recreates the proxy.
+   agent and recreates the proxy at the end of the run. The old page leaves the project
+   folder after that: the running container mounts it.
 
 The files are restamped 2 → 3 ([stamps](stack-migrations.md#stamps)).
 `composer/assets/maintenance.html.tmpl` is kept only to recognise a stock legacy

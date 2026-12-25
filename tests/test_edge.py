@@ -156,7 +156,7 @@ class StackTests(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
 
-    def migrate(self, environment, refuse=""):
+    def migrate(self, environment, refuse="", **options):
         def runner(args, **_kwargs):
             failed = bool(refuse) and refuse in args
             return SimpleNamespace(returncode=int(failed), stdout='{"services": {"caddy": {}}}', stderr="port is already allocated")
@@ -164,7 +164,7 @@ class StackTests(unittest.TestCase):
         with patch("composer.edge.repair.shutil.which", return_value="/usr/bin/docker"), \
                 patch("composer.edge.repair._active_proxy_mounts", return_value=[]), \
                 patch("composer.edge.repair._running_services", return_value={"caddy"}):
-            return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner)
+            return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner, **options)
 
     def finding(self, environment, ports=()):
         launcher = DockerComposeLauncher()
@@ -235,6 +235,10 @@ class StackTests(unittest.TestCase):
     def test_a_taken_port_says_so(self):
         with self.assertRaisesRegex(edge.EdgeError, "already allocated"):
             self.migrate(ON, refuse="up")
+
+    def test_check_fix_has_the_files_written_and_no_container_touched(self):
+        outcome = self.migrate(ON, refuse="up", recreate=False)
+        self.assertEqual((outcome["files"], outcome["recreated"]), ([".proxy/Caddyfile", "compose.yml"], []))
 
     def test_the_app_s_address_must_be_https_too(self):
         self.migrate(ON)

@@ -135,7 +135,10 @@ class CheckRunMixin:
         self._capture_lifecycle = bool(getattr(args, "fix", False))
         self._fix_confirmed = False
         self._fix_baseline = None
-        self._fix_recreated = set()
+        self._fix_restarted = set()
+        self._fix_loaded = {}
+        self._fix_retire_page = False
+        self._fix_stopped = False
         self._fix_force_recreate = set()
         self._operator_choices = {}
         self._skipped_questions = []
@@ -160,13 +163,18 @@ class CheckRunMixin:
         fixed = switched + (self._maybe_fix(args, results) if args.fix else [])
         if args.fix:
             # After the other repairs: hardening re-renders the block on its tag.
-            pinned = self._fix_composer_pin(args)
+            try:
+                pinned = self._fix_composer_pin(args)
+            except OSError as exc:
+                self._fix_stopped, pinned = True, [_stopped(exc)]
             if pinned:
                 fixed.extend(pinned)
                 index = next((i for i, r in enumerate(results) if r["name"] == "composer-channel"), None)
                 if index is not None:
                     results[index] = self._check_composer_channel()
-            if self._fix_confirmed:
+            if self._fix_stopped:
+                fixed.extend(self._report_unfinished(self._fix_baseline))
+            elif self._fix_confirmed:
                 fixed.extend(self._finish_fix(args, self._fix_baseline))
                 # Last: whatever this run itself left root-owned in Composer's own folders
                 # (an app-permissions walk's manifest, a helper container's archive).

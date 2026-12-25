@@ -23,6 +23,7 @@ def apply_proxy_updates(
     archive_name: str,
     environment: Mapping[str, str] | None = None,
     command_runner=subprocess.run,
+    recreate: bool = True,
 ) -> Dict[str, Any]:
     """Write a proxy rewrite: validated in the proxy's own image, the originals archived, the proxy recreated."""
     result: Dict[str, Any] = {
@@ -64,19 +65,19 @@ def apply_proxy_updates(
     result["backup_root"] = str(archive)
     write_updates(project_root, updates, archive / archive_name)
 
-    running = _running_services(command_runner, project_root, sources, environment)
+    running = _running_services(command_runner, project_root, sources, environment) if recreate else ()
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     for service in ("caddy", "nginx"):
         if service not in running or service not in services:
             continue
-        recreate = _run(
+        outcome = _run(
             command_runner,
             _compose_args(project_root, sources, "up", "-d", "--no-deps", "--force-recreate", service),
             project_root,
             environment,
         )
-        if recreate.returncode != 0:
-            detail = str(recreate.stderr or recreate.stdout or "").strip()[:500]
+        if outcome.returncode != 0:
+            detail = str(outcome.stderr or outcome.stdout or "").strip()[:500]
             raise StackCleanupError(f"Could not recreate {service}; restore from {archive}: {detail}")
         result["recreated"].append(service)
     result["applied"] = True

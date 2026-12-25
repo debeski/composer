@@ -137,5 +137,5 @@ class AppDataAccessMixin:
             restarted = app_permissions.restart_refused(self, config, exited=True)
             if restarted:
                 detail += f". Restarted {', '.join(restarted)}, which had stopped on the refusal"
-                self._note_recreated(restarted)
+                self._note_restarted(restarted)
         return _result(OK, "fix:app-permissions", detail + ".")

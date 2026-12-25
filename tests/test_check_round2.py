@@ -809,7 +809,7 @@ class AppPermissionsCheckTests(_Project):
         self.assertTrue(restart.call_args.kwargs["exited"])
         self.assertIn("Restarted web", entry["message"])
         self.assertIn(app_permissions.KEEP_NAME, entry["message"])
-        self.assertIn("web", self.launcher._fix_recreated)
+        self.assertIn("web", self.launcher._fix_restarted)
 
     def test_no_keep_file_before_the_containers_exist(self):
         summary = {"manifest": "", "targets": []}
