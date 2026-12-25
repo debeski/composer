@@ -50,6 +50,12 @@ def _build_operations(args, services, *, only_defined=False):
     launcher.compose_file = args.file
     launcher.dev_mode = args.dev
     launcher.resolve_active_compose_files()
+    # A recreated container is built from the interpolated compose config, so it
+    # needs the deployment's secrets — a restart reuses the existing container
+    # and never did. Without them the new container would come up on compose
+    # defaults and a placeholder SECRET_KEY; refuse instead (see restart()).
+    secrets_ok, secrets_error = launcher.resolve_secrets()
+    # They come before the config: `${VAR:?}` makes it unreadable without them.
     config = launcher.compose_config_json() or {}
     defined = config.get("services") if isinstance(config, dict) else None
     if not isinstance(defined, dict):
@@ -62,11 +68,6 @@ def _build_operations(args, services, *, only_defined=False):
     launcher.restart_mode = True
     launcher.restart_service = None
     launcher.restart_services = list(services)
-    # A recreated container is built from the interpolated compose config, so it
-    # needs the deployment's secrets — a restart reuses the existing container
-    # and never did. Without them the new container would come up on compose
-    # defaults and a placeholder SECRET_KEY; refuse instead (see restart()).
-    secrets_ok, secrets_error = launcher.resolve_secrets()
 
     def restart():
         # The service whose pre_start applies migrations must be RECREATED, not

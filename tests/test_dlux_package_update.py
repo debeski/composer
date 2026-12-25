@@ -707,13 +707,13 @@ class MigrationApplierRestartTests(unittest.TestCase):
         calls = self._restart(config)
         self.assertEqual(calls[0], ("recreate", []))
 
-    def _restart_defaults(self, config):
+    def _restart_defaults(self, config, launcher=None, calls=None):
         from composer import dlux_package_cli
 
         services, explicit = dlux_package_cli._restart_services(_RestartArgs())
         self.assertFalse(explicit)
-        calls = []
-        launcher = self._launcher(config, calls)
+        if launcher is None:
+            launcher = self._launcher(config, calls := [])
         with unittest.mock.patch("composer.launcher.DockerComposeLauncher", return_value=launcher):
             restart, _health = dlux_package_cli._build_operations(
                 _RestartArgs(), services, only_defined=not explicit)
@@ -743,6 +743,19 @@ class MigrationApplierRestartTests(unittest.TestCase):
             "celery": {"pre_start": [{"command": "python manage.py migrator"}]}, "web": {},
         }}
         self.assertEqual(self._restart_defaults(config), [("recreate", ["celery"]), ("restart", ["web"])])
+
+    def test_a_compose_file_that_requires_a_secret_is_read_with_the_secrets(self):
+        """`${VAR:?}` makes `docker compose config` fail until the secrets are loaded."""
+        config = {"services": {
+            "worker": {"pre_start": [{"command": "python manage.py migrator"}]}, "web": {},
+        }}
+        launcher = self._launcher(config, calls := [])
+        loaded = []
+        launcher.resolve_secrets = lambda: (loaded.append(True) or (True, ""))
+        launcher.compose_config_json = lambda: config if loaded else None
+        self.assertEqual(
+            self._restart_defaults(config, launcher, calls), [("recreate", ["worker"]), ("restart", ["web"])]
+        )
 
     def test_an_operator_list_is_used_as_given(self):
         from composer import dlux_package_cli
