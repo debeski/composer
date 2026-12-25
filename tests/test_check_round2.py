@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer import app_permissions, guidance, stack_schema
+from composer import app_permissions, guidance, stack_files, stack_schema
 from composer import worker_migration as wm
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
@@ -772,6 +772,17 @@ class AdminPassTests(_Project):
         self.assertIn("./start.sh run -m web createsuperuser", admin["fix"])
         self.assertEqual(database["level"], WARN)
         self.assertIn("published default admin_pass", database["message"])
+        self.assertIn("inside PostgreSQL first", database["fix"])
+
+    def test_where_a_pipeline_owns_the_files_nobody_is_sent_to_the_secrets_file_here(self):
+        self.write(stack_files.FILENAME, "repository\n")
+        with _in(self.root):
+            admin = self.launcher._check_admin_pass()
+            database = self.launcher._check_postgres_password()
+        for result in (admin, database):
+            self.assertIn(stack_files.SETTINGS, result["fix"])
+            self.assertNotIn("check --fix", result["fix"])
+        self.assertIn("./start.sh run -m web createsuperuser", admin["fix"])
         self.assertIn("inside PostgreSQL first", database["fix"])
 
     def test_a_missing_database_password_takes_the_compose_default(self):
