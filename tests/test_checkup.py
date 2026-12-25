@@ -767,6 +767,13 @@ class StackOnDluxTests(unittest.TestCase):
 
 
 class CheckupRunTests(unittest.TestCase):
+    def setUp(self):
+        """A run writes its record in the project folder, which must not be this checkout."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
     def test_failing_docker_yields_nonzero_exit(self):
         launcher = DockerComposeLauncher()
         with (

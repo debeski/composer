@@ -734,7 +734,7 @@ def _ok(name):
     return {"level": OK, "name": name, "message": ""}
 
 
-class CollectWiringTests(unittest.TestCase):
+class CollectWiringTests(_InTempProject):
     def _launcher(self):
         launcher = DockerComposeLauncher()
         launcher.services = []
