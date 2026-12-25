@@ -5,7 +5,7 @@ import sys
 
 from .. import confirmation
 from ..cli import (
-    parse_agent_off_args, parse_agent_restart_args, parse_agent_update_args, parse_pull_args, parse_restart_args,
+    parse_agent_off_args, parse_agent_restart_args, parse_agent_update_args, parse_args, parse_pull_args, parse_restart_args,
     parse_stop_args, parse_update_args,
 )
 from ..constants import EXECUTOR_SERVICE
@@ -16,6 +16,49 @@ AGENT_SERVICE = "composer-agent"
 
 class PipelineSettingsMixin:
     """Configures the update, pull, restart and stop pipelines from their arguments."""
+
+    def configure_start(self) -> bool:
+        """The plain start: only flags, which ``parse_args`` reads from the process itself. False when it was ``--version``."""
+        args = parse_args()
+
+        if args.version:
+            print(f"composer {self.composer_version}")
+            return False
+        self.no_migrate = args.no_migrate
+        self.skip_config = args.skip_config
+        self.force_makemigrations = args.make_migrations
+        self.dev_mode = args.dev
+        self.compose_file = args.file
+        self.resolve_active_compose_files()
+
+        self.target_app = args.app
+        self.build_images = args.build
+        if args.update:
+            # -u: pull then recreate. A service name scopes both the pull
+            # and the recreate so only that service is updated and restarted
+            # (Compose still starts its dependencies; dependents are left
+            # untouched unless their own image changed).
+            self.update_images = True
+            if isinstance(args.update, str):
+                self.pull_service = args.update
+                self.up_service = args.update
+        self.down_mode = args.down
+        self.stop_command = "--down"
+        self.down_volumes = args.volumes
+        self.purge = args.purge
+        self.assume_yes = args.yes
+        self.post_check_flag = args.post_check
+        self.skip_pre_check = args.no_pre_check
+
+        # Status reporting + version gate config (env, overridable by flags).
+        self.status_file = args.status_file or os.environ.get("COMPOSER_STATUS_FILE") or None
+        self.log_file = os.environ.get("COMPOSER_LOG_FILE") or None
+        self.force = args.force
+        self.version_label = os.environ.get("COMPOSER_VERSION_LABEL") or None
+        self.active_version_file = os.environ.get("COMPOSER_ACTIVE_VERSION_FILE") or None
+        self.active_version_key = os.environ.get("COMPOSER_ACTIVE_VERSION_KEY") or None
+        self.exclude_services = parse_service_list(os.environ.get("COMPOSER_EXCLUDE_SERVICES"))
+        return True
 
     def configure_update(self, argv):
         """Configure `composer update [opts] [service...]` for the update pipeline."""

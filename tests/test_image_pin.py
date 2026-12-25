@@ -892,7 +892,7 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
             stack.enter_context(patch("sys.argv", ["composer", *argv]))
             stack.enter_context(patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": "", "COMPOSER_EXCLUDE_SERVICES": "",
                                                         **(env or {})}))
-            stack.enter_context(patch("composer.launcher.pipeline.install_hangup_guard"))
+            stack.enter_context(patch("composer.launcher.routing.install_hangup_guard"))
             stack.enter_context(patch("composer.image_pin.update_pin",
                                       return_value=(resolution, {"files": [], "lock_changed": False})))
             for name, value in steps.items():

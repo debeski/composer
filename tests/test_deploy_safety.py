@@ -322,7 +322,7 @@ def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
     launcher.launch_containers = lambda: (launcher.launched.append(True) or launch)
     launcher.monitor_health = lambda: health
     launcher.run_post_start_hooks = lambda: (True, "")
-    with patch("sys.argv", ["composer"]), patch("composer.launcher.pipeline.install_hangup_guard"):
+    with patch("sys.argv", ["composer"]), patch("composer.launcher.routing.install_hangup_guard"):
         try:
             launcher.run()
         except SystemExit as exc:

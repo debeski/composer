@@ -117,8 +117,8 @@ class HangupGuardTests(unittest.TestCase):
                 launcher = DockerComposeLauncher()
                 with (
                     patch.object(sys, "argv", ["composer"] + argv),
-                    patch("composer.launcher.pipeline.install_hangup_guard") as guard,
-                    patch("composer.launcher.pipeline.parse_args", side_effect=SystemExit(0)),
+                    patch("composer.launcher.routing.install_hangup_guard") as guard,
+                    patch("composer.launcher.pipeline_settings.parse_args", side_effect=SystemExit(0)),
                     patch.object(
                         DockerComposeLauncher, "handle_log", return_value=None
                     ),

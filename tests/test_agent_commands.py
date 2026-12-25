@@ -150,7 +150,7 @@ class AgentLifecycleCommandTests(unittest.TestCase):
             patch.object(sys, "argv", ["composer", "agent", "update", "-f", "compose.alt.yml"]),
             patch.object(launcher, "configure_agent_update") as configure,
             patch.object(launcher, "extract_config", side_effect=SystemExit(44)),
-            patch("composer.launcher.pipeline.parse_args") as root_parser,
+            patch("composer.launcher.pipeline_settings.parse_args") as root_parser,
             self.assertRaisesRegex(SystemExit, "44"),
         ):
             launcher.run()

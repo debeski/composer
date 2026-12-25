@@ -17,6 +17,7 @@ from .composer_pin import ComposerPinMixin, DEFAULT_SELF_IMAGE
 from .pipeline import PipelineMixin, registry_hint
 from .pipeline_settings import PipelineSettingsMixin
 from .project_name import default_project_name, project_name_conflict
+from .routing import RoutingMixin
 from .resident_hold import ResidentHoldMixin
 from .run_state import RunStateMixin
 from .terminal_commands import TerminalCommandsMixin
@@ -29,6 +30,7 @@ class DockerComposeLauncher(
     ResidentHoldMixin,
     ComposerPinMixin,
     BeforeUpMixin,
+    RoutingMixin,
     PipelineMixin,
     PostStartHooksMixin,
     HealthMonitorMixin,
