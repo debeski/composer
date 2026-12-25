@@ -57,6 +57,7 @@ class PipelineSettingsMixin:
         self.version_label = os.environ.get("COMPOSER_VERSION_LABEL") or None
         self.active_version_file = os.environ.get("COMPOSER_ACTIVE_VERSION_FILE") or None
         self.active_version_key = os.environ.get("COMPOSER_ACTIVE_VERSION_KEY") or None
+        self.runtime_gate_service = os.environ.get("COMPOSER_RUNTIME_GATE_SERVICE") or None
         self.exclude_services = parse_service_list(os.environ.get("COMPOSER_EXCLUDE_SERVICES"))
         return True
 
