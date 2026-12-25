@@ -70,7 +70,8 @@ class RoutingMixin:
 
     @staticmethod
     def _refuse_removed_command(argv: List[str]) -> None:
-        if any(
+        # What follows `run` is the command for the container, with its own options.
+        if argv[:1] != ["run"] and any(
             token == "-uo" or token.startswith("--update-only")
             for token in argv
         ):

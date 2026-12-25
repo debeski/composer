@@ -142,6 +142,18 @@ class UpdateCommandTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 2)
                 self.assertIn("composer pull", stderr.getvalue())
 
+    def test_run_passes_the_container_s_command_its_own_options(self):
+        for argv in (["web", "sort", "-uo", "/tmp/x", "/tmp/x"], ["-m", "web", "sync", "--update-only"]):
+            with self.subTest(argv=argv):
+                launcher = DockerComposeLauncher()
+                with (
+                    patch.object(sys, "argv", ["composer", "run", *argv]),
+                    patch.object(launcher, "handle_run", side_effect=SystemExit(42)) as handle,
+                    self.assertRaisesRegex(SystemExit, "42"),
+                ):
+                    launcher.run()
+                handle.assert_called_once_with(argv)
+
 
 if __name__ == "__main__":
     unittest.main()
