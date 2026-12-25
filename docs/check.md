@@ -913,8 +913,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   `["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
   It validates the result with `docker compose config`, refuses when another file
   still turns the append-only file on or when the resolved command would not keep its
-  other flags (a string command with a variable that holds several words, for example:
-  change that one by hand), archives the original under
+  other flags or would keep nothing (a string command with a variable that holds several
+  words, a `--save` that a variable leaves empty: change those by hand), archives the original under
   `.xclude/composer-check/<UTC>/redis-persistence/`, and `redis` is recreated
   ([after the repairs](#after-the-repairs)). A snapshot is written to a temporary
   file and renamed only when complete, so a crash leaves the previous good one; up to

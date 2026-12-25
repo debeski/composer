@@ -269,6 +269,18 @@ class MigrateTests(unittest.TestCase):
         self.assertTrue(outcome["applied"])
         self.assertIn("--maxmemory '${EXTRA}'\n", (self.root / "compose.yml").read_text(encoding="utf-8"))
 
+    def test_a_save_that_a_variable_leaves_empty_never_ends_with_nothing_kept(self):
+        from composer.redis_persistence import migrate, RedisPersistenceError
+
+        original = _compose('    command: ["redis-server", "--appendonly", "yes", "--save", "${EXTRA}"]\n')
+        (self.root / "compose.yml").write_text(original, encoding="utf-8")
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+            with self.assertRaises(RedisPersistenceError) as raised:
+                migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))
+            self.assertIn("--save 60 1", str(raised.exception))
+            self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), original)
+            self.assertTrue(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("300 10"))["applied"])
+
 
 class MoveAsideScriptTests(unittest.TestCase):
     """The one-off container's script, run here with sh: it moves, it never deletes."""

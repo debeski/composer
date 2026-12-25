@@ -13,7 +13,7 @@ from ..stack_cleanup import _archive_root, _compose_model, _project_file, _stage
 from ..stack_schema import ensure_writable, preview_diff, write_updates
 from ..worker_migration import _span
 from .compose_command import _has_aof, rewrite_block
-from .redis_command import AOF, classify, command_tokens, rdb_tokens, RedisPersistenceError, SERVICE
+from .redis_command import AOF, classify, command_tokens, keeps_nothing, rdb_tokens, RedisPersistenceError, SERVICE
 
 
 def _sources(project_root: Path, compose_files: Sequence[str], strict: bool) -> List[Path]:
@@ -123,6 +123,11 @@ def migrate(
     if classify(new) == AOF:
         raise RedisPersistenceError(
             "Another Compose file still turns redis's append-only file on; change its command there by hand."
+        )
+    if classify(old) == AOF and keeps_nothing(new):
+        raise RedisPersistenceError(
+            "A variable leaves redis's --save empty, so without the append-only file it would keep nothing; "
+            "write the snapshot rule there by hand, such as --save 60 1."
         )
     # Unchanged is fine: another Compose file sets the command that runs.
     if new not in (old, rdb_tokens(old)):

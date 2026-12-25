@@ -88,6 +88,13 @@ def _without_save(tokens: Sequence[str]) -> List[str]:
     return result
 
 
+def keeps_nothing(command) -> bool:
+    """Neither the append-only file nor snapshots: the data is gone when redis stops."""
+    tokens = command_tokens(command) or []
+    saves = _option(tokens, "--save")
+    return classify(tokens) == RDB and saves is not None and not saves.strip()
+
+
 def rdb_tokens(tokens: Sequence[str]) -> List[str]:
     """``tokens`` with the append-only file off and a snapshot every minute, every other flag kept."""
     saves = _option(tokens, "--save")
