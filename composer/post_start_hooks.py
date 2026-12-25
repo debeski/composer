@@ -31,7 +31,7 @@ class PostStartHooksMixin:
         commands = self.parse_post_start_labels(config)
         if commands:
             return commands, False
-        legacy = self.parse_legacy_post_start_blocks()
+        legacy = self.parse_legacy_post_start_blocks(config)
         if legacy:
             return legacy, True
 
@@ -79,11 +79,16 @@ class PostStartHooksMixin:
                 commands.append((name, command.strip()))
         return commands
 
-    def parse_legacy_post_start_blocks(self) -> List[Tuple[str, str]]:
-        """Scrape native ``post_start:`` blocks out of the raw compose files."""
-        commands = []
+    def parse_legacy_post_start_blocks(self, config=None) -> List[Tuple[str, str]]:
+        """Scrape native ``post_start:`` blocks out of the raw compose files.
 
-        seen = set()
+        A command written as a list is taken from ``config``, at the hook's place
+        among the service's hooks. When the two do not hold the same number of
+        hooks (an override that replaces them), that one is left to Compose.
+        """
+        found = []
+        hooks = {}  # service -> its hooks in the order Compose merges them, each as its lines
+
         for file in self.active_compose_files:
             p = Path(file)
             if not p.exists():
@@ -92,6 +97,7 @@ class PostStartHooksMixin:
             lines = read_stack_text(p).splitlines()
             current_service = None
             in_post_start = False
+            in_file = {}
 
             for line in lines:
                 m_svc = re.match(r"^  ([a-zA-Z0-9_-]+):", line)
@@ -103,8 +109,10 @@ class PostStartHooksMixin:
                 if not current_service:
                     continue
 
+                indent = len(line) - len(line.lstrip())
                 if "post_start:" in line:
                     in_post_start = True
+                    in_hooks, key_indent, item_indent = True, indent, None
                     continue
 
                 if in_post_start:
@@ -112,16 +120,43 @@ class PostStartHooksMixin:
                         in_post_start = False
                         continue
 
+                    text = line.strip()
+                    is_item = text.startswith("- ")
+                    if text and not text.startswith("#"):
+                        if indent < key_indent or (indent == key_indent and not is_item):
+                            in_hooks = False
+                        elif in_hooks and is_item and item_indent in (None, indent):
+                            item_indent = indent
+                            in_file.setdefault(current_service, []).append([text])
+                        elif in_hooks and in_file.get(current_service):
+                            in_file[current_service][-1].append(text)
+
                     m_cmd = re.search(r"-\s+command:\s+(.+)$", line)
                     if m_cmd:
                         cmd = m_cmd.group(1).strip()
-                        # An override file repeating the block would otherwise
-                        # queue the same command twice under `-d`.
-                        if (current_service, cmd) in seen:
-                            continue
-                        seen.add((current_service, cmd))
-                        commands.append((current_service, cmd))
+                        if not cmd.startswith("["):
+                            found.append((current_service, cmd, None))
+                        elif in_hooks and is_item:
+                            found.append((current_service, cmd, in_file[current_service][-1]))
 
+            for service, added in in_file.items():
+                earlier = hooks.setdefault(service, [])
+                earlier += [hook for hook in added if hook not in earlier]
+
+        commands = []
+        services = (config or {}).get("services") or {}
+        for service, cmd, hook in found:
+            if hook is not None:
+                resolved = (services.get(service) or {}).get("post_start") or []
+                if len(resolved) != len(hooks[service]):
+                    continue
+                argv = resolved[hooks[service].index(hook)]["command"]
+                # `config` keeps Compose's escape of a dollar sign.
+                cmd = shlex.join(item.replace("$$", "$") for item in argv)
+            # An override file repeating the block would otherwise
+            # queue the same command twice under `-d`.
+            if (service, cmd) not in commands:
+                commands.append((service, cmd))
         return commands
 
     def migrator_flags(self) -> List[str]:

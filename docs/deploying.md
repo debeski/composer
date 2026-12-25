@@ -152,7 +152,9 @@ because Compose runs that hook itself, on container start, without Composer's
 flags, which meant two migrators running at the same time.
 
 - Deployments still carrying a native `post_start` block keep working (Composer
-  execs it and says so); `composer check --fix` folds it into the label.
+  execs it and says so). One written as a list runs as Compose resolves it; when an
+  override replaces the hooks, it is left to Compose. `composer check --fix` folds
+  the block into the label.
 - Existing DLUX updater stacks missing both declarations use a narrowly gated
   compatibility migrator instead of silently doing nothing, and `check --fix`
   installs the missing label.

@@ -156,6 +156,48 @@ class PostStartDiscoveryTests(unittest.TestCase):
             commands, _ = launcher.parse_post_start_commands()
         self.assertEqual(commands, [("web", MIGRATOR)])
 
+    def _run_native(self, resolved, *files):
+        """What Composer runs for these files, given web's hooks as `docker compose config` resolves them."""
+        with TemporaryDirectory() as tmp:
+            paths = []
+            for number, text in enumerate(files):
+                paths.append(str(Path(tmp) / f"compose{number}.yml"))
+                Path(paths[-1]).write_text(text)
+            hooks = [{"command": argv} for argv in resolved]
+            launcher = FakeLauncher({"services": {"web": {"post_start": hooks}}}, compose_files=paths)
+            self.assertEqual(launcher.run_post_start_hooks(), (True, ""))
+        return [args[3:] for args in launcher.executed]
+
+    def test_a_native_hook_written_as_a_list_runs_as_the_command_compose_resolved(self):
+        for value, argv in (
+            ('["python", "manage.py", "warm up"]  # after start', ["python", "manage.py", "warm up"]),
+            ('["warm", "--to=${TARGET}", "$$HOME"]', ["warm", "--to=real", "$$HOME"]),
+            ('["python",  # the interpreter\n          "manage.py"]', ["python", "manage.py"]),
+        ):
+            with self.subTest(value=value):
+                text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {value}")
+                self.assertEqual(self._run_native([argv], text), [[item.replace("$$", "$") for item in argv]])
+
+    def test_a_list_hook_is_found_by_its_place_among_the_hooks(self):
+        listed = LEGACY_COMPOSE.replace(
+            f"      - command: {MIGRATOR}\n",
+            "      # - command: [echo, off]\n      - user: root\n        command: chown x\n      - command: echo one\n      - command: [echo, two]\n"
+            "    pre_stop:\n      - command: [echo, bye]\n",
+        )
+        override = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, three]")
+        resolved = [["chown", "x"], ["echo", "one"], ["echo", "two"], ["echo", "three"]]
+        self.assertEqual(self._run_native(resolved, listed, override), resolved[1:])
+
+    def test_a_list_hook_repeated_by_an_override_runs_once(self):
+        # Compose drops the repeated hook too.
+        text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, one]")
+        self.assertEqual(self._run_native([["echo", "one"]], text, text), [["echo", "one"]])
+
+    def test_a_list_hook_that_cannot_be_placed_is_left_to_compose(self):
+        # For example an override file with `post_start: !override`.
+        text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, one]")
+        self.assertEqual(self._run_native([["echo", "one"], ["echo", "two"]], text), [])
+
 
 class MigratorFlagTests(unittest.TestCase):
     def test_bare_run_passes_no_flags(self):
