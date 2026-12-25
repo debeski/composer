@@ -245,7 +245,7 @@ class QuestionWiringTests(_Project):
                  "discover_services": True, "_fix_composer_pin": [], "_maybe_fix": []}
         for name, value in stubs.items():
             patch.object(launcher, name, return_value=value).start()
-        hold = patch("composer.checkup.check_lock.hold").start()
+        hold = patch("composer.check_lock.hold").start()
         hold.return_value.__enter__ = lambda *a: None
         hold.return_value.__exit__ = lambda *a: False
         self.addCleanup(patch.stopall)

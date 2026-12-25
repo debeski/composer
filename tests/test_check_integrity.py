@@ -801,7 +801,7 @@ class SteppingStoneTests(_Project):
                    "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             _in(self.root),
-            patch("composer.checkup.media_migration.inspect", return_value=exposed),
+            patch("composer.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 1)),
             patch.object(launcher, "_baked_dlux_release", return_value="1.15.1"),
             patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value="1.15.5"),
@@ -943,7 +943,7 @@ class SteppingStoneTests(_Project):
                    "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             self._index(image=">=1.15.0b1"),
-            patch("composer.checkup.media_migration.inspect", return_value=exposed),
+            patch("composer.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 11, 0)),
             patch.object(launcher, "_baked_dlux_release", return_value="1.11.0"),
         ):

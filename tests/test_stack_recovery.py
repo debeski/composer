@@ -546,7 +546,7 @@ class CollectWiringTests(unittest.TestCase):
         }
         for name, value in stubs.items():
             patch.object(launcher, name, return_value=value).start()
-        hold = patch("composer.checkup.check_lock.hold").start()
+        hold = patch("composer.check_lock.hold").start()
         hold.return_value.__enter__ = lambda *a: None
         hold.return_value.__exit__ = lambda *a: False
         self.addCleanup(patch.stopall)
@@ -682,7 +682,7 @@ class StartShHintTests(unittest.TestCase):
     def test_fix_messages_carry_no_raw_compose_command(self):
         from composer import checkup
 
-        source = Path(checkup.__file__).read_text(encoding="utf-8")
+        source = _source_of(checkup)
         self.assertNotIn("Apply with '{outcome.get('command')}'", source)
         self.assertNotIn("Start them with '{outcome.get('command')}'", source)
         self.assertNotIn("Recreate it with: {outcome['command']}", source)

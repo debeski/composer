@@ -618,7 +618,7 @@ class ResidentCommandTests(unittest.TestCase):
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.4.0\n", "")),
             patch.object(launcher, "_check_resident_commands", side_effect=[failing, after]),
             patch.object(launcher, "_maybe_fix", return_value=[{"level": OK, "name": "fix:resident-block", "message": "ok"}]),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             return launcher.run_checkup(_args(fix=fix))
@@ -748,7 +748,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "parse_env_file", return_value={"SECRET_KEY": "x"}),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.2.6\n", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             code = launcher.run_checkup(_args())
@@ -763,7 +763,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("composer.confirmation.confirm", return_value=True),
             patch("composer.agent_installer.enable_agent", return_value={"backup_root": "/x/.xclude/b"}) as enable,
             patch("composer.agent_installer.enable_executor", return_value={"backup_root": "/x/.xclude/h"}) as harden,
@@ -790,7 +790,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.agent_installer.enable_executor",
@@ -1087,7 +1087,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.2.6\n", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.stack_cleanup.remove_obsolete_services",
