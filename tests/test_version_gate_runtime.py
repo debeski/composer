@@ -368,7 +368,7 @@ class StackGateDeployPathTests(unittest.TestCase):
             captured.update(argv=argv, env=env)
             return 0, ""
 
-        with mock.patch.dict(os.environ, _RESIDENT_ENV), mock.patch.object(executor_ops, "_run", run):
+        with mock.patch.dict(os.environ, _RESIDENT_ENV), mock.patch.object(executor_ops.child_process, "_run", run):
             executor_ops._run_recovery("op-1", False)
         self.assertEqual(captured["argv"][-1], "update")
         self.assertEqual(captured["env"]["COMPOSER_OPERATION_ID"], "op-1")

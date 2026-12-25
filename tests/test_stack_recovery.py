@@ -744,8 +744,8 @@ class CliAndExecutorTests(unittest.TestCase):
                 patch("composer.ops.compose_digest", return_value="d" * 64), \
                 patch("composer.dlux_runtime_access.secret_flags", return_value=[]), \
                 patch("composer.dlux_runtime_access.self_image", return_value="debeski/composer:test"), \
-                patch.object(executor_ops, "_run", return_value=(0, "")) as run, \
-                patch.object(executor_ops, "_op_env", return_value={}):
+                patch.object(executor_ops.child_process, "_run", return_value=(0, "")) as run, \
+                patch.object(executor_ops.child_process, "_op_env", return_value={}):
             executor_ops._run_check_fix("op-1", {"compose_digest": "d" * 64})
 
         argv = run.call_args.args[0]

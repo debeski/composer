@@ -582,7 +582,7 @@ class AgentUpdatePinTests(unittest.TestCase):
             captured["argv"] = argv
             return True, "id", ""
 
-        with patch.object(executor_ops, "_capture", side_effect=capture), \
+        with patch.object(executor_ops.updates, "_capture", side_effect=capture), \
              patch("composer.dlux_runtime_access.self_image", return_value="sha256:image"):
             executor_ops._run_agent_update("op-1", {"token": "t"})
         argv = captured["argv"]

@@ -192,8 +192,8 @@ class ExecutorTests(unittest.TestCase):
         return executor_ops.default_operation_handler({"operation_id": "e-1", "op": op, "payload": payload or {}})
 
     def test_inline_refuses_agent_update_and_recovery(self):
-        with policy("inline"), patch.object(executor_ops, "_run_agent_update") as agent_update, \
-                patch.object(executor_ops, "_run_recovery") as recovery:
+        with policy("inline"), patch.object(executor_ops.dispatch, "_run_agent_update") as agent_update, \
+                patch.object(executor_ops.dispatch, "_run_recovery") as recovery:
             for op in ("agent_update", "recovery_deploy"):
                 result = self._handle(op, {"token": "x"})
                 self.assertEqual(result["state"], "rejected", op)
@@ -202,8 +202,8 @@ class ExecutorTests(unittest.TestCase):
         recovery.assert_not_called()
 
     def test_none_refuses_a_package_apply_but_not_its_rollback(self):
-        with policy("none"), patch.object(executor_ops, "_run_dlux_package_apply") as apply, \
-                patch.object(executor_ops, "_run_dlux_package_rollback", return_value=(0, "")) as rollback:
+        with policy("none"), patch.object(executor_ops.dispatch, "_run_dlux_package_apply") as apply, \
+                patch.object(executor_ops.dispatch, "_run_dlux_package_rollback", return_value=(0, "")) as rollback:
             self.assertEqual(self._handle("dlux_package_apply", {"version": "1", "filename": "f", "sha256": "s"})["state"],
                              "rejected")
             self.assertEqual(self._handle("dlux_package_rollback")["state"], "succeeded")
@@ -211,8 +211,8 @@ class ExecutorTests(unittest.TestCase):
         rollback.assert_called_once()
 
     def test_image_refuses_agent_update_and_runs_the_recovery_deploy(self):
-        with policy("image"), patch.object(executor_ops, "_run_agent_update") as agent_update, \
-                patch.object(executor_ops, "_run_recovery", return_value=(0, "")) as recovery:
+        with policy("image"), patch.object(executor_ops.dispatch, "_run_agent_update") as agent_update, \
+                patch.object(executor_ops.dispatch, "_run_recovery", return_value=(0, "")) as recovery:
             refused = self._handle("agent_update", {"token": "x"})
             self.assertEqual(refused["state"], "rejected")
             self.assertIn("DLUX_UPDATE_POLICY=image", refused["detail"])
@@ -221,12 +221,12 @@ class ExecutorTests(unittest.TestCase):
         recovery.assert_called_once()
 
     def test_image_and_composer_runs_agent_update(self):
-        with policy("image,composer"), patch.object(executor_ops, "_run_agent_update", return_value=(0, "")) as run:
+        with policy("image,composer"), patch.object(executor_ops.dispatch, "_run_agent_update", return_value=(0, "")) as run:
             self.assertNotEqual(self._handle("agent_update", {"token": "x"})["state"], "rejected")
         run.assert_called_once()
 
     def test_inline_applies_a_package(self):
-        with policy("inline"), patch.object(executor_ops, "_run_dlux_package_apply", return_value=(0, "")) as apply:
+        with policy("inline"), patch.object(executor_ops.dispatch, "_run_dlux_package_apply", return_value=(0, "")) as apply:
             self.assertEqual(self._handle("dlux_package_apply", {"version": "1"})["state"], "succeeded")
         apply.assert_called_once()
 

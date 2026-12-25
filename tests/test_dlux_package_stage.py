@@ -224,7 +224,7 @@ class PackageOpHandlerTests(unittest.TestCase):
             "op": op,
             "payload": payload,
         })
-        with patch.object(executor_ops, "_run", return_value=(exit_code, "")) as run:
+        with patch.object(executor_ops.child_process, "_run", return_value=(exit_code, "")) as run:
             result = executor_ops.default_operation_handler(request)
         return result, (run.call_args[0][0] if run.call_args else [])
 

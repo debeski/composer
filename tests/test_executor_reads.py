@@ -201,7 +201,7 @@ class ExecutorHandlerTests(unittest.TestCase):
     def test_a_compose_file_outside_the_project_is_refused(self):
         result = self._handle("services_state", {"file": "other.yml"})
         self.assertEqual(result["state"], "succeeded")  # a sibling file in the project is fine
-        with patch("composer.executor_ops._compose_runtime", return_value=None):
+        with patch("composer.executor_ops.dispatch._compose_runtime", return_value=None):
             refused = self._handle("logs_tail", {"service": "web", "lines": 5})
         self.assertEqual(refused["state"], "rejected")
 
