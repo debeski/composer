@@ -379,7 +379,7 @@ class FailedEntryTests(_TreeCase):
     def test_the_failed_entry_and_its_reason_are_reported(self):
         media = self._tree()
         spec = dict(self._spec(media), host=str(media), kind="bind")
-        with patch("composer.app_permissions.os.chmod", side_effect=PermissionError(1, "Operation not permitted")):
+        with patch("composer.app_permissions.access_rule.os.chmod", side_effect=PermissionError(1, "Operation not permitted")):
             summary = ap.process_target(spec, apply=True, uid=self.uid, gid=self.gid, depth=None)
         self.assertEqual(summary["errors"], 2)
         first = summary["failed"][0]
