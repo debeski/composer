@@ -140,6 +140,21 @@ class StageTests(unittest.TestCase):
         self.assertIn("What runs now was left as it is", why)
         self.assertIn("caddy rejects it. Fix it.", why)
 
+    def test_a_proxy_file_docker_could_not_judge_is_a_warning(self):
+        with patch.object(DockerComposeLauncher, "run_command", return_value=(False, "", "Command timed out after 60 seconds")):
+            launcher = DockerComposeLauncher()
+            launcher.stack_gate_finding = launcher.composer_floor_finding = lambda: ""
+            launcher.resolve_secrets = lambda: (True, "")
+            launcher.compose_config_json = lambda: {"services": {"caddy": {"image": "caddy:2", "volumes": [
+                {"type": "bind", "source": str(self.root / ".proxy" / "Caddyfile"), "target": "/etc/caddy/Caddyfile"}]}}}
+            stops, warnings = launcher.certain_failures()
+        self.assertEqual(stops, [])
+        self.assertIn("the file itself was not judged: Command timed out", " ".join(warnings))
+
+    def test_another_warning_about_the_proxy_file_stays_with_check(self):
+        self.assertEqual(self.stage(proxy="warn"), (True, ""))
+        self.assertFalse(getattr(self.launcher, "deploy_warnings", None))
+
     def test_an_image_that_needs_a_newer_composer_stops_it(self):
         ok, why = self.stage(requires={"version": "1.30.0", "stack_schema": ">=5", "composer": ">=99.0.0"})
         self.assertFalse(ok)

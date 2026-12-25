@@ -44,6 +44,8 @@ def _active_proxy_mounts(
 #: validator could not be run (126, 127), not when the proxy rejected the file.
 DOCKER_RUN_ERRORS = {125: "Docker could not run the container", 126: "the validator could not be run",
                      127: "the validator was not found in the image"}
+#: Said of a proxy file whose validation Docker did not run.
+NOT_JUDGED = "the file itself was not judged"
 
 _UNRESOLVED = re.compile(r'host not found in (?:upstream|resolver) "\[?([^"\]]+?)\]?(?::\d+)?"')
 _VALIDATION_ROUNDS = 12
@@ -180,8 +182,7 @@ def _validate_proxy_candidates(
             docker = DOCKER_RUN_ERRORS.get(code)
             if docker:
                 raise StackCleanupError(
-                    f"Could not validate the {service} configuration ({docker}); the file itself was not "
-                    f"judged{suffix}"
+                    f"Could not validate the {service} configuration ({docker}); {NOT_JUDGED}{suffix}"
                 )
             raise StackCleanupError(
                 f"{service} rejected the cleaned proxy configuration{suffix}"

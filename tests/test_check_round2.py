@@ -361,6 +361,18 @@ class ProxyConfigTests(_Project):
         self.assertEqual(result["level"], OK)
         self.assertIn("not validated", result["message"])
 
+    def test_docker_s_own_failure_is_not_the_proxy_s_verdict(self):
+        self.write(".proxy/Caddyfile", ":80 {\n}\n")
+        for said in ("Command timed out after 60 seconds",
+                     "docker: Error response from daemon: error while creating mount source path: read-only file system.",
+                     "WARNING: a platform note\ndocker: Error response from daemon: exec: \"caddy\": not found in $PATH"):
+            with self.subTest(said):
+                result, _calls = self._check((False, "", said))
+                self.assertEqual(result["level"], WARN)
+                self.assertNotIn("rejects", result["message"])
+                self.assertIn("caddy's validation of ./.proxy/Caddyfile, so the file itself was not judged", result["message"])
+                self.assertIn(said.splitlines()[-1].rstrip("."), result["message"])
+
 
 class ScaffoldDriftTests(_Project):
     """R2-019: a stack walked to 1.17 lacked the non-root preparation and `check` said nothing."""

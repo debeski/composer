@@ -45,6 +45,13 @@ def _file_at_fault(text: str, volumes, label: str) -> str:
     return label
 
 
+def _docker_failure(text: str) -> str:
+    """Why Docker did not run the validation, or "" when the words are the proxy's own."""
+    if text.startswith("Command timed out"):
+        return text
+    return next((line for line in text.splitlines() if line.startswith("docker: ")), "")
+
+
 class ProxyFilesMixin:
     """Findings about the proxy files as the proxy reads them."""
 
@@ -129,7 +136,7 @@ class ProxyFilesMixin:
         what it writes: no network, nothing pulled (an image that is not here is
         not validated) and nothing created but the throwaway container.
         """
-        from ..stack_cleanup import StackCleanupError, judge_proxy_file
+        from ..stack_cleanup import NOT_JUDGED, StackCleanupError, judge_proxy_file
 
         name = "proxy-config"
         with self._deployment_environment():
@@ -171,7 +178,7 @@ class ProxyFilesMixin:
             )
         if getattr(self, "resident_check", False) or not checks:
             return _result(OK, name, f"Every proxy file {', '.join(proxies)} mounts is present.")
-        validated, skipped, outside = [], [], {}
+        validated, skipped, outside, unjudged = [], [], {}, {}
         for proxy, source, target, kind, label in checks:
             values = (services[proxy].get("environment") or {})
 
@@ -193,12 +200,24 @@ class ProxyFilesMixin:
             if any(marker in text for marker in ("No such image", "Unable to find image")) or not text:
                 skipped.append(label)
                 continue
+            reason = _docker_failure(text)
+            if reason:
+                unjudged[label] = (proxy, reason)
+                continue
             return _result(
                 FAIL, name,
                 f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
                 f"{proxy} down, and the site with it.",
                 fix=f"Fix {_file_at_fault(text, services[proxy].get('volumes'), label)} (the originals Composer replaced are under .xclude/composer-check/), then run "
                 f"'./start.sh restart {proxy}'.",
+            )
+        if unjudged:
+            label, (proxy, reason) = next(iter(unjudged.items()))
+            return _result(
+                WARN, name,
+                f"Docker did not finish {proxy}'s validation of {label}, so {NOT_JUDGED}: {reason.rstrip('.')}.",
+                fix="Run './start.sh check' again. When it stays, look at Docker on this server (its disk, its load, "
+                "its log): the next deploy needs it too.",
             )
         if outside:
             named = "; ".join(f"{label} leads to {stack_lifecycle.join(hosts)}" for label, (_proxy, hosts) in outside.items())

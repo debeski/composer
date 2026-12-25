@@ -43,7 +43,7 @@ from . import (
 )
 from .post_check import RESIDENT_MARKERS
 from .service_selection import scoped_service_list
-from .stack_cleanup import StackCleanupError
+from .stack_cleanup import NOT_JUDGED, StackCleanupError
 
 ENV_KEY = "COMPOSER_PRE_CHECK"
 ON, REPORT, OFF = "on", "report", "off"
@@ -219,6 +219,8 @@ class PreCheckMixin:
         proxy = self._check_proxy_config()
         if proxy is not None and proxy["level"] == "fail":
             stops.append(f"{proxy['message']} {proxy.get('fix') or ''}".strip())
+        elif proxy is not None and NOT_JUDGED in proxy["message"]:
+            warnings.append(proxy["message"])
         behind = self.stack_gate_finding()
         if behind and not getattr(self, "force", False):
             layout, _why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
