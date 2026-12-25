@@ -370,6 +370,15 @@ class ProxyConfigTests(_Project):
         self.assertEqual(result["level"], OK)
         self.assertIn("not validated", result["message"])
 
+    def test_a_mount_the_proxy_can_never_start_with_stays_a_failure(self):
+        """Docker says it, but it is about the stack's own files, and the next start would hear the same."""
+        self.write(".proxy/Caddyfile", ":80 {\n}\n")
+        said = ('docker: Error response from daemon: failed to create task: error mounting "/p/x" to rootfs at '
+                '"/etc/x": not a directory: Are you trying to mount a directory onto a file (or vice-versa)?')
+        result, _calls = self._check((False, "", said))
+        self.assertEqual(result["level"], FAIL)
+        self.assertIn("mount a directory onto a file", result["message"])
+
     def test_docker_s_own_failure_is_not_the_proxy_s_verdict(self):
         self.write(".proxy/Caddyfile", ":80 {\n}\n")
         for said in ("Command timed out after 60 seconds",

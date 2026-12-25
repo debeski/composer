@@ -46,9 +46,12 @@ def _file_at_fault(text: str, volumes, label: str) -> str:
 
 
 def _docker_failure(text: str) -> str:
-    """Why Docker did not run the validation, or "" when the words are the proxy's own."""
+    """Why Docker did not run the validation, or "" when the words are the proxy's own, or are about the stack's
+    mounts: the next start mounts the same files and would fail the same way."""
     if text.startswith("Command timed out"):
         return text
+    if "mount a directory onto a file" in text:
+        return ""
     return next((line for line in text.splitlines() if line.startswith("docker: ")), "")
 
 
