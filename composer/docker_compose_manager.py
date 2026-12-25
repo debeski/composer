@@ -269,8 +269,10 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
             sections.append("Service state:\n" + "\n".join(f"- {issue}" for issue in issues))
 
         if include_logs:
-            first = [name for name in list(culprits or []) + crashing if name not in excluded]
-            wanted = list(dict.fromkeys(first + list(log_services or [])))
+            # A service that crashed long ago and is not asked about never hides the one that is.
+            asked = [name for name in crashing if not log_services or name in log_services]
+            first = [name for name in list(culprits or []) + asked if name not in excluded]
+            wanted = list(dict.fromkeys(first + list(log_services or []) + crashing))
             wanted += [name for name in failed_services if name not in wanted]
             for service_name in wanted[:3]:
                 ok, out, err = self.run_docker_compose(

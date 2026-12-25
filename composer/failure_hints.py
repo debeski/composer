@@ -33,6 +33,8 @@ _DATABASE_ERROR = re.compile(r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Program
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'|(?<=\)=)\([^)]*\)")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
+#: Killed by the kernel: the container's main process, and one under DjangoLux's supervisor, which returns -9.
+KILLED = frozenset({"137", "247"})
 #: ``SubprocessRunner``'s own word on a command it ended.
 _TIMED_OUT = re.compile(r"^Command timed out after ")
 #: Longest reason for one line of a card, a record or a status file.
@@ -102,8 +104,9 @@ def likely_cause(service: str, logs: str, exit_code: Optional[str] = None) -> st
         match = pattern.search(logs or "")
         if match:
             return f"Likely cause: {explain(match, service)}"
-    if str(exit_code or "").strip() == "137":
-        return "Likely cause: it was killed (exit 137), usually for running out of memory."
+    code = str(exit_code or "").strip()
+    if code in KILLED:
+        return f"Likely cause: it was killed (exit {code}), usually for running out of memory."
     return ""
 
 
@@ -129,7 +132,7 @@ def _clean(line: str) -> str:
 def uninformative(line: str) -> bool:
     """A blank line, a traceback caret line or a traceback frame line."""
     line = _clean(line)
-    return not line or bool(_CARET.match(line)) or bool(_FRAME.match(line))
+    return not line or line.startswith("HINT:") or bool(_CARET.match(line)) or bool(_FRAME.match(line))
 
 
 def _check_error(lines: List[str]) -> Tuple[int, str]:
@@ -206,14 +209,19 @@ def service_reason(service: str, log: str, exit_code: Optional[str] = None) -> s
     """Why ``service`` failed, from its own ``log``: its error, a known cause, else its last word."""
     said = error_line(log)
     if not said:
-        said = likely_cause(service, log, exit_code).removeprefix("Likely cause: ") or meaningful_line(log)
+        said = likely_cause(service, log, exit_code).removeprefix("Likely cause: ")
+    if not said and meaningful_line(log):
+        said = f"its log ends with: {meaningful_line(log)}"
     return said
 
 
-def public_line(text: str) -> str:
+def public_text(text: str) -> str:
     """``text`` for a file anyone may read: no addresses, and no names or values from the database."""
-    said = _ADDRESS.sub("[address]", text or "")
-    return _QUOTED.sub("[…]", said) if _DATABASE_ERROR.search(said) else said
+    lines = []
+    for line in str(text or "").splitlines():
+        line = _ADDRESS.sub("[address]", line)
+        lines.append(_QUOTED.sub("[…]", line) if _DATABASE_ERROR.search(line) else line)
+    return "\n".join(lines)
 
 
 def _last_hook(text: str):
@@ -252,9 +260,9 @@ def start_reason(text: str) -> str:
         said, last = error_line("\n".join(output)), meaningful_line("\n".join(output))
         if not said:
             # Its last line may only say how far it came.
-            killed = code == "137"
             said = f"its {step} step " + (
-                "was killed (exit code 137), usually for running out of memory" if killed else f"ended with exit code {code}")
+                f"was killed (exit code {code}), usually for running out of memory" if code in KILLED
+                else f"ended with exit code {code}")
             if last:
                 said += f", after: {last}"
         return f"{service}{_DID_NOT_START}: {said}"

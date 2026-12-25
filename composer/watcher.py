@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from .agent_protocol import redact_text
-from .failure_hints import public_line
+from .failure_hints import public_text
 from . import registry_login, request_files, safe_files, update_policy
 from .registry import (
     DEFAULT_VERSION_LABEL,
@@ -832,10 +832,10 @@ class WatchRuntime:
             if self.args.status_file:
                 fallback = _publish_terminal_failure(
                     self.args.status_file, token, exit_code,
-                    error=public_line(launch_error), operation_id=operation_id, since=started,
+                    error=public_text(launch_error), operation_id=operation_id, since=started,
                 )
             # Like the status file, this log is served to anyone.
-            _append_terminal_failure(self.log_file, public_line(fallback))
+            _append_terminal_failure(self.log_file, public_text(fallback))
         self.seen_package_tokens.add(token)
         _write_ack(self.package_ack, token, exit_code, operation_id=operation_id,
                    recent=self.seen_package_tokens)
