@@ -154,7 +154,7 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
    `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
-   `topology`, `compose-config`, `celery`, the `wrapper:` findings and
+   `topology`, `compose-config`, `celery`, `maintenance-page`, `dlux-updater-executor`, the `wrapper:` findings and
    `pending-recreate`. A run that applied nothing checks again only the first nine of
    those that failed. The new results replace the old, and a
    finding whose service the run removed (`docker-socket-proxy`, `celery`), or an

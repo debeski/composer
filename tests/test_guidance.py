@@ -452,6 +452,27 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("both 1.12.6", results[1]["message"])
         self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
 
+    def test_a_repaired_page_and_an_installed_composer_do_not_still_need_you(self):
+        from composer import guidance
+
+        launcher = DockerComposeLauncher()
+        launcher.services = ["web", "composer-agent", "composer-executor"]  # dlux-updater left with the repair
+        launcher._fix_confirmed = True
+        results = [
+            {"level": WARN, "name": "maintenance-page", "message": "serves .proxy/maintenance.html"},
+            {"level": FAIL, "name": "dlux-updater-executor", "message": "no composer service"},
+        ]
+        before = {result["name"]: result["level"] for result in results}
+        with patch.object(launcher, "_agent_running", return_value=True), \
+                patch.object(launcher, "_maintenance_page_published", return_value=True), \
+                patch("composer.checkup.published_page.maintenance_migration.inspect", return_value={"legacy": False}), \
+                patch.object(launcher, "_check_wrappers", return_value=[]), \
+                patch.object(launcher, "_check_pending_recreate", return_value=None):
+            launcher._recheck_after_fix(results)
+
+        self.assertEqual([r["level"] for r in results], [OK, OK])
+        self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
+
     def test_an_unconfirmed_run_rereads_only_its_failures(self):
         launcher = DockerComposeLauncher()
         launcher.services = ["web"]

@@ -144,6 +144,8 @@ class DiagnosisMixin:
             "admin-pass": self._check_admin_pass,
             "admin-pass-default": self._check_admin_pass_default,
             "scaffold-drift": self._check_scaffold_drift,
+            "maintenance-page": self._check_maintenance_page,
+            "dlux-updater-executor": self._check_dlux_updater_executor,
             "stack-file-owner": self._check_stack_owners,
             # The lifecycle step may have just recreated the resident pair on the pinned release.
             "composer-channel": self._check_composer_channel,
