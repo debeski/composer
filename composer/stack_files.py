@@ -66,6 +66,11 @@ FINDINGS = frozenset({
     "proxy-routes", "redis-persistence", "registry-login", "relay-env", "removed-services", "resident-commands", "scaffold-drift",
     "send-files", "signin-env", "stack-schema", "stored-files", "task-worker", "topology", "update-policy",
 })
+#: Of those, the ones that can also ask for a change by hand in a proxy file.
+PROXY_FINDINGS = frozenset({"proxy-routes", "send-files", "stored-files"})
+THERE_TOO = (
+    "Make that change in the repository too: it owns these files (.composer-files), and the next deploy writes its copy back."
+)
 #: The same, where the bare name would read as "commit the value".
 IN_THE_FILES: Dict[str, str] = {
     "relay_env_files": "the lines that pass the mail relay's settings",
@@ -136,15 +141,23 @@ def set_dlux_key() -> Dict[str, str]:
 
 
 def redirect(results: List[Dict[str, Any]]) -> None:
-    """Point each file finding's advice at the repository, in place. Advice that says so already is left alone."""
+    """Point each file finding's advice at the repository, in place. Advice that says so already is left alone. A step
+    by hand in a proxy file stays: closing a hole on the server must not wait for a deploy."""
     for result in results:
         name = str(result.get("name") or "")
         if result.get("level") == "ok" or not (name in FINDINGS or name.startswith("wrapper:")):
             continue
-        advice = str(result.get("fix") or "")
-        if "check --fix" in advice and not advice.startswith(NOT_HERE):
-            result["fix"] = IN_THE_REPOSITORY
-            result["manual"] = "in the repository, then deploy"
+        fix, manual = str(result.get("fix") or ""), str(result.get("manual") or "")
+        if fix.startswith(NOT_HERE):
+            continue
+        by_hand = manual if name in PROXY_FINDINGS else ""
+        if "check --fix" in fix:
+            result["fix"] = f"{IN_THE_REPOSITORY} Also {by_hand}. {THERE_TOO}" if by_hand else IN_THE_REPOSITORY
+            result["manual"] = f"{by_hand}; then the same in the repository" if by_hand else "in the repository, then deploy"
+        elif name in PROXY_FINDINGS and fix:
+            result["fix"] = f"{fix} {THERE_TOO}"
+            if by_hand:
+                result["manual"] = f"{by_hand}; then the same in the repository"
 
 
 def for_the_repository(repair: Mapping[str, Any], also: str = "") -> Dict[str, Any]:

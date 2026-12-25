@@ -59,7 +59,7 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
         return 1, "it still runs the retired tools/ runtime modules"
     if maintenance_migration.inspect(project_root, compose_files)["legacy"]:
         return 2, "the proxy still serves the project's maintenance page"
-    media = media_migration.inspect(project_root)
+    media = media_migration.inspect(project_root, compose_files)
     if media["exposed"]:
         return 3, "the proxy still serves stored files without authorization"
     if media["custom"]:

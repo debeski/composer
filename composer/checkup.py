@@ -13,7 +13,7 @@ from . import check_lock, wrappers
 from .agent_installer import version_text
 from .config import ConfigMixin
 from .confirmation import confirm
-from .proxy_cleanup import inspect_legacy_proxy_routes
+from .proxy_cleanup import PROXY_ROUTE_FILES, inspect_legacy_proxy_routes
 from .safe_files import read_stack_text
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES, SecretsMixin
 from . import (
@@ -831,7 +831,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         )
 
     def _check_proxy_routes(self) -> Dict[str, Any]:
-        inspection = inspect_legacy_proxy_routes(".")
+        inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if inspection["unsupported"]:
             return _result(
                 FAIL,
@@ -1137,16 +1137,22 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
     def _check_media_privacy(self) -> Dict[str, Any]:
         """Stored files must not be served past the app (DjangoLux 1.15.3 security
         fix, stack schema 4); ``check --fix`` switches a generated proxy over."""
-        state = media_migration.inspect(Path("."))
+        state = media_migration.inspect(Path("."), self._maintenance_compose_files())
         exposed = sorted(name for name, kind in state["files"].items() if kind == media_migration.LEGACY)
         if exposed:
+            by_hand = [name for name in exposed if name in state["old"]]
+            steps = [self._stored_files_way_out()] if state["rewritable"] else []
+            if by_hand:
+                steps.append(media_migration.old_proxy_way_out(by_hand, self._running_dlux_version()))
             return _result(
                 FAIL,
                 "stored-files",
                 "SECURITY: the proxy serves every /media/ file without authorization ("
                 + ", ".join(exposed)
                 + "), so anyone who can reach this site can download stored files by URL without signing in.",
-                fix=self._stored_files_way_out(),
+                fix=" ".join(steps),
+                manual=f"close /media/ in {', '.join(by_hand)} by hand (docs/proxy.md, stored files), then "
+                "./start.sh restart nginx" if by_hand else "",
             )
         named = media_migration.describe_open(state)
         if set(state["open"]) - set(state["custom"]):
@@ -1166,7 +1172,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
                 "alone; make sure private stored files are not served to signed-out visitors."
                 + (f" The whole folder is served at {named}." if named else ""),
-                fix="Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
+                fix=f"{media_migration.by_hand_reason(state)}." if set(state["custom"]) & set(state["old"]) else
+                "Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
             )
         if not state["files"]:
@@ -1203,10 +1210,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         if state["hardenable"]:
             steps.append(f"Run './start.sh check --fix' to add them to {', '.join(state['hardenable'])} (the proxy is recreated).")
         if manual:
-            restart = " or ".join(
-                service for service, name in (("caddy", "Caddyfile"), ("nginx", "default.conf.template"))
-                if any(entry.endswith(name) for entry in manual)
-            )
+            restart = " or ".join(sorted({"caddy" if entry.endswith("Caddyfile") else "nginx" for entry in manual}))
             steps.append(
                 f"Add them to {', '.join(manual)} by hand from a fresh 'python -m dlux startproject': the "
                 "dlux_media_headers snippet and its import in both /media/ routes (Caddy), or the $dlux_media_csp and "
@@ -1513,20 +1517,25 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         answer. None when the layout or the version cannot be read.
         """
         schema, _why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
-        if schema is None or schema < 4:
-            return None
+        placed = schema is not None and schema >= 4
         needs = [(media_migration.MEDIA_ACCESS_FLOOR, "the private /media/ route, which asks DjangoLux before "
-                  "serving a stored file (stack schema 4)")]
-        if schema >= 5:
+                  "serving a stored file (stack schema 4)")] if placed else []
+        # The worker needs it whatever proxy file keeps the layout below schema 5.
+        if (placed and schema >= 5) or (
+            worker_migration.WORKER in self.services
+            and worker_migration.runs_dlux_worker(Path("."), self._maintenance_compose_files())
+        ):
             needs.append((worker_migration.WORKER_FLOOR, "the worker service, which runs 'manage.py dlux_worker' "
                           "(stack schema 5)"))
         running = self._running_dlux_version()
-        if running is None:
+        if running is None or not needs:
             return None
         version = version_text(running)
         unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
         if not unmet:
-            return _result(OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).")
+            return _result(
+                OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).",
+            ) if placed else None
         floor = version_text(max(item[0] for item in unmet))
         return _result(
             FAIL,
@@ -1575,7 +1584,6 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         what it writes: no network, nothing pulled (an image that is not here is
         not validated) and nothing created but the throwaway container.
         """
-        from .proxy_cleanup import PROXY_ROUTE_FILES
         from .stack_cleanup import StackCleanupError, judge_proxy_file
 
         name = "proxy-config"
@@ -3805,7 +3813,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             result.get("name") == "maintenance-page" and result.get("level") == WARN for result in results
         )
         obsolete = sorted(OBSOLETE_SERVICES.intersection(self.services))
-        proxy_inspection = inspect_legacy_proxy_routes(".")
+        proxy_inspection = inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
         if proxy_inspection["unsupported"]:
             fixes.append(
                 _result(
@@ -3817,8 +3825,8 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             )
             return {"fixes": fixes, "refused": True, "pending": False}
         proxy_routes = proxy_inspection["recognized"]
-        media_state = media_migration.inspect(Path("."))
-        media_exposed = media_state["exposed"]
+        media_state = media_migration.inspect(Path("."), self._maintenance_compose_files())
+        media_exposed = bool(media_state["rewritable"])
         media_headers = media_state["hardenable"]
         try:
             front_proxy_files = front_proxy.inspect(
@@ -4416,7 +4424,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
         ) if wanted]
         read_only = self._read_only_stack_files() if compose_repairs else []
         proxy_read_only = self._read_only_stack_files_only(
-            [".proxy/Caddyfile", ".proxy/default.conf.template", ".nginx/nginx.conf"]
+            [str(path) for path in PROXY_ROUTE_FILES]
         ) if proxy_repairs else []
         if read_only or proxy_read_only:
             from .stack_schema import read_only_message

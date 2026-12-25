@@ -272,13 +272,27 @@ def _image_step(reach: int, needed: int, refused: str, held: str = "") -> str:
 
 
 def update_way_out(*, refused: str, needed: int, stamp: Optional[int], running, stone: Optional[str],
-                   index_error: str = "", held: str = "", baked: str = "", unverified: str = "") -> str:
+                   index_error: str = "", held: str = "", baked: str = "", unverified: str = "",
+                   by_hand: str = "") -> str:
     """What to run when DjangoLux ``refused`` needs stack schema ``needed`` and the stack is on ``stamp``.
 
     ``held``: the lowest image floor that kept every release from being a stone
     (the image bakes ``baked``); ``unverified``: the stone's image floor when
-    the baked DjangoLux could not be read.
+    the baked DjangoLux could not be read. ``by_hand``: what ``check --fix``
+    cannot change and schema 4 needs (``media_migration.by_hand_reason``).
     """
+    if by_hand and (stamp or 0) < 4 <= needed:
+        floor, reached = SCHEMA_STEP_FLOORS[4], _triple(running)
+        if reached is not None and reached >= floor:
+            first = ""
+        elif stone and _triple(stone) >= floor:
+            first = f"Run './start.sh dlux update --version {stone}' first{_unverified_note(unverified)}. "
+        else:
+            first = f"Put the project image on DjangoLux {_at_least(floor, held)} or later first. "
+        return (
+            f"{first}'check --fix' cannot bring this stack to schema 4 by itself: {by_hand}. After that, run "
+            "'./start.sh check --fix', then './start.sh dlux update' again."
+        )
     now = reachable_schema(stamp, running)
     if now >= needed:
         return (

@@ -109,7 +109,7 @@ def inspect(folder: str = ".", dlux: str = "") -> List[Dict[str, Any]]:
 
     results += _compose_file(root, compose, text)
     results += _schema(root, compose, version, where)
-    results += _proxy(root, text)
+    results += _proxy(root, compose, text)
     results += _composer(root, version)
     results += _wrappers(root)
     named = [compose, ".proxy/Caddyfile", ".proxy/default.conf.template",
@@ -153,9 +153,10 @@ def _schema(root: Path, compose: str, version, where: str) -> List[Dict[str, Any
     running = ".".join(map(str, version))
     needed = _needs(version, STACK_SCHEMA_FLOORS)
     if needed and layout < needed:
+        by_hand = media_migration.by_hand_reason(media_migration.inspect(root, [compose])) if layout == 3 else ""
         return results + [_result(
             FAIL, name, f"The files follow stack schema {layout} ({why}), and DjangoLux {running} ({where}) needs {needed}.",
-            f"{HOW}.",
+            f"First: {by_hand}. Then: {HOW[0].lower()}{HOW[1:]}." if by_hand else f"{HOW}.",
         )]
     if version >= send_files.FLOOR and layout < send_files.TARGET_SCHEMA:
         return results + [_result(
@@ -165,8 +166,8 @@ def _schema(root: Path, compose: str, version, where: str) -> List[Dict[str, Any
     return results + [_result(OK, name, f"The files follow stack schema {layout}, which DjangoLux {running} ({where}) runs on.")]
 
 
-def _proxy(root: Path, compose: str) -> List[Dict[str, Any]]:
-    live = "\n".join(line for line in compose.splitlines() if not line.lstrip().startswith("#"))
+def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
+    live = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     missing = sorted({path for path in _BIND.findall(live) if not (root / path).exists()})
     results = []
     if missing:
@@ -174,17 +175,21 @@ def _proxy(root: Path, compose: str) -> List[Dict[str, Any]]:
             FAIL, "proxy-config", f"The Compose file mounts {', '.join(missing)}, which is not in the folder: Docker would "
             "create an empty directory in its place, and the proxy would not start.",
         ))
-    for name, read in (("Caddyfile", proxy_syntax.caddy), ("default.conf.template", proxy_syntax.nginx)):
-        path = root / ".proxy" / name
+    old = [(name, proxy_syntax.nginx) for name in media_migration.old_proxy_files(root, [compose])]
+    for name, read in ((media_migration.CADDYFILE, proxy_syntax.caddy), (media_migration.NGINX_TEMPLATE, proxy_syntax.nginx), *old):
+        path = root / name
         if path.is_file() and read(read_stack_text(path)) is None:
             results.append(_result(
-                WARN, "proxy-config", f".proxy/{name} has a brace or a quote that is not closed, so the proxy refuses it.",
+                WARN, "proxy-config", f"{name} has a brace or a quote that is not closed, so the proxy refuses it.",
             ))
-    state = media_migration.inspect(root)
+    state = media_migration.inspect(root, [compose])
     exposed = sorted(name for name, kind in state["files"].items() if kind == media_migration.LEGACY)
     if exposed:
+        by_hand = [name for name in exposed if name in state["old"]]
+        steps = [f"{HOW}."] if state["rewritable"] else []
         results.append(_result(
-            FAIL, "stored-files", f"SECURITY: {', '.join(exposed)} serves every /media/ file without asking the app.", f"{HOW}.",
+            FAIL, "stored-files", f"SECURITY: {', '.join(exposed)} serves every /media/ file without asking the app.",
+            " ".join([*steps, media_migration.old_proxy_way_out(by_hand)] if by_hand else steps),
         ))
     if state["open"]:
         results.append(_result(
@@ -192,9 +197,21 @@ def _proxy(root: Path, compose: str) -> List[Dict[str, Any]]:
             f"SECURITY: the whole media folder is served without asking the app: {media_migration.describe_open(state)}.",
             "Remove that route, or give it the access check of the /media/* route in a fresh project.",
         ))
+    elif not exposed and state["custom"]:
+        results.append(_result(
+            WARN, "stored-files", f"{', '.join(state['custom'])} has its own /media/ rules, which this check cannot judge.",
+            f"{media_migration.by_hand_reason(state)}.",
+        ))
     if not exposed and not state["open"] and state["gaps"]:
         gaps = "; ".join(f"{file} lacks {', '.join(missing)}" for file, missing in sorted(state["gaps"].items()))
-        results.append(_result(WARN, "stored-files", f"Stored files are served without every protective header: {gaps}.", f"{HOW}."))
+        by_hand = ", ".join(sorted(set(state["gaps"]) - set(state["hardenable"])))
+        results.append(_result(
+            WARN, "stored-files", f"Stored files are served without every protective header: {gaps}.",
+            " ".join([
+                *([f"{HOW}."] if state["hardenable"] else []),
+                *([f"Add them to {by_hand} by hand from a fresh 'python -m dlux startproject' (docs/check.md, stored-files)."] if by_hand else []),
+            ]),
+        ))
     if not results:
         results.append(_result(OK, "proxy-config", "The proxy files are there, and stored files are asked for."))
     return results

@@ -172,6 +172,8 @@ With `repository`:
   the repository. Where a value is missing or wrong (`DLUX_KEY`, `DLUX_FRONT_PROXY`,
   `ADMIN_PASS`, a sign-in value or Apple's key file, `CADDY_HTTPS`), it says to change it in
   the settings the pipeline writes to the server, and never to commit it.
+  A step done by hand in a proxy file, such as closing `/media/`, is still named for the
+  server, with the same change to make in the repository.
 - `check --fix` and the Operations card make every repair of the server itself: file
   owners, the app's access to its data, leftover containers, Redis recovery, the published
   maintenance page. They name the file repairs and change none. The card still shows each
@@ -207,6 +209,11 @@ on schema 3 running DjangoLux 1.15.1, with 1.16.5 the newest release:
 3. put the project image on DjangoLux 1.16.0 or later (`./start.sh pull`, or bump the
    `django-lux` pin and rebuild), run `./start.sh check --fix` (schema 5, `worker`),
    and deploy.
+
+Where the proxy file is one `check --fix` does not rewrite (a
+[file in `.nginx/`](proxy.md#a-proxy-file-in-nginx), or its own `/media/` rules), the
+refusal of `dlux update` names that file: it is changed by hand before `check --fix` can
+go past schema 3.
 
 When `check --fix` can reach the schema on the running DjangoLux, the advice is
 `check --fix` first. The `worker` step reads the DjangoLux of the image the stack is
