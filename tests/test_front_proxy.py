@@ -315,7 +315,7 @@ class FakeDocker:
 class MigrateTests(unittest.TestCase):
     def setUp(self):
         self.root = _copy(SCHEMA_4, self).resolve()
-        which = patch("composer.front_proxy.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.front_proxy.repair.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
@@ -356,7 +356,7 @@ class MigrateTests(unittest.TestCase):
 
     def test_a_rejected_config_changes_nothing(self):
         before = (self.root / ".proxy" / "Caddyfile").read_text(encoding="utf-8")
-        with self.assertRaises(fp.StackCleanupError):
+        with self.assertRaises(fp.managed_lines.StackCleanupError):
             self._migrate(FakeDocker(self.root, validate=1))
         self.assertEqual((self.root / ".proxy" / "Caddyfile").read_text(encoding="utf-8"), before)
         self.assertFalse((self.root / ".xclude").exists())
