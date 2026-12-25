@@ -5,7 +5,7 @@
 - **The Code In Small Modules**: 29 large modules are packages of small ones now, and `checkup.py` (6,208 lines) and the 930-line repair function in it are gone. No file is over 400 lines. Commands, options, output, exit codes, files, the agent protocol and the import paths other code uses are the same. `docs/code-map.md` says which file to open; `tests/test_import_graph.py` keeps imports going one way.
 - **The Image Check Loads Every Module**: `scripts/smoke-test.sh` imports each one in the built image, read-only and without capabilities. Most load only when a command needs them, so the help texts would not notice a broken one.
 - **A Rollback From An Unusable Runtime Pointer**: like every other one, it checks first that the restart can work with the deployment's secrets, and ends with exit `1` and nothing changed when it cannot.
-- **A Full Runtime Volume**: the last step works too where `releases/` is a mount of its own, and the earlier copy of a release goes only after the new one is in place. `dlux rollback` says so when it cannot write the pointer, and changes nothing. An operation from the Operations card whose answer cannot be written runs once; it ran again every two seconds until there was space.
+- **A Full Runtime Volume**: the message says that it is full and what to do, and what an update that was stopped had left there goes before the next one needs the space. `dlux rollback` says so when it cannot write the pointer, and changes nothing. An operation from the Operations card whose answer cannot be written runs once; it ran again every two seconds until there was space.
 - **Releases That Should Not Be Chosen**: `dlux check` and an unpinned `dlux update` skip a DjangoLux release yanked on PyPI (`--version` still installs one), and an unpinned update through the agent skips a release quarantined here.
 - **A Docker Failure Is Not A Proxy Fault**: when Docker times out or fails while validating a proxy file, `proxy-config` warns that the file was not judged, and a start says so and goes on. It used to say that the proxy rejects the file, and refuse the start. A service Docker can never start as it is defined (a wrong user, command or mount) is still refused, and named as that.
 - **A Missing `.proxy/sites` Folder Is Fine**: Git keeps no empty folder, so a fresh checkout failed `check --files` and refused to start, though the proxy runs without it. Switching `CADDY_HTTPS` on creates it with the project folder's owner instead of root.
@@ -22,8 +22,17 @@
 - **No Database Restart For The Mail Relay's Settings**: where `db` shares the `x-environment` block (stacks from before DjangoLux 1.15.4), the check before a start leaves the `SMTP_RELAY_*` lines for a start that recreates the database anyway, or for `check --fix`.
 - **Native `post_start` Lists**: a hook written as `command: ["python", "manage.py", …]` runs as the command Compose resolves, instead of failing a healthy deploy, and `check --fix` turns it into the label. One with a user or an environment of its own, or written in another way, is left to Compose. `$$` in the label is a dollar sign, as in the hook.
 - **Files Composer Cannot Write Or Read**: `agent enable --apply` and `executor enable --apply` stop at a Compose file they cannot write before a container is removed; a Caddyfile that is not UTF-8 is named in the report; a channel policy that is not UTF-8 reads as stable; `relay approve` keeps the owner of `relay/operations.lock`.
+- **Folders The Agent Cannot Use**: `state/agent/`, `state/relay/` or `proxy/` on the runtime volume without access for Composer is renamed to `<name>.refused` and made anew, where the agent used to stop at every start. For `state/` itself it says what to do.
 - **The Resident Pair**: an Operations result stays within the 64 KiB DjangoLux reads (the oldest log lines go, the longest diffs are shortened with a note, then the longest findings), where a longer one arrived empty; a broken answer from the control plane no longer ends `composer-agent`.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
+
+## v1.13.2b2
+
+- **The Runtime Volume's Folders**: `releases/`, `staging/`, `failed/`, `downloads/` and the relay folders are used only when they are folders of the volume itself. Anything else named `releases/` refuses an update and a rollback at once, until somebody moves it away on the volume; the others are renamed to `<name>.refused` and made anew. So are `state/`, and `state/agent/` with its folders when the agent starts.
+- **Copies On The Runtime Volume**: a release is unpacked and copied into the folder Composer opened, file by file, and every file in it is a new one.
+- **An Earlier Copy Of A Release**: staging a release again removes the earlier copy only once the new one is in place.
+- **Files The Agent Reads**: the channel policy and the pairing, snapshot and result files that cannot be read count as missing, at once. A lock or a manifest that is no regular file never holds an update up.
+- **A Pointer With An Unusable Generation**: `dlux rollback` sets such an `active.json` aside, as it does any other it cannot use.
 
 ## v1.13.2b1
 
