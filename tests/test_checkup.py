@@ -2,6 +2,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
@@ -1188,3 +1189,48 @@ class StackSchemaCheckTests(unittest.TestCase):
             result = self.launcher._check_stack_schema()
         self.assertEqual(result["level"], WARN)
         self.assertIn(".secrets/.env", result["message"])
+
+
+class ProxyRepairEnvironmentTests(unittest.TestCase):
+    """Each repair that recreates the proxy resolves the stack with the secrets file, not only this process."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        previous = os.getcwd()
+        os.chdir(holder.name)
+        self.addCleanup(os.chdir, previous)
+        Path(".secrets").mkdir()
+        Path(".secrets/.env").write_text("CADDY_SITE=from-the-file\n", encoding="utf-8")
+
+    def _environment(self, module, **repair):
+        launcher = DockerComposeLauncher()
+        args = _args(fix=True, yes=True, dry_run=False)
+        outcome = {"applied": True, "files": [], "recreated": [], "override": "", "backup_root": "/x"}
+        with (
+            patch.dict(os.environ, {"CADDY_SITE": "from-the-start"}),
+            patch.object(launcher, "_agent_running", return_value=True),
+            patch.object(launcher, "_resident_agent_version", return_value="9.0.0"),
+            patch(f"composer.{module}.migrate", return_value=outcome) as migrate,
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            launcher._apply_fixes(args, [], {**launcher._fix_plan(args, []), **repair})
+        return migrate.call_args.kwargs["environment"]
+
+    def test_every_proxy_repair_reads_the_secrets_file(self):
+        for module, repair in (
+            ("maintenance_migration", {"maintenance_legacy": True}),
+            ("media_migration", {"media_headers": [".proxy/Caddyfile"]}),
+            ("send_files", {"send_files": [".proxy/Caddyfile"]}),
+        ):
+            with self.subTest(module):
+                self.assertEqual(self._environment(module, **repair)["CADDY_SITE"], "from-the-file")
+
+    def test_an_answer_of_this_run_and_the_development_values_come_last(self):
+        Path(".env").write_text("CADDY_SITE=another-file\nDEBUG=False\nNGINX_PORT=80\n", encoding="utf-8")
+        launcher = DockerComposeLauncher()
+        launcher._written_secrets = {"CADDY_SITE": "answered"}
+        self.assertEqual(launcher._compose_env_with_secrets()["CADDY_SITE"], "answered")
+        launcher.dev_mode = True
+        environment = launcher._compose_env_with_secrets()
+        self.assertEqual((environment["DEBUG"], environment["NGINX_PORT"]), ("True", "81"))
