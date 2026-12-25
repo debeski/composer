@@ -10,9 +10,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +35,8 @@ from composer.output_utils import strip_terminal_controls
 from composer.ops import OpsResponder
 from composer.relay import RelayResponder, operation_digest
 from composer.watcher import WatchRuntime
+
+ROOT = Path(__file__).resolve().parents[1]
 
 #: A call that blocks on a FIFO would hang the test run; each runs in a thread
 #: and must return within this many seconds.
@@ -158,6 +162,95 @@ class RequestFileTests(StateDirTestCase):
         os.mkfifo(log)
         with _quiet():
             _within(lambda: _append_terminal_failure(str(log), "boom"))
+
+    def test_the_console_log_is_written_like_the_failure_note(self):
+        from composer.launcher import DockerComposeLauncher
+
+        launcher, log, other = DockerComposeLauncher(), self.state / "deploy-log.txt", self.state / "other.txt"
+        launcher.log_file = str(log)
+        other.write_text("other\n")
+        for plant in (lambda: os.mkfifo(log), lambda: os.symlink(other, log)):
+            plant()
+            with _quiet():
+                _within(lambda: launcher.append_console("kept"))
+                _within(lambda: launcher.append_console("first\nsecond"))
+            self.assertEqual(log.read_text(), "kept\nfirst\nsecond\n")
+            log.rename(self.state / f"done-{len(list(self.state.iterdir()))}")
+        self.assertEqual(other.read_text(), "other\n")
+
+    def test_a_device_named_by_the_operator_still_takes_the_console_log(self):
+        code = ("from composer.launcher import DockerComposeLauncher as L\n"
+                "l = L(); l.log_file = '/dev/stdout'; l.append_console('shown')\n")
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.stdout, "shown\n", done.stderr)
+
+    def test_a_log_name_that_is_a_folder_or_has_none_is_left_as_it_is(self):
+        from composer.launcher import DockerComposeLauncher
+
+        launcher = DockerComposeLauncher()
+        (self.state / "logs").mkdir()
+        (self.state / "logs" / "keep.txt").touch()
+        before = sorted(str(path) for path in self.state.rglob("*"))
+        with _quiet() as said:
+            for name in (self.state / "logs", f"{self.state}/logs/", ".", self.state / "none" / "deeper" / "log.txt"):
+                launcher.log_file = str(name)
+                launcher.append_console("line")
+        self.assertEqual(sorted(str(path) for path in self.state.rglob("*")), before)
+        self.assertEqual(said.getvalue(), "")
+
+    def test_the_watcher_leaves_a_device_named_as_its_log_alone(self):
+        from composer import request_files
+        from composer.watcher import _append_terminal_failure
+
+        for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
+            self.assertEqual(request_files.is_device(name), device, name)
+        with patch("composer.request_files.set_aside") as aside, _quiet():
+            _append_terminal_failure("/dev/null", "boom")
+        aside.assert_not_called()
+        runtime = self.runtime(log_file="/dev/null", status_file=str(self.state / "deploy-status.json"))
+        done = SimpleNamespace(returncode=0)
+        with patch("composer.watcher.update_requests.safe_files.atomic_write_text") as written, _quiet(), \
+                patch("composer.watcher.update_requests.subprocess.run", return_value=done):
+            runtime.process({"token": "t1"})
+        self.assertNotIn("/dev/null", [str(call.args[0]) for call in written.call_args_list])
+
+    def test_a_failure_note_starts_a_replaced_log_again(self):
+        from composer.watcher import _append_terminal_failure
+
+        log, other = self.state / "deploy-log.txt", self.state / "other.txt"
+        other.touch()
+        os.symlink(other, log)
+        with _quiet():
+            _append_terminal_failure(str(log), "boom")
+        self.assertIn("Update failed: boom", log.read_text())
+        self.assertEqual(other.read_text(), "")
+
+    def test_closing_the_terminal_ends_no_run_whatever_stands_at_the_log_s_name(self):
+        """The terminal is gone when the handler runs: nothing may be printed to it before the output is moved."""
+        import pty
+
+        code = ("import os, signal, sys, time\nfrom composer import session\n"
+                "session.install_hangup_guard()\nprint('up', flush=True)\n"
+                "for _ in range(100):\n    time.sleep(0.05)\n    if session.terminal_detached(): break\n"
+                "print('goes on', flush=True)\nopen(sys.argv[1], 'w').write('finished')\n")
+        other = self.state / "other.txt"
+        other.touch()
+        for name, plant in (("link", lambda path: os.symlink(other, path)), ("folder", os.mkdir), ("pipe", os.mkfifo), ("nothing", lambda path: None)):
+            with self.subTest(name):
+                log, done = self.state / f"{name}.log", self.state / f"{name}.done"
+                plant(log)
+                terminal, inside = pty.openpty()
+                run = subprocess.Popen([sys.executable, "-c", code, str(done)], stdin=inside, stdout=inside, stderr=inside, cwd=ROOT,
+                                       env={**os.environ, "COMPOSER_LOG_FILE": str(log)}, start_new_session=True)
+                os.close(inside)
+                self.assertIn(b"up", os.read(terminal, 100))
+                os.close(terminal)
+                run.send_signal(signal.SIGHUP)
+                self.assertEqual(run.wait(15), 0)
+                self.assertEqual(done.read_text(), "finished")
+                if name != "folder":
+                    self.assertIn("goes on", log.read_text())
+        self.assertEqual(other.read_text(), "")
 
     def test_the_relay_skips_a_fifo_and_a_dangling_link(self):
         responder = _relay(self.state, Path(self._tmp.name))

@@ -12,6 +12,8 @@ import signal
 import sys
 from typing import Optional
 
+from . import request_files
+
 DEFAULT_DETACH_LOG = "composer-detached.log"
 
 _detached = False
@@ -45,6 +47,16 @@ def resolve_detach_log() -> str:
         or os.environ.get("COMPOSER_LOG_FILE")
         or DEFAULT_DETACH_LOG
     )
+
+
+def open_detach_log(path: str) -> Optional[int]:
+    """A descriptor for ``path``; the console log other services can reach is opened as every line to it is."""
+    if path == os.environ.get("COMPOSER_LOG_FILE"):
+        return request_files.open_log(path)
+    try:
+        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        return None
 
 
 def install_hangup_guard() -> bool:
@@ -107,9 +119,8 @@ def _redirect_console(path: str) -> Optional[str]:
     every read would spin on EOF.
     """
     resolved: Optional[str] = path
-    try:
-        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    except OSError:
+    handle = open_detach_log(path)
+    if handle is None:
         resolved = None
         try:
             handle = os.open(os.devnull, os.O_WRONLY)

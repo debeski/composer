@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 
-from .. import safe_files, update_policy
+from .. import request_files, safe_files, update_policy
 from ..agent_protocol import redact_text
 from .failure_status import _append_terminal_failure, _publish_terminal_failure
 from .trigger_files import _read_ack, _write_ack, read_trigger
@@ -132,7 +132,7 @@ class UpdateRequestsMixin:
         operation_id = str(request.get("operation_id") or "").strip()
         started = time.time()
         print(f"⟳ update request {token} — running `composer update`", flush=True)
-        if self.log_file:
+        if self.log_file and not request_files.is_device(self.log_file):
             try:
                 # Replaced, not truncated in place: a planted link is not followed.
                 safe_files.atomic_write_text(self.log_file, "")

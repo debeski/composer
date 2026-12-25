@@ -4,8 +4,8 @@ import json
 import re
 from typing import Dict, List, Optional
 
+from . import request_files
 from .agent_protocol import redact_text
-
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
 from .session import plain_output
 
@@ -123,12 +123,8 @@ class OutputUtilsMixin:
         path = getattr(self, "log_file", None)
         if not path:
             return
-        try:
-            with open(path, "a", encoding="utf-8") as handle:
-                for line in str(text).splitlines() or [""]:
-                    handle.write(redact_text(line.rstrip()) + "\n")
-        except OSError:
-            pass
+        lines = str(text).splitlines() or [""]
+        request_files.append_log(path, "".join(redact_text(line.rstrip()) + "\n" for line in lines))
 
     def emit_progress(self, label: str, raw_line: str):
         message = self.extract_progress_message(raw_line)

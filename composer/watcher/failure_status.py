@@ -87,4 +87,4 @@ def _publish_terminal_failure(
 def _append_terminal_failure(log_file: Optional[str], error: str):
     if not log_file:
         return
-    request_files.append_text(log_file, f"\nUpdate failed: {redact_text(error)}\n")
+    request_files.append_log(log_file, f"\nUpdate failed: {redact_text(error)}\n")
