@@ -30,7 +30,8 @@ STACK_FILES = (
     "compose.dev.yml", "compose.dev.yaml", "docker-compose.dev.yml",
     ".composer-image", ".composer-channel", "start.sh", "start.ps1",
     ".env", "secrets/.env", ".secrets/.env",
-    ".proxy/Caddyfile", ".proxy/default.conf.template", ".nginx/nginx.conf",
+    ".proxy/Caddyfile", ".proxy/default.conf.template",
+    ".nginx/default.conf.template", ".nginx/nginx.conf",
 )
 #: Folders that hold stack files; the folder itself is checked, not its other contents.
 STACK_FOLDERS = (".proxy", ".nginx", "secrets", ".secrets", ".xclude")

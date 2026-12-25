@@ -586,7 +586,7 @@ def remove_obsolete_services(
         if file_removed:
             compose_updates[source] = updated
             removed.update(file_removed)
-    proxy_updates, unsupported_proxy_files = proxy_route_updates(project_root)
+    proxy_updates, unsupported_proxy_files = proxy_route_updates(project_root, compose_files)
     if unsupported_proxy_files:
         raise StackCleanupError(
             "Refusing to rewrite unrecognized pgAdmin proxy routes: "
@@ -819,7 +819,7 @@ def remove_obsolete_services(
             project_root,
             environment,
         )
-        proxy_inspection = inspect_legacy_proxy_routes(str(project_root))
+        proxy_inspection = inspect_legacy_proxy_routes(str(project_root), compose_files)
     except (OSError, StackCleanupError) as exc:
         raise StackCleanupError(
             f"Post-fix verification failed; restore from {archive}: {exc}"

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Proxy Files From Before DjangoLux 1.4.9 (security)**: `stored-files` said OK for a project whose proxy file is `.nginx/nginx.conf` or `.nginx/default.conf.template`, though that file serves every stored file to anyone. It is a FAIL now, in `check` and `check --files`, with the step that closes the folder at once. The active Compose files decide which file counts; a folder left over from before is no finding. `check --fix` does not rewrite such a file: `docs/proxy.md` has the steps. Until they are done the stack stays below schema 4, and `dlux update` names the file when it refuses a release that needs more.
+- **`.nginx/default.conf.template` Is A Stack File**: the check of the proxy file, the pgAdmin route cleanup and the repair of files owned by root cover it, as they did `.nginx/nginx.conf`. A left-over one that nothing mounts no longer stops the repairs.
+- **`image-floor` Without A Known Layout**: a `worker` service on a DjangoLux older than 1.16.0 is named whatever proxy file the stack has.
+- **By-hand Proxy Steps With `.composer-files = repository`**: `check` keeps a step that is done by hand in a proxy file, and says that the repository's copy needs the same change.
+
 ## v1.13.0
 
 - **Stable 1.13.0**: Promote the published and accepted 1.13.0b4, which carries 1.13.0b1 to b3: `dlux-key` and the guard on the way back into locked secrets, `signin-env`, stack schema 6 with downloads sent by the proxy (`send-files`), HTTPS in the stack's own Caddy (`https`), the check before every start (`pre-check`), `.composer-files` and `check --files`, a `composer-agent` that cannot read the secrets file, `django-security`, release notes for the Composer row, upgrades that leave `db`, `redis` and the proxy running, repairs compared before they write, and wrapper 9. Pairs with DjangoLux 1.19.0; on DjangoLux 1.18 the new checks stay silent. To update: `./start.sh update self`, then `./start.sh agent update`, then `./start.sh check --fix`.

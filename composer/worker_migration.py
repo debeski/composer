@@ -359,6 +359,12 @@ def declared_dlux(project_root: Path) -> Optional[Tuple[int, int, int]]:
     return max(found) if found else None
 
 
+def runs_dlux_worker(project_root: Path, compose_files: Sequence[str]) -> bool:
+    """Does a Compose file start ``dlux_worker``? A project's own service can be called ``worker`` too."""
+    paths = [Path(project_root) / value for value in compose_files]
+    return any(re.search(r"(?m)^[^#\n]*\bdlux_worker\b", read_stack_text(path)) for path in paths if path.is_file())
+
+
 def older_layout(project_root: Path, compose_files: Sequence[str], contents: str) -> str:
     """Why the stack does not meet stack schemas 2-4, or ``""`` when it does."""
     from .agent_installer import _runtime_migration_floor
@@ -367,7 +373,7 @@ def older_layout(project_root: Path, compose_files: Sequence[str], contents: str
         return "it still runs the retired tools/ runtime modules (stack schema 2)"
     if maintenance_migration.inspect(project_root, compose_files)["legacy"]:
         return "the proxy still serves the project's maintenance page (stack schema 3)"
-    media = media_migration.inspect(project_root)
+    media = media_migration.inspect(project_root, compose_files)
     if media["exposed"]:
         return "the proxy still serves stored files without authorization (stack schema 4)"
     if media["custom"]:

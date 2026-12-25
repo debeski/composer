@@ -89,7 +89,7 @@ def _worker_files(launcher) -> List[str]:
 
 
 def _header_files(launcher) -> List[str]:
-    state = media_migration.inspect(Path("."))
+    state = media_migration.inspect(Path("."), _compose(launcher))
     # Closing public stored files is the operator's decision: check --fix says what it hides.
     return [] if state["exposed"] else state["hardenable"]
 
