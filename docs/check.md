@@ -411,12 +411,14 @@ FAIL, the fix, and what `--fix` does.
   lock and the deployer runs the channel tag. **FAIL** the lock's tag and digest disagree: the image
   the digest names (when it is on this host) carries another Composer release than the
   tag says, read from its release-manifest label, else `/app/VERSION`.
-- **Fix:** `./start.sh check --fix` for a block that does not follow the pin;
+- **Fix:** `./start.sh check --fix` for a block that does not follow the pin (unset
+  `COMPOSER_SELF_IMAGE` first: while it is set, Composer leaves the pair as it is);
   `./start.sh` for a pair still running the old image (it recreates both on the pin);
   `./start.sh check --stable` for a beta pin on the stable channel; `./start.sh agent
   update` for an unreadable `.composer-image` (or move the file into `.xclude/` to
   follow the channel tag); `--beta` or
-  `--stable` to move both halves to a channel. For a pin from before 1.11.0b1:
+  `--stable` to move both halves to a channel. For a pin from before 1.11.0b1, with
+  `COMPOSER_SELF_IMAGE` set or not (unsetting it would run that release again):
   `docker pull debeski/composer:beta`, then
   `COMPOSER_SELF_IMAGE=debeski/composer:beta ./start.sh check --beta -y`
   ([releases before signing](updates.md#the-composer-pin)).

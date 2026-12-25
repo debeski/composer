@@ -96,11 +96,17 @@ class ComposerChannelMixin:
             )
         drifted = sorted(image for image in declared if image != lock.ref)
         if drifted:
+            fix = "Run './start.sh check --fix' to pin the resident pair to .composer-image."
+            if state["pinned"] and image_pin.predates_signing(lock.version):
+                fix = PREDATES_PIN_RECOVERY
+            elif state["pinned"]:
+                fix = ("Unset COMPOSER_SELF_IMAGE first: while it is set, Composer leaves the resident pair as it is. "
+                       "Then run './start.sh check --fix' to pin the resident pair to .composer-image.")
             return _result(
                 WARN,
                 "composer-channel",
                 f"{note}, but the generated block names {', '.join(drifted)}.{self._running_pair_note()}",
-                fix="Run './start.sh check --fix' to pin the resident pair to .composer-image.",
+                fix=fix,
             )
         # The block names the pin; the containers keep the image they were created from.
         stale = sorted(

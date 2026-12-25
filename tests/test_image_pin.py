@@ -413,6 +413,27 @@ class CheckupPinTests(unittest.TestCase):
         self.running = {"composer-agent": pin.ref, "composer-executor": pin.ref}
         self.assertEqual(self._finding()["level"], "ok")
 
+    def test_with_a_self_image_the_advice_names_what_holds_the_pair(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        advice = {}
+        for held in ("", "debeski/composer:dev"):
+            with patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": held}):
+                result = self._finding()
+            self.assertEqual(result["level"], "warn", result)
+            self.assertIn("the generated block names", result["message"])
+            advice[held] = result["fix"]
+        self.assertTrue(advice[""].startswith("Run './start.sh check --fix'"), advice)
+        self.assertIn("Unset COMPOSER_SELF_IMAGE", advice["debeski/composer:dev"])
+
+    def test_with_a_self_image_a_lock_from_before_pinning_keeps_the_way_out(self):
+        # Unsetting it would run the old release again, which cannot move the pin.
+        image_pin.write_lock(image_pin.Pin("1.10.4", DIGEST_A, verified=False), self.project)
+        with patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": "debeski/composer:beta"}):
+            result = self._finding()
+        self.assertEqual(result["level"], "warn", result)
+        self.assertIn("check --beta -y", result["fix"])
+        self.assertNotIn("Unset", result["fix"])
+
     def test_a_lock_from_before_pinning_warns_with_the_way_out(self):
         pin = image_pin.Pin("1.10.4", DIGEST_A, verified=False)
         image_pin.write_lock(pin, self.project)
