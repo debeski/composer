@@ -224,9 +224,10 @@ class CheckRunMixin:
             print(f" {_ICONS[f['level']]} {f['name']}: {f['message']}")
         fails = sum(1 for r in results if r["level"] == FAIL)
         warns = sum(1 for r in results if r["level"] == WARN)
+        failed = sum(1 for f in fixes if f["level"] == FAIL)
         print("")
-        if fails:
-            print(f"✖ {fails} problem(s), {warns} warning(s).")
+        if fails or failed:
+            print(f"✖ {fails} problem(s), {warns} warning(s)." + (f" {failed} repair(s) failed." if failed else ""))
         elif warns:
             print(f"⚠ {warns} warning(s); no blocking problems.")
         else:

@@ -57,7 +57,8 @@ and not compared. `--fix`, `--deep` and the channel flags are refused with it, e
 Each result has a level (`ok`, `warn`, `fail`), a name and a message, plus a fix
 hint that prints only when the level is not OK. `--json` emits the same entries as
 `{"level", "name", "message"}`, with `"fix"` only when a hint is set. The summary
-counts `results`; repairs `--fix` applied are listed separately under `fixes`.
+counts `results` and says how many repairs failed; the repairs of `--fix` are listed
+separately under `fixes`.
 
 `check` exits `1` when any result or applied fix is a `fail`, and `0` otherwise: a
 WARN never makes it fail.

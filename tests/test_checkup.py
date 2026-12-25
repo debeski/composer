@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -35,6 +36,22 @@ class CheckArgTests(unittest.TestCase):
         self.assertFalse(args.deep)
         self.assertEqual(args.deep_service, "web")
         self.assertEqual(args.deep_command, "python manage.py dlux_doctor")
+
+
+class ReportTests(unittest.TestCase):
+    def test_the_closing_line_names_a_repair_that_failed(self):
+        fine = {"level": OK, "name": "redis-persistence", "message": "fine"}
+        failed = {"level": FAIL, "name": "fix:redis-persistence", "message": "The candidate was refused."}
+        declined = {"level": WARN, "name": "fix:composer-pin", "message": "declined"}
+        done = {"level": OK, "name": "fix:wrappers", "message": "done"}
+        for fixes, code, last in (([done], 0, "✔ All checks passed."),
+                                  ([done, declined], 0, "✔ All checks passed."),
+                                  ([failed, declined], 1, "✖ 0 problem(s), 0 warning(s). 1 repair(s) failed.")):
+            launcher = DockerComposeLauncher()
+            with self.subTest(code=code, fixes=len(fixes)), patch.object(launcher, "collect_checkup", return_value=([fine], fixes)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(launcher.run_checkup(_args(beta=False, stable=False)), code)
+                self.assertEqual(out.getvalue().splitlines()[-1], last)
 
 
 class DluxRuntimeVersionProbeTests(unittest.TestCase):
