@@ -337,8 +337,9 @@ about to run, after the pull and the downgrade guard and before anything is recr
   files, downloads sent by the proxy, the lines that pass `DLUX_KEY`, the mail relay's
   settings, the sign-in values, `CADDY_HTTPS` and `CADDY_BIND`, and stamps that disagree.
   Where the database still shares the app's settings block (stacks from before DjangoLux
-  1.15.4), a repair that changes the schema stamp waits for a start that recreates the
-  database anyway, such as one with a new image.
+  1.15.4), a repair that changes the schema stamp or adds the mail relay's settings to
+  that block waits for a start that recreates the database anyway, such as one with a new
+  image.
   Removing a service, making public stored files private, and everything about Redis and
   passwords stay with `check --fix`.
 - **What the image needs** is what the DjangoLux inside it states

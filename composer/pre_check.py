@@ -126,6 +126,8 @@ _REFUSALS = (OSError, ValueError, KeyError, StackCleanupError)
 #: Steps that can change a schema stamp. On a stack whose database shares the app's
 #: ``x-environment`` block (DjangoLux before 1.15.4), that recreates Postgres.
 _RESTAMPING = frozenset({"needs_worker", "send_files", "stamp_repair"})
+#: Steps that add lines to that block, which carries no stamp before DjangoLux 1.11.
+_SHARING = frozenset({"relay_env_files"})
 DATABASE = "db"
 
 
@@ -157,8 +159,28 @@ class PreCheckMixin:
         """
         services = (self.compose_config_json() or {}).get("services") or {}
         shared = (services.get(DATABASE) or {}).get("environment") or {}
-        if "DLUX_STACK_SCHEMA" not in shared:
-            return False
+        return "DLUX_STACK_SCHEMA" in shared and self._start_leaves_database_running()
+
+    def shared_block_restarts_database(self) -> bool:
+        """The same for a new line in ``x-environment``: does the database merge that block?"""
+        config = self.compose_config_json() or {}
+        block = config.get("x-environment") or {}
+        environment = ((config.get("services") or {}).get(DATABASE) or {}).get("environment") or {}
+        return bool(block) and set(block) <= set(environment) and self._start_leaves_database_running()
+
+    def _restarts_database(self, key: str, judged: Dict[str, bool]) -> bool:
+        """Would this step do that? ``judged`` keeps the answers of one run, because each asks Docker."""
+        if key in _RESTAMPING:
+            if "stamp" not in judged:
+                judged["stamp"] = self.restamp_restarts_database()
+            return judged["stamp"]
+        if key in _SHARING:
+            if "block" not in judged:
+                judged["block"] = self.shared_block_restarts_database()
+            return judged["block"]
+        return False
+
+    def _start_leaves_database_running(self) -> bool:
         ok, out, _ = self.run_docker_compose(["ps", "-q", DATABASE], timeout=15)
         containers = (out or "").split() if ok else []
         if not containers:
@@ -193,17 +215,14 @@ class PreCheckMixin:
         done: Dict[str, List[str]] = {}
         refused: List[str] = []
         held: List[str] = []
-        keep_database: Optional[bool] = None
+        judged: Dict[str, bool] = {}
         for step in _STEPS:
             try:
                 if not step.files(self):
                     continue
-                if step.key in _RESTAMPING:
-                    if keep_database is None:
-                        keep_database = self.restamp_restarts_database()
-                    if keep_database:
-                        held.append(step.key)
-                        continue
+                if self._restarts_database(step.key, judged):
+                    held.append(step.key)
+                    continue
                 outcome = step.apply(self)
             except _REFUSALS as exc:
                 refused.append(f"{stack_files.describe([step.key])}: {exc}")
@@ -265,7 +284,7 @@ class PreCheckMixin:
                     f"{stack_files.IN_THE_REPOSITORY}"
                 )
         stops, warnings = self.certain_failures()
-        if held:
+        if _RESTAMPING & set(held):
             # The running image on the files it runs on now: no reason to refuse it.
             warnings += [stop for stop in stops if stop.startswith("Stack gate")]
             stops = [stop for stop in stops if not stop.startswith("Stack gate")]
@@ -311,7 +330,8 @@ class PreCheckMixin:
                 print(f"Fetching {image}, which is not here yet...")
                 self.run_docker_compose(["pull", "--quiet", services[0]], timeout=900)
             pending = self.safe_repairs()
-            keep_database = bool(_RESTAMPING & set(pending)) and self.restamp_restarts_database()
+            judged: Dict[str, bool] = {}
+            later = [key for key in pending if self._restarts_database(key, judged)]
             stops, warnings = self.certain_failures()
         repository = stack_files.in_repository(".")
         if pending and repository:
@@ -320,7 +340,6 @@ class PreCheckMixin:
             print(f"⚠ Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
                   "'./start.sh check --fix' does it.")
         elif pending:
-            later = [key for key in pending if key in _RESTAMPING and keep_database]
             now = [key for key in pending if key not in later]
             if now:
                 print(f"🔧 The start brings these up to date first: {stack_files.describe(now)}.")

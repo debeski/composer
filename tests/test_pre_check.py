@@ -198,6 +198,19 @@ class StageTests(unittest.TestCase):
         needs_7 = {"version": "1.30.0", "stack_schema": ">=7", "composer": ">=1.0.0"}
         self.assertEqual(self.stage(restarts_database=True, requires=needs_7), (True, ""))
 
+    def test_the_relay_s_settings_wait_too_where_the_database_shares_their_block(self):
+        for shared, applied in ((True, 0), (False, 1)):
+            with self.subTest(shared), \
+                    patch("composer.relay_env.inspect", return_value={"files": ["compose.yml"]}), \
+                    patch("composer.relay_env.migrate", return_value={"applied": True, "files": ["compose.yml"]}) as migrate:
+                self.assertEqual(
+                    self.stage(restarts_database=False, shared_block_restarts_database=lambda: shared), (True, ""))
+                self.assertEqual(migrate.call_count, applied)
+                said = " ".join(getattr(self.launcher, "deploy_warnings", None) or [])
+                self.assertEqual("would restart the database: the mail relay's settings" in said, shared)
+                _code, text = self.command(shared_block_restarts_database=lambda: shared)
+                self.assertEqual("because it would restart the database: the mail relay's settings" in text, shared)
+
     def test_off_does_nothing(self):
         before = self.snapshot()
         self.assertEqual(self.stage(mode="off", proxy="fail"), (True, ""))
@@ -281,12 +294,12 @@ class ComplaintTests(unittest.TestCase):
 class DatabaseTests(unittest.TestCase):
     """Does a new stamp recreate Postgres? Only where it shares the app's block, runs, and would stay as it is."""
 
-    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n"):
+    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n", block=None):
         launcher = DockerComposeLauncher()
-        launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}}
+        launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}, "x-environment": block}
         launcher.run_docker_compose = lambda args, timeout=None: (True, containers if args[0] == "ps" else wanted, "")
         launcher.run_command = lambda command, timeout=None: (True, runs, "")
-        return launcher.restamp_restarts_database()
+        return launcher.restamp_restarts_database() if block is None else launcher.shared_block_restarts_database()
 
     def test_the_cases(self):
         shared = {"DLUX_STACK_SCHEMA": "5"}
@@ -295,6 +308,14 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(self.judge(shared, containers=""), "nothing runs yet")
         self.assertFalse(self.judge(shared, wanted="db def\n"), "this start recreates it anyway")
         self.assertTrue(self.judge(shared, wanted=""), "unreadable counts as yes")
+
+    def test_a_line_in_the_shared_block_reaches_a_database_that_merges_it_stamped_or_not(self):
+        block = {"POSTGRES_DB": "x", "DEFAULT_FROM_EMAIL": ""}
+        self.assertTrue(self.judge(dict(block), block=block))
+        self.assertTrue(self.judge({**block, "PGDATA": "/x"}, block=block))
+        self.assertFalse(self.judge({"POSTGRES_DB": "x"}, block=block), "the database has its own lines")
+        self.assertFalse(self.judge(dict(block), block=block, containers=""), "nothing runs yet")
+        self.assertFalse(self.judge(dict(block), block=block, wanted="db def\n"), "this start recreates it anyway")
 
 
 if __name__ == "__main__":
