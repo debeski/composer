@@ -779,7 +779,7 @@ class SteppingStoneTests(_Project):
         self.assertTrue(advice.startswith("Run './start.sh check --fix' first"))
 
     def test_the_update_command_prints_the_way_out(self):
-        from composer.dlux_package_cli import stack_schema_way_out
+        from composer.dlux_package_cli.availability import stack_schema_way_out
 
         runtime = SimpleNamespace(
             exists=lambda: True,
@@ -897,7 +897,7 @@ class SteppingStoneTests(_Project):
         with (
             patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
             patch("composer.executor_client.reads_via_executor", return_value=True),
-            patch("composer.dlux_package_cli.read_baked_dlux", side_effect=AssertionError("the agent ran docker")),
+            patch("composer.dlux_package_cli.image_version.read_baked_dlux", side_effect=AssertionError("the agent ran docker")),
             patch("composer.executor_client.read", return_value={"baked_dlux_version": "1.15.0"}) as read,
         ):
             self.assertEqual(cli.resident_baked_probe()(), "1.15.0")
@@ -915,7 +915,7 @@ class SteppingStoneTests(_Project):
         with (
             patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
             patch("composer.executor_client.reads_via_executor", return_value=False),
-            patch("composer.dlux_package_cli.read_baked_dlux", return_value="1.15.0b2") as read,
+            patch("composer.dlux_package_cli.image_version.read_baked_dlux", return_value="1.15.0b2") as read,
         ):
             self.assertEqual(cli.resident_baked_probe()(), "1.15.0b2")
         read.assert_called_once_with("acme/app:latest")

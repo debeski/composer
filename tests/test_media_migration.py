@@ -779,7 +779,7 @@ class OldProxyFolderTests(unittest.TestCase):
         self.assertNotIn("check --fix", gaps["fix"])
 
     def test_the_update_advice_names_the_proxy_instead_of_a_repair_that_changes_nothing(self):
-        from composer.dlux_package_cli import stack_schema_way_out
+        from composer.dlux_package_cli.availability import stack_schema_way_out
 
         runtime = SimpleNamespace(exists=lambda: True, quarantined_versions=lambda: [],
                                   read_active=lambda: {"version": self.running, "source": "volume"})

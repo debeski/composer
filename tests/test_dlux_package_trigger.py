@@ -250,7 +250,7 @@ class PackageAvailabilityPublicationTests(unittest.TestCase):
         """E3b follow-up: the panel's stack schema advice holds back what the image cannot run."""
         with self._describe(inline_safe=False, reason="refused"), \
                 patch("composer.dlux_package_cli.resident_baked_probe", return_value=lambda: "1.11.0"), \
-                patch("composer.dlux_package_cli.stack_schema_way_out", return_value="") as way_out:
+                patch("composer.dlux_package_cli.availability.stack_schema_way_out", return_value="") as way_out:
             self._runtime().maybe_check_package_availability()
 
         self.assertEqual(way_out.call_args.kwargs["baked"](), "1.11.0")

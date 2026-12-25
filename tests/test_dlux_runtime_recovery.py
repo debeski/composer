@@ -92,7 +92,7 @@ class UnusablePointerTests(_Base):
         payload = {"available": True, "version": "1.17.0", "inline_safe": True, "channel": "stable",
                    "quarantined": [], "error": "", "reason": ""}
         stderr = io.StringIO()
-        with mock.patch.object(cli, "build_availability_payload", return_value=payload), \
+        with mock.patch.object(cli.availability, "build_availability_payload", return_value=payload), \
                 redirect_stdout(io.StringIO()), redirect_stderr(stderr):
             code = cli.run_availability_check(args, self.runtime)
         self.assertEqual(code, 1)
@@ -104,8 +104,8 @@ class UnusablePointerTests(_Base):
         payload = {"available": True, "version": latest, "inline_safe": True, "channel": "beta",
                    "quarantined": [], "error": "", "reason": ""}
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "build_availability_payload", return_value=payload), \
-                mock.patch.object(cli, "_baked_version_probe", return_value=lambda: baked), \
+        with mock.patch.object(cli.availability, "build_availability_payload", return_value=payload), \
+                mock.patch.object(cli.image_version, "_baked_version_probe", return_value=lambda: baked), \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             code = cli.run_availability_check(args, self.runtime)
         return code, stdout.getvalue()
