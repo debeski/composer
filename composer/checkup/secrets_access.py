@@ -3,11 +3,35 @@
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .. import env_file, stack_files, stack_lifecycle
+from .. import env_file, file_acl, stack_files, stack_lifecycle
 from .findings import _result, FAIL, OK, WARN
+
+
+# Runs where composer-executor runs. Opens the file without reading it, and says whether it would still open with mode 0600.
+EXECUTOR_PROBE = """import json,os,sys
+from pathlib import Path
+uid=os.geteuid(); host_uid=None; every=False
+for line in Path('/proc/self/uid_map').read_text().splitlines():
+ start,host,length=map(int,line.split())
+ every=every or length>=2**32-1
+ if start<=uid<start+length: host_uid=host+uid-start
+try:
+ with open(sys.argv[1],'rb'): pass
+ readable=True
+except OSError: readable=False
+private=None
+try:
+ owner=os.stat(sys.argv[1]).st_uid
+ caps=next(int(l.split()[1],16) for l in Path('/proc/self/status').read_text().splitlines() if l.startswith('CapEff'))
+ # DAC_OVERRIDE and DAC_READ_SEARCH hold only for an owner this user namespace knows.
+ private=owner==uid or bool(caps & 6 and (every or owner!=65534))
+except (OSError,StopIteration,ValueError): pass
+print(json.dumps({'readable':readable,'host_uid':host_uid,'private':private}))
+"""
 
 
 class SecretsAccessMixin:
@@ -55,9 +79,11 @@ class SecretsAccessMixin:
                 f"Secrets file {path} contains no environment values.",
                 fix="Populate the env file; an empty file silently falls through to compose defaults.",
             )
-        resident = None
+        resident, access = None, {}
+        if "composer-executor" in self.services:
+            access = self._probe_executor(Path(path))
         if not getattr(self, "resident_check", False) and "composer-executor" in self.services:
-            resident = self._check_executor_secret_access(Path(path))
+            resident = self._check_executor_secret_access(Path(path), access)
             if resident is not None and resident["level"] != OK:
                 return resident
         if len(candidates) > 1:
@@ -72,29 +98,44 @@ class SecretsAccessMixin:
                 f"{candidates[-1]} first.",
                 manual=f"move {path} aside so {candidates[-1]} is read",
             )
-        loose = self._loose_secrets_mode(Path(path))
+        loose = self._loose_secrets_mode(Path(path), access)
         if loose is not None:
             return loose
         return resident or _result(OK, "secrets", f"Secrets source {path} readable ({len(values)} value(s)).")
 
     @staticmethod
-    def _loose_secrets_mode(path: Path) -> Optional[Dict[str, Any]]:
-        """WARN when the secrets file's group or others may read or write it (DjangoLux writes it 0600)."""
+    def _loose_secrets_mode(path: Path, access: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """WARN when the secrets file's group or others may read or write it (DjangoLux writes it 0600).
+
+        ``access`` is what composer-executor's probe said: the advice never takes away the access it reads through.
+        """
         try:
             mode = stat.S_IMODE(os.stat(path).st_mode)
         except OSError:
             return None
-        if not mode & 0o077:
+        entries = file_acl.read(path)
+        group, others = file_acl.opens_to(entries) if entries else (mode & 0o070, mode & 0o007)
+        if not group and not others:
             return None
-        who = " and ".join(name for name, bits in (("its group", 0o070), ("other users", 0o007)) if mode & bits)
+        who = " and ".join(name for name, bits in (("its group", group), ("other users", others)) if bits)
+        fix = (f"Run 'chmod 600 {path}'. The user that runs ./start.sh keeps reading it, and composer-executor "
+               "reads it through its DAC_OVERRIDE capability.")
+        manual = f"chmod 600 {path}"
+        uid = (access or {}).get("host_uid")
+        named = any(tag == file_acl.USER for tag, _, _ in entries)
+        needs_grant = (access or {}).get("private") is False and isinstance(uid, int)
+        if named or needs_grant:
+            grant = f"u:{uid}:r--," if needs_grant else ""
+            manual = f"sudo setfacl -m {grant}g::---,o::--- {path}"
+            fix = (f"Run '{manual}' (the host's `acl` package has it). Not 'chmod 600': "
+                   + ("that switches off the access list the file has, and with it what 'setfacl' granted."
+                      if named else f"composer-executor (host UID {uid}) could not read the file any more."))
         return _result(
             WARN,
             "secrets",
             f"{path} is mode {mode:04o}: {who} on this host can read the deployment's secrets (the database "
             "password, SECRET_KEY).",
-            fix=f"Run 'chmod 600 {path}'. The user that runs ./start.sh keeps reading it, and composer-executor "
-            "reads it through its DAC_OVERRIDE capability.",
-            manual=f"chmod 600 {path}",
+            fix=fix, manual=manual,
         )
 
     def _check_secret_quotes(self) -> Optional[Dict[str, Any]]:
@@ -131,27 +172,22 @@ class SecretsAccessMixin:
         states = self._container_states()
         return bool(states) and all(entry["state"] == "created" for entry in states)
 
-    def _check_executor_secret_access(self, path: Path) -> Dict[str, Any]:
-        # Open without reading or returning values, under the executor's own identity.
-        probe = """import json,os,sys
-from pathlib import Path
-uid=os.geteuid(); host_uid=None
-for line in Path('/proc/self/uid_map').read_text().splitlines():
- start,host,length=map(int,line.split())
- if start<=uid<start+length: host_uid=host+uid-start; break
-try:
- with open(sys.argv[1],'rb'): pass
- readable=True
-except OSError: readable=False
-print(json.dumps({'readable':readable,'host_uid':host_uid}))
-"""
-        ok, out, _err = self.run_docker_compose(
-            ["exec", "-T", "composer-executor", "python", "-c", probe, str(path.absolute())], timeout=15,
-        )
+    def _probe_executor(self, path: Path) -> Dict[str, Any]:
+        """What ``EXECUTOR_PROBE`` says under composer-executor's identity: this process's own in a resident check."""
+        if getattr(self, "resident_check", False):
+            ok, out, _err = self.run_command([sys.executable, "-c", EXECUTOR_PROBE, str(path.absolute())], timeout=15)
+        else:
+            ok, out, _err = self.run_docker_compose(
+                ["exec", "-T", "composer-executor", "python", "-c", EXECUTOR_PROBE, str(path.absolute())], timeout=15,
+            )
         try:
             data = json.loads(out) if ok else {}
         except (ValueError, TypeError):
             data = {}
+        return data if isinstance(data, dict) else {}
+
+    def _check_executor_secret_access(self, path: Path, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        data = self._probe_executor(path) if data is None else data
         if data.get("readable") is True:
             return _result(OK, "secrets", f"Secrets source {path} is readable by the launcher and deployment executor.")
         if data.get("readable") is not False:

@@ -28,6 +28,7 @@
 - **A Retired Service Behind A Profile**: a `pgadmin` kept under `profiles:` made `check --fix` fail on `db-backup` and skip every repair after it. It removes only the services it named, and the one behind the profile stays.
 - **`registry-login` After A Repair**: a `check --fix` that passed the login on still said that it cannot repair it. It asks the registry now and says what the answer is.
 - **A Channel Switch Beside A Deploy**: `check --beta` and `check --stable` take the project's operation lock, as `--fix` and deploys do. A switch during a deploy, or the other way round, is refused and names what is running; a plain `check` runs beside anything.
+- **`secrets` No Longer Goes In Circles**: after the `setfacl` it advises, `check` asked for `chmod 600`, which took the executor's access away again. It reads the access list now, gives a command that keeps the executor in, and a repair that rewrites the secrets file keeps the users the list names.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

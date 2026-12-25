@@ -33,8 +33,9 @@ wrong:
 The new file is written under a random name beside the old one, `0600` while it is
 written, synced, and renamed over it. A wrapper keeps its mode (a `start.sh` stays
 executable); the secrets file is always `0600`, the mode DjangoLux writes and
-[`secrets`](check.md#secrets) asks for. Either keeps its owner. A rename does not
-keep ACLs or hard links. The secrets file is never copied to an archive, so no
+[`secrets`](check.md#secrets) asks for, and keeps the users its access list names
+(`setfacl`), and no group (`ls` then shows `-rw-r-----+`). Either keeps its owner. A
+rename keeps no other ACLs and no hard links. The secrets file is never copied to an archive, so no
 second copy of the secrets outlives their rotation, and a failed write leaves no
 temp file behind.
 

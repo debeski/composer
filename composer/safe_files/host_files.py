@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
+from .. import file_acl
 from .file_owner import can_chown, keep_owner, owner_for, PathLike
 
 
@@ -242,6 +243,9 @@ def replace_stack_file(path: PathLike, data: Union[str, bytes], *, root: Optiona
             stream.flush()
             os.fsync(stream.fileno())
             os.fchmod(stream.fileno(), final_mode)
+            if not final_mode & 0o077:
+                # The secrets file: whom `setfacl` let in keeps reading it. After the mode, which would shut the list.
+                file_acl.carry_users(file_acl.read(target), stream.fileno())
         os.replace(temporary, target)
     except BaseException:
         if os.path.lexists(temporary):

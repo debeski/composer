@@ -62,6 +62,7 @@ subject, below.
 
 | Open | For |
 | --- | --- |
+| `file_acl` | The access list (`setfacl`) of the secrets file: who it lets in, and carrying them to a rewritten file |
 | `safe_files/`, `stack_owner`, `stack_files` | How a file is written, who owns it, and whether this server may write it |
 | `stack_schema`, `stack_layout`, `stack_lifecycle` | Schema stamps, the schema the files really meet, what a change does to the running stack |
 | `stack_cleanup/`, `orphan_containers`, `compose_edit`, `yaml_faults` | Editing Compose text, checking the candidate, removing retired services and their containers |

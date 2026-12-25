@@ -243,7 +243,7 @@ An answer that sets a value adds it to the plan: the confirmation lists the line
 after it the line is written to the secrets file, before any other repair but the
 file owners, so the front-proxy repair validates Caddy with it. Only that line changes
 (it is added at the end when missing): the file is replaced by a new `0600` copy
-renamed over it, with its owner and line endings, and it is not copied to the archive
+renamed over it, with its owner, line endings and the users its access list names, and it is not copied to the archive
 (`fix:secrets`). The services that read the value are then
 recreated with it ([after the repairs](#after-the-repairs)). A value with a quote,
 `#`, a backslash or a line break is refused. A skipped question changes nothing and
@@ -343,11 +343,13 @@ FAIL, the fix, and what `--fix` does.
   (a stray project-root `.env` beside `.secrets/.env`: only the first is read, so the
   deploy runs on the Compose defaults for what it lacks), named without reading
   either; or its group or other users on the host may read or write it (any mode bit
-  beyond `0600`; only the mode is read).
+  beyond `0600`, or on a file with an access list, what the list gives them; a user the
+  list names was let in on purpose).
 - **Fix:** restore the secrets file from your backup, or supply the values through the
   environment; for an unreadable file, the `sudo setfacl` commands for the mapped host
   UID ([when the executor cannot read the file](deploying.md#when-the-executor-cannot-read-the-file));
-  for a loose mode, `chmod 600` on it (the executor reads it through `DAC_OVERRIDE`).
+  for a loose mode, the command the finding prints: `chmod 600`, or a `sudo setfacl`
+  where `chmod` would take the executor's access away.
 - **`--fix`:** nothing to the file. The resident-block repair gives `composer-executor`
   the `DAC_OVERRIDE` capability it needs to read it
   ([executor hardening](executor-hardening.md#capabilities)).

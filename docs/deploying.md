@@ -109,6 +109,9 @@ affected host UID and prints specific `sudo setfacl` commands for the Linux VM:
 2. install the host's `acl` package if needed;
 3. rerun `./start.sh check`.
 
+The access list stays when Composer rewrites the file. A later `chmod 600` switches it
+off again, though `ls` shows the file's group as able to read it.
+
 Keep the file restricted; do not make it world-readable or give the network-facing
 agent access to silence a warning.
 
