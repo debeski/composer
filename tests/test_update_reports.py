@@ -18,6 +18,7 @@ from composer.dlux_package_update import PackageUpdateResult, apply_package_upda
 from composer.dlux_runtime import DluxRuntime
 from composer.launcher import DockerComposeLauncher
 from composer.watcher import WatchRuntime
+from tests.test_deploy_safety import _deploy
 from tests.test_dlux_package_update import _FakeSource, _Ops
 
 # What Docker Compose 5.8 printed for a pre_start step that Django's system check stopped.
@@ -104,6 +105,14 @@ class ReasonTests(unittest.TestCase):
              "password authentication failed for user […]"),
             ("IntegrityError: duplicate key: Key (phone)=(0912345678) already exists.",
              "IntegrityError: duplicate key: Key (phone)=[…] already exists."),
+            ('psycopg.errors.UniqueViolation: could not create unique index "a_key"\nDETAIL:  Key (email)=(someone@example.com) is duplicated.',
+             "psycopg.errors.UniqueViolation: could not create unique index […]\nDETAIL: […]"),
+            ("db-1  | DETAIL:  Failing row contains (1, Test Person).", "db-1  | DETAIL: […]"),
+            ("LINE 1: SELECT 'Test Person'", "LINE 1: […]"),
+            ('connection failed: FATAL:  password authentication failed for user "shop"',
+             "connection failed: FATAL:  password authentication failed for user […]"),
+            ("DataError: the value isn't valid: \"Test Person who…", "DataError: the value isn't valid: […]"),
+            ("IntegrityError: Key (email)=(someone@exam…", "IntegrityError: Key (email)=[…]"),
             ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
             (W201, W201),
         ):
@@ -211,6 +220,48 @@ class LauncherTests(unittest.TestCase):
                 self.assertIn("DataError", text)
                 self.assertNotIn("Test Person", text)
                 self.assertLess(len(text), 7000)
+
+    def test_a_streamed_line_is_masked_in_the_console_log(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.log_file = f"{tmp}/log.txt"
+            refused = 'connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  no role for user "shop"'
+            with patch("sys.stdout"):
+                self.launcher.emit_status("Post-start", refused)
+                self.launcher.emit_status("Post-start", "DETAIL:  Key (email)=(someone@example.com) is duplicated.")
+                self.launcher.emit_progress("Recreate", f"Container stack-web-1 Starting: {refused}")
+            text = Path(tmp, "log.txt").read_text()
+            self.assertEqual((text.count("connection to server"), text.count("DETAIL")), (2, 1))
+            for value in ("172.18.0.3", "shop", "someone"):
+                self.assertNotIn(value, text)
+
+    def test_a_failed_start_and_restart_begin_with_the_reason(self):
+        self.launcher.compose_config_json = lambda: {}
+        self.assertNotEqual(_deploy(self.launcher, launch=(False, CHECK_REFUSED, "")), 0)
+        self.assertEqual(self.launcher.statuses[-1][1].splitlines()[0], W201)
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {}
+        launcher.get_compose_ps_entries = lambda include_all=False: (True, [], "")
+        launcher.restart_containers = lambda: (False, CHECK_REFUSED, "")
+        launcher.restart_mode = True
+        self.assertNotEqual(_deploy(launcher), 0)
+        self.assertEqual((launcher.launched, launcher.statuses[-1][1].splitlines()[0]), ([], W201))
+
+    def test_a_failed_post_start_task_begins_with_the_reason(self):
+        self.launcher.parse_post_start_commands = lambda: ([("web", "seed")], False)
+        self.launcher.service_state = {"web": "healthy"}
+        self.launcher.run_docker_compose_streaming = lambda args, progress_callback=None: (
+            False, "Traceback (most recent call last):\nValueError: the seed file is missing\n", "")
+        with patch("sys.stdout"):
+            _ok, detail = self.launcher.run_post_start_hooks()
+        self.assertEqual(failure_hints.failure_reason(detail), "web: post_start command failed: ValueError: the seed file is missing")
+
+    def test_a_health_timeout_names_the_reason(self):
+        self.launcher.services, self.launcher.service_state = ["web"], {"web": "failed"}
+        self.launcher.get_compose_ps_entries = lambda include_all=False: (True, [{"Service": "web", "State": "exited", "ExitCode": 137}], "")
+        with patch("composer.health_monitor.HEALTH_TIMEOUT", 0):
+            ok, detail = self.launcher.monitor_health()
+        self.assertFalse(ok)
+        self.assertRegex(detail.splitlines()[0], r"^Containers failed to become healthy: web \(failed\)\. web: .*exit 137")
 
     def test_any_other_failure_keeps_the_summary(self):
         detail = self.launcher.start_failure("Container x Starting\nError response from daemon: port is already allocated", "")
@@ -357,6 +408,39 @@ class UpdateTests(_Volume):
         self.assertEqual(result.message, f"Rollback did not become healthy: {W201}")
         self.assertEqual(result.detail, W201)
 
+    def test_dlux_rollback_reports_while_it_works(self):
+        for version in ("1.7.0", "1.8.0"):
+            (self.runtime.release_path(version) / "dlux").mkdir(parents=True)
+            (self.runtime.release_path(version) / "dlux" / "release-manifest.json").write_text(
+                json.dumps({"schema_version": 1, "version": version, "inline_safe": True}))
+        self.runtime.activate("1.8.0")
+        args = dlux_package_cli.parse_dlux_update_args(
+            ["--runtime-root", str(self.runtime.root), "--backup", "skip", "--status-file", str(self.status)], action="rollback")
+        seen = []
+        restart = lambda: seen.append(self.read(self.status)) or (True, "")
+        command = dlux_package_cli.update_command
+        with patch.object(command, "_build_operations", return_value=(restart, lambda: (True, ""))), \
+                patch.object(command, "_restart_problem", return_value=None), \
+                patch.object(command.image_version, "_baked_version_probe", return_value=lambda: "1.6.0"), patch("sys.stdout"):
+            self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 0)
+        self.assertEqual((seen[0]["status"], seen[0]["mode"]), ("restarting", "rollback"))
+        self.assertIn("Activating DjangoLux 1.7.0", seen[0]["log"])
+
+    def test_a_report_that_cannot_be_written_stops_nothing(self):
+        (self.root / "a-file").touch()
+        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.root / "a-file" / "status.json")))
+        self.assertTrue(result.ok, result.message)
+
+    def test_an_unusable_pointer_stays_when_the_restart_cannot_work(self):
+        self.runtime.active_file.write_text("not json")
+        restarts = []
+        result = rollback_package_update(
+            self.runtime, restart=lambda: restarts.append(1) or (True, ""), health_check=lambda: (True, ""),
+            restart_problem=lambda: "worker cannot be recreated.")
+        self.assertEqual((result.ok, result.critical, restarts), (False, False, []))
+        self.assertIn("Nothing was changed: worker cannot be recreated.", result.message)
+        self.assertEqual(self.runtime.active_file.read_text(), "not json")
+
     def test_nothing_is_written_without_a_status_file(self):
         self.update(_Ops(), package_report.PackageReport(None))
         self.assertFalse(self.status.exists() or self.result.exists())
@@ -439,6 +523,39 @@ class TwoContainersTests(_Volume):
     def test_the_executor_writes_the_status_and_answers_with_the_reason(self):
         self.assertEqual(self.swap(1, {"message": W201}), (1, W201))
         self.assertEqual(self.argv[-2:], ["--status-file", str(self.status)])
+
+    def test_a_rollback_reports_to_the_same_file(self):
+        with patch.dict(os.environ, {"COMPOSER_STATUS_FILE": str(self.status)}), \
+                patch.object(executor_ops.child_process, "_run", return_value=(0, "")) as run:
+            executor_ops.updates._run_dlux_package_rollback("op-1")
+        self.assertEqual(run.call_args.args[0][-3:], ["rollback", "--status-file", str(self.status)])
+
+    def test_a_service_that_does_not_come_back_says_why(self):
+        env = {"COMPOSER_AGENT_RESTART_SERVICES": "mailer"}
+        row = {"name": "mailer", "can_start": True, "can_stop": True}
+        control = executor_ops.service_control
+        for act in (lambda: control._run_recreate("op-1", "mailer"),
+                    lambda: control._run_service_lifecycle("op-1", "mailer", "start")):
+            with patch.dict(os.environ, env), patch("composer.ops._service_table", return_value=[row]), patch.multiple(
+                    DockerComposeLauncher, resolve_active_compose_files=lambda self: None, resolve_secrets=lambda self: (True, ""),
+                    compose_config_json=lambda self: {"services": {"worker": {}}},
+                    run_docker_compose=lambda self, *a, **k: (False, "", CHECK_REFUSED),
+                    collect_service_diagnostics=lambda self, **kwargs: ""):
+                self.assertEqual(act(), (1, W201))
+
+    def test_an_error_the_agent_met_is_masked_for_anyone(self):
+        log = self.state / "deploy-log.txt"
+        for status_file in (str(self.status), None):
+            watch = WatchRuntime(SimpleNamespace(
+                trigger_file=str(self.state / "update-request.json"), status_file=status_file, log_file=str(log), interval=2,
+                dev=False, file=None, check_image=[], availability_file=None, check_interval=3600))
+            watch.maybe_check_package_availability = lambda force=False: None
+            with patch("sys.stdout"):
+                watch.process_package({"token": f"run-{status_file}"}, runner=lambda *a: (1, 'django.db.utils.DataError: bad "Test Person" at 10.1.2.3'))
+        for path in (self.status, log):
+            self.assertIn("DataError", path.read_text())
+            self.assertNotIn("Test Person", path.read_text())
+            self.assertNotIn("10.1.2.3", path.read_text())
 
     def test_the_answer_is_never_another_updates(self):
         self.assertEqual(self.swap(1, {"message": W201, "operation_id": "op-0"}, said="how it ended"), (1, "how it ended"))

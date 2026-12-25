@@ -309,7 +309,7 @@ class PreCheckMixin:
                 self.warn_operator(stop)
             return True, ""
         return False, (
-            "Not started, because it is certain to fail. What runs now was left as it is.\n"
+            "Not started, because it is certain to fail. What runs now was left as it is:\n"
             + "\n".join(f"   ✖ {stop}" for stop in stops)
             + "\n   './start.sh pre-check' repeats this check without starting; --no-pre-check starts anyway."
         )

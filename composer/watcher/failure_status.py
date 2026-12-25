@@ -6,6 +6,7 @@ from typing import Optional
 
 from .. import request_files, safe_files
 from ..agent_protocol import redact_text
+from ..failure_hints import public_text
 from .trigger_files import _now_iso
 
 #: How far ahead of this clock a status file's mtime may be and still count as "written since".
@@ -71,7 +72,7 @@ def _publish_terminal_failure(
         **current,
         "status": "failed",
         "updated_at": _now_iso(),
-        "error": redact_text(detail)[:4000],
+        "error": public_text(redact_text(detail))[:4000],
         "request_token": token,
         "exit_code": int(exit_code),
     }
@@ -85,6 +86,7 @@ def _publish_terminal_failure(
 
 
 def _append_terminal_failure(log_file: Optional[str], error: str):
+    """Like the status file, this log is served to anyone."""
     if not log_file:
         return
-    request_files.append_log(log_file, f"\nUpdate failed: {redact_text(error)}\n")
+    request_files.append_log(log_file, f"\nUpdate failed: {public_text(redact_text(error))}\n")

@@ -29,8 +29,12 @@ _CHECK_FAILED = re.compile(r"SystemCheckError: System check identified some issu
 #: The container Compose keeps of a failed start-up step.
 _KEPT_CONTAINER = re.compile(r"\(hook container ([0-9a-f]{6,64}) retained for inspection\)")
 #: In a database's own words, quoted parts are names, addresses and values of rows.
-_DATABASE_ERROR = re.compile(r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b")
-_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'|(?<=\)=)\([^)]*\)")
+_DATABASE_ERROR = re.compile(
+    r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b|\b(?:FATAL|PANIC|ERROR):  |connection to server at ")
+#: A quoted value, also one whose end was cut off; the apostrophe of "isn't" opens none.
+_QUOTED = re.compile(r"\"[^\"]*(?:\"|$)|(?<![A-Za-z]{2})'[^']*(?:'|$)|(?<=\)=)\([^)]*(?:\)|$)")
+#: The lines PostgreSQL adds below its error: a row, a statement.
+_DATABASE_DETAIL = re.compile(r"^(.*?\b(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):)\s.*")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
 #: Killed by the kernel: the container's main process, and one under DjangoLux's supervisor, which returns -9.
@@ -219,7 +223,7 @@ def public_text(text: str) -> str:
     """``text`` for a file anyone may read: no addresses, and no names or values from the database."""
     lines = []
     for line in str(text or "").splitlines():
-        line = _ADDRESS.sub("[address]", line)
+        line = _DATABASE_DETAIL.sub(r"\1 […]", _ADDRESS.sub("[address]", line))
         lines.append(_QUOTED.sub("[…]", line) if _DATABASE_ERROR.search(line) else line)
     return "\n".join(lines)
 
@@ -284,7 +288,7 @@ def failure_reason(detail: str) -> str:
         return ""
     reason = lines[0]
     if reason.endswith(":") and len(lines) > 1:
-        reason = f"{reason} {lines[1].lstrip('- ')}"
+        reason = f"{reason} {lines[1].lstrip('-✖ ')}"
     return reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1].rstrip() + "…"
 
 

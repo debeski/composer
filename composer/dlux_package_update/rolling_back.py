@@ -134,6 +134,10 @@ def rollback_package_update(
                 message=f"{exc.problem} From there the only way back is the release baked into the image, not "
                         f"{wanted}: run './start.sh dlux rollback' without --version. Nothing was changed.",
             )
+        problem = restart_problem() if restart_problem is not None else ""
+        if problem:
+            steps.append("refused")
+            return PackageUpdateResult(ok=False, message=f"{exc.problem} Nothing was changed: {problem}", steps=steps)
         return _recover_pointer(runtime, exc.problem, restart=restart, health_check=health_check,
                                 step=step, steps=steps)
     except DluxRuntimeError as exc:

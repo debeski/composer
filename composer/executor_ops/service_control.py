@@ -89,4 +89,4 @@ def _run_service_lifecycle(operation_id: str, service: str, action: str) -> Tupl
     if row is None or not row[f"can_{action}"]:
         return 2, f"Remote {action} is unavailable for '{service}' in its current state or because it is protected."
     ok, out, err = launcher.run_docker_compose([action, service], timeout=120)
-    return (0, "") if ok else (1, (err or out or f"Could not {action} {service}.").strip()[-1000:])
+    return (0, "") if ok else (1, failure_reason(launcher.start_failure(out, err)) or f"Could not {action} {service}.")
