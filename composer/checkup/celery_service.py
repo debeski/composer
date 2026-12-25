@@ -10,13 +10,21 @@ from .findings import _result, WARN
 class CeleryServiceMixin:
     # Does the image celery runs have Celery and the app celery's command names?
     # Only module lookups: nothing of the project is imported but the package the
-    # app lives in.
+    # app lives in. Celery also takes module.attribute: a module counts by itself,
+    # a package only with the attribute.
     CELERY_PROBE = """import importlib.util,json,sys
+def spec(name):
+ try: return importlib.util.find_spec(name)
+ except Exception: return None
+def there(app):
+ if spec(app.split(':')[0]): return True
+ parent,_,attribute=app.rpartition('.')
+ if ':' in app or not parent: return False
+ found=spec(parent)
+ return bool(found) and (found.submodule_search_locations is None or hasattr(sys.modules.get(parent),attribute))
 app=sys.argv[1] if len(sys.argv)>1 else ''
 out={'celery':importlib.util.find_spec('celery') is not None,'app':None}
-if out['celery'] and app:
- try: out['app']=importlib.util.find_spec(app.split(':')[0]) is not None
- except Exception: out['app']=False
+if out['celery'] and app: out['app']=there(app)
 print(json.dumps(out))
 """
 

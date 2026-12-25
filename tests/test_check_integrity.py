@@ -13,6 +13,8 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -416,6 +418,28 @@ class CeleryProbeTests(unittest.TestCase):
         reason, check, _args = self._probe('{"celery": true, "app": true}', dlux_1_18=False)
         self.assertEqual(reason, "")
         self.assertIsNone(check)
+
+    def test_the_probe_reads_every_form_of_the_app_celery_accepts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in (
+                ("celery.py", ""),
+                ("proj/__init__.py", ""),
+                ("proj/celery.py", "app = object()\n"),
+                ("strict/__init__.py", ""),
+                ("strict/celery.py", "raise RuntimeError('no settings here')\n"),
+                ("shop/__init__.py", "queue = object()\n"),
+            ):
+                path = Path(folder, name)
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            found = {}
+            for app in ("proj", "proj.celery", "proj.celery:app", "proj.celery.app", "strict.celery.app", "shop.queue",
+                        "shop.celery", "shop.celery.app", "gone", "gone.celery", "gone.celery.app"):
+                run = subprocess.run([sys.executable, "-B", "-c", DockerComposeLauncher.CELERY_PROBE, app],
+                                     cwd=folder, capture_output=True, text=True, check=True)
+                found[app] = json.loads(run.stdout)["app"]
+        self.assertEqual([app for app, there in found.items() if not there],
+                         ["shop.celery", "shop.celery.app", "gone", "gone.celery", "gone.celery.app"])
 
 
 class CeleryRemovalTests(_Project):

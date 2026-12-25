@@ -1020,8 +1020,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Checks:** on a stack with both `worker` and `celery`, whether the project image
   can run celery: one `docker run --rm --pull never --network none` of celery's image
   (no Compose hooks, mounts or environment) looks up the `celery` module and the app
-  its command names (`-A`/`--app`), importing nothing of the project but that app's
-  package.
+  its command names (`-A`/`--app`, as `package`, `module`, `module:attribute` or
+  `module.attribute`), importing nothing of the project but the package or module the
+  app lives in.
 - **WARN** celery can run on DjangoLux 1.18.0 or later: it runs only the project's
   own tasks, and DjangoLux no longer supports Celery for project tasks. On an older
   DjangoLux a working celery gets no finding. Move them to `@dlux.taskrunner.task` and
