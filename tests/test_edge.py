@@ -161,9 +161,9 @@ class StackTests(unittest.TestCase):
             failed = bool(refuse) and refuse in args
             return SimpleNamespace(returncode=int(failed), stdout='{"services": {"caddy": {}}}', stderr="port is already allocated")
 
-        with patch("composer.edge.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.edge._active_proxy_mounts", return_value=[]), \
-                patch("composer.edge._running_services", return_value={"caddy"}):
+        with patch("composer.edge.repair.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.edge.repair._active_proxy_mounts", return_value=[]), \
+                patch("composer.edge.repair._running_services", return_value={"caddy"}):
             return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner)
 
     def finding(self, environment, ports=()):
