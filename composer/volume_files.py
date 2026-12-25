@@ -21,7 +21,7 @@ import uuid
 from collections import OrderedDict
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, Iterator, Optional, Sequence, Tuple, Union
+from typing import BinaryIO, Dict, Iterator, Optional, Sequence, Tuple, Union
 
 PathLike = Union[str, os.PathLike]
 
@@ -32,8 +32,9 @@ _ROOTS = {DEFAULT_ROOT}
 _LINKED: set = set()
 #: The names a volume's folders have: at its root, in ``state/`` and in the agent's folder.
 _FOLDERS = frozenset({"state", "releases", "staging", "downloads", "failed", "proxy", "agent", "relay", "requests", "results"})
-#: How a child process learns of a state folder that is not at the default root.
+#: How a child process learns of a state folder that is not at the default root (``for_children``).
 STATE_VARIABLE = "COMPOSER_RUNTIME_STATE"
+_OPERATORS_LINK = "link:"
 #: Deeper than any DjangoLux release.
 MAX_DEPTH = 64
 #: A refused entry is renamed to ``<name>.refused`` beside it.
@@ -108,6 +109,20 @@ def volume_of(state: PathLike) -> None:
         _LINKED.add(str(folder))
     else:
         volume_root(folder.parent)
+
+
+def for_children(state: PathLike) -> Dict[str, str]:
+    """The variable that tells a child process what ``volume_of`` decided here: a link may stand there by now."""
+    folder = os.path.abspath(state)
+    return {STATE_VARIABLE: f"{_OPERATORS_LINK if folder in _LINKED else ''}{folder}"}
+
+
+def _told_by_parent(value: str) -> None:
+    if value.startswith(_OPERATORS_LINK):
+        _LINKED.add(value[len(_OPERATORS_LINK):])
+    elif value:
+        folder = Path(value)
+        volume_root(folder.parent if folder.name == "state" and folder.parent != folder.parent.parent else folder)
 
 
 def _on_a_volume(path: PathLike) -> Optional[Tuple[str, Tuple[str, ...]]]:
@@ -444,5 +459,4 @@ def move_folder(source: Union[str, Path], name: Union[str, Path], *, source_fold
     shutil.rmtree(source, dir_fd=source_folder)
 
 
-if os.environ.get(STATE_VARIABLE):
-    volume_of(os.environ[STATE_VARIABLE])
+_told_by_parent(os.environ.get(STATE_VARIABLE) or "")

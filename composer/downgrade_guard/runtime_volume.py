@@ -21,10 +21,24 @@ out = {}
 def folder(*names):
     opened = os.dup(root)
     for name in names:
-        opened = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=opened)
+        above = opened
+        try:
+            opened = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=above)
+        finally:
+            os.close(above)
     return opened
+def names_in(kind):
+    inside = folder(kind)
+    try:
+        return sorted(os.listdir(inside))
+    finally:
+        os.close(inside)
 def read(*names):
-    entry = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder(*names[:-1]))
+    inside = folder(*names[:-1])
+    try:
+        entry = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=inside)
+    finally:
+        os.close(inside)
     with os.fdopen(entry, "rb") as stream:
         if not stat.S_ISREG(os.fstat(entry).st_mode):
             raise OSError("not a regular file")
@@ -57,7 +71,7 @@ manifests = {}
 # An update that was rolled back by itself is moved to failed/, and its migrations stay in the database.
 for kind in ("releases", "failed"):
     try:
-        found = sorted(os.listdir(folder(kind)))
+        found = names_in(kind)
     except Exception:
         continue
     for release in found:

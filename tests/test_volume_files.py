@@ -210,6 +210,27 @@ class PathTests(_Volume):
         self.assertOutsideUntouched()
 
 
+    def test_a_child_goes_by_what_its_parent_saw(self):
+        """The watcher runs `composer update`; by then an app may have put a link where ``state/`` was."""
+        real = self.base / "real-state"
+        real.mkdir()
+        operators = self.base / "app" / "state"
+        operators.parent.mkdir()
+        operators.symlink_to(real)
+        volume_files.volume_of(self.state)
+        volume_files.volume_of(operators)
+        code = ("import sys; from composer import safe_files\n"
+                "try: safe_files.atomic_write_text(sys.argv[1], 'x')\n"
+                "except OSError: pass")
+        self.swap(self.state)
+        for state in (self.state, operators):
+            done = subprocess.run([sys.executable, "-c", code, str(state / "deploy-status.json")], capture_output=True, text=True,
+                                  cwd=Path(__file__).resolve().parent.parent, env={**os.environ, **volume_files.for_children(state)})
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertOutsideUntouched()
+        self.assertTrue((real / "deploy-status.json").is_file(), "an operator's own link is still followed")
+
+
 class RelayTests(_Volume):
     def test_the_spool_is_never_swept_or_archived_elsewhere(self):
         for name in ("requests", "results", "processed"):
@@ -422,6 +443,19 @@ class SpaceTests(_Volume):
         self.assertEqual(said["manifests"], {"releases/1.8.0": {"version": "1.8.0", "rollback_compatible": True}})
         [group] = json.loads(self.script(MIGRATIONS_SCRIPT, "--only", self.root / "releases" / "1.8.0").stdout)["groups"]
         self.assertEqual((group["known"], group["manifest"]["version"]), ({"dlux": ["0001_initial"]}, "1.8.0"))
+
+
+    def test_the_guard_reads_every_release_with_few_open_files(self):
+        """A manifest it did not read is a release the guard does not know."""
+        from composer.downgrade_guard import RUNTIME_STATE_SCRIPT
+
+        kept = [f"releases/1.8.{number}" for number in range(40)] + ["failed/1.9.0"]
+        for name in kept:
+            (self.root / name / "dlux").mkdir(parents=True)
+            (self.root / name / "dlux" / "release-manifest.json").write_text("{}")
+        done = subprocess.run(["sh", "-c", 'ulimit -n 32; exec "$@"', "sh", sys.executable, "-I", "-c", RUNTIME_STATE_SCRIPT, str(self.root)],
+                              capture_output=True, text=True, timeout=20)
+        self.assertEqual(sorted(json.loads(done.stdout)["manifests"]), sorted(kept), done.stderr)
 
 
 class GrantTests(_Volume):
