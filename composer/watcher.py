@@ -402,8 +402,7 @@ def read_trigger(trigger: Path) -> Tuple[Optional[str], dict]:
     data, info = got
     value = request_files.parse_json(data)
     value = value if isinstance(value, dict) else {}
-    token = str(value.get("token") or "").strip()
-    return token or f"mtime:{info.st_mtime_ns}", value
+    return request_files.document_token(value) or f"mtime:{info.st_mtime_ns}", value
 
 
 def _read_request_token(trigger: Path) -> Optional[str]:
@@ -429,7 +428,7 @@ def _read_check_policy_seconds(path: Path) -> Optional[float]:
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         return None
     seconds = data.get("interval_seconds")
-    if type(seconds) is not int or seconds <= 0:
+    if type(seconds) is not int or not 0 < seconds <= threading.TIMEOUT_MAX:
         return None
     return float(seconds)
 
@@ -504,9 +503,9 @@ def _publish_terminal_failure(
     if current and not _describes_request(current, token, operation_id, written, since):
         current = {}
 
-    detail = str(error or "").strip()
+    detail = request_files.writable(error).strip()
     if not detail and current.get("status") in ("failed", "rolled_back"):
-        detail = str(current.get("error") or "").strip()
+        detail = request_files.writable(current.get("error")).strip()
     if not detail:
         detail = f"Composer update process exited with status {exit_code}."
 
@@ -636,7 +635,7 @@ class WatchRuntime:
 
     def maybe_answer_check_request(self):
         """Re-check images and packages now when DjangoLux asks, then acknowledge."""
-        token = str(request_files.read_object(self.check_request).get("token") or "").strip()
+        token = request_files.document_token(request_files.read_object(self.check_request))
         if not token or token in self.seen_check_tokens:
             return
         self.maybe_check_availability(force=True)
@@ -816,13 +815,17 @@ class WatchRuntime:
 
         label = f"{mode} {version}".strip()
         started = time.time()
-        print(f"⟳ dlux package update {token} — {label}", flush=True)
         run = runner or self.run_package_child
-        if mode == "apply" and not update_policy.allows(update_policy.INLINE_UPDATE):
-            exit_code = update_policy.REFUSED_EXIT
-            launch_error = update_policy.refusal(update_policy.INLINE_UPDATE)
-        else:
-            exit_code, launch_error = run(mode, version, token, operation_id)
+        try:
+            print(f"⟳ dlux package update {token} — {label}", flush=True)
+            if mode == "apply" and not update_policy.allows(update_policy.INLINE_UPDATE):
+                exit_code = update_policy.REFUSED_EXIT
+                launch_error = update_policy.refusal(update_policy.INLINE_UPDATE)
+            else:
+                exit_code, launch_error = run(mode, version, token, operation_id)
+        except Exception as exc:  # noqa: BLE001 - whatever the run does, the request is acknowledged
+            exit_code, launch_error = 1, f"Composer dlux {mode} could not run: {exc}"
+        launch_error = request_files.writable(launch_error)
         if exit_code != 0:
             fallback = launch_error or (
                 f"Composer dlux {mode} exited with status {exit_code}."
@@ -891,7 +894,7 @@ class WatchRuntime:
         else:
             try:
                 exit_code = subprocess.run(self.child, env=child_env).returncode
-            except (OSError, subprocess.SubprocessError) as exc:
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 exit_code = 127
                 launch_error = f"Composer update process could not start: {exc}"
         if exit_code != 0:
