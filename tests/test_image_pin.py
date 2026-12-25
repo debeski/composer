@@ -35,7 +35,7 @@ def _statement(version="1.11.0", digest=DIGEST_A, **override):
         "version": version,
         "tag": f"v{version}",
         "digest": digest,
-        "prerelease": image_pin.versions.is_prerelease(version),
+        "prerelease": image_pin.pin_lock.versions.is_prerelease(version),
     }
     document.update(override)
     return json.dumps(document).encode()
@@ -114,7 +114,7 @@ class VerifiedPinTests(unittest.TestCase):
     def test_the_bundle_is_checked_against_the_release_workflow_on_that_exact_tag(self):
         calls = []
         fetch = _Fetch(_statement())
-        pin = image_pin.verified_pin(
+        pin = image_pin.signed_statement.verified_pin(
             "1.11.0", fetch=fetch, available=lambda: True,
             runner=lambda argv, **kw: calls.append(argv) or _Proc(0),
         )
@@ -137,20 +137,20 @@ class VerifiedPinTests(unittest.TestCase):
             calls.append(argv)
             return _Proc(0 if "--offline" in argv else 1, "TUF fetch failed")
 
-        pin = image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True, runner=runner)
+        pin = image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True, runner=runner)
         self.assertEqual(pin.digest, DIGEST_A)
         self.assertEqual(len(calls), 2)
 
     def test_a_signature_that_fails_is_invalid_not_unavailable(self):
         with self.assertRaises(image_pin.PinError) as caught:
-            image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True,
+            image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True,
                                    runner=lambda argv, **kw: _Proc(1, "certificate identity mismatch"))
         self.assertFalse(caught.exception.unavailable)
         self.assertIn("certificate identity mismatch", str(caught.exception))
 
     def test_missing_sigstore_is_unavailable(self):
         with self.assertRaises(image_pin.PinError) as caught:
-            image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: False,
+            image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: False,
                                    runner=lambda argv, **kw: _Proc(0))
         self.assertTrue(caught.exception.unavailable)
 
@@ -166,7 +166,7 @@ class VerifiedPinTests(unittest.TestCase):
             json.dumps({"schema": 2}).encode(),
         ):
             with self.assertRaises(image_pin.PinError, msg=statement):
-                image_pin.verified_pin("1.11.0", fetch=_Fetch(statement), available=lambda: True,
+                image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(statement), available=lambda: True,
                                        runner=lambda argv, **kw: _Proc(0))
 
 
@@ -508,8 +508,8 @@ class CheckupPinTests(unittest.TestCase):
 
     def test_a_switch_to_a_release_before_signing_refuses_with_the_way_out(self):
         # F2 + O6: stable advertised 1.10.4; the unverified escape pinned it and trapped the stack.
-        with patch("composer.image_pin.channel_version", return_value="1.10.4"), \
-             patch("composer.image_pin.verified_pin", side_effect=AssertionError("fetched")), \
+        with patch("composer.image_pin.resolution.channel_version", return_value="1.10.4"), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("fetched")), \
              patch("composer.registry.tag_digest", side_effect=AssertionError("pinned the registry digest")):
             outcome = self.launcher._switch_channel(
                 SimpleNamespace(file=None, yes=True, allow_unverified_composer=True), "stable")
@@ -686,7 +686,7 @@ class BootstrapTests(unittest.TestCase):
                 return pin_reader(version)
             return image_pin.Pin(version, DIGEST_A)
 
-        resolution = image_pin.resolve("stable" if not image_pin.versions.is_prerelease(str(label))
+        resolution = image_pin.resolve("stable" if not image_pin.pin_lock.versions.is_prerelease(str(label))
                                        else "beta", current=current, running=running,
                                        label_reader=lambda ref: label, pin_reader=reader, **kwargs)
         return resolution, fetched
@@ -809,7 +809,7 @@ class AgentUpdateSmokeTests(unittest.TestCase):
             launcher.configure_agent_update(["-f", "agent-lifecycle-compose.yml"])
         with patch("composer.registry.remote_image_version", return_value="1.10.4"), \
              patch("composer.version.read_composer_version", return_value="1.11.0b1"), \
-             patch("composer.image_pin.verified_pin", side_effect=AssertionError("needs no statement")), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("needs no statement")), \
              patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": ""}), \
              patch("sys.stdout", new_callable=io.StringIO) as out:
             ok, moved, detail = launcher.pin_resident_pair()
