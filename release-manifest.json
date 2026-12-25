@@ -1,16 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.13.0",
-  "summary": "Composer 1.13.0, for DjangoLux 1.19. Every ./start.sh first checks the stack against the image it is about to run, brings generated stack files up to date, and stops with the site still running when the start is certain to fail.",
+  "version": "1.13.1b1",
+  "summary": "Composer 1.13.1b1, fixes for 1.13.0. A failed DjangoLux update names its real reason, and every step of an update shows while it runs. A server starts again after an update that failed late. The check finds an old proxy file that hands stored files to anyone.",
   "highlights": [
-    "DLUX_KEY, the deployment key of DjangoLux 1.19: check looks after it, and check --fix can create one. A new key is shown once.",
-    "The proxy sends downloads itself (stack schema 6), so slow downloads no longer hold the app. Needs DjangoLux 1.19 and check --fix.",
-    "HTTPS in the stack's own Caddy: set CADDY_HTTPS in the secrets file. CADDY_BIND limits the address its ports listen on.",
-    "composer-agent can no longer read the secrets file. Run check --fix.",
-    "Repairs change only what they mean to. An upgrade leaves db, redis and the proxy running; the first start recreates them once.",
-    "A pipeline that writes the stack files says so in .composer-files, and check --files judges them without Docker.",
-    "To update: ./start.sh update self, then ./start.sh agent update, on the server.",
-    "New wrapper (9): it says when Docker is missing. check --fix brings it to a project."
+    "A failed DjangoLux update says why, in one line, on the Updates card and in the terminal. The services' last log lines come with it.",
+    "The Updates card and the maintenance page follow a DjangoLux update step by step, and the bar never goes back.",
+    "After an update that failed late, ./start.sh starts the site again. It refused every start until --force was used.",
+    "check finds a proxy file in .nginx/, from before DjangoLux 1.4.9, that hands every stored file to anyone, and names the steps to close it.",
+    "Where a pipeline writes the secrets file, check says to change a missing value in the pipeline's settings, not in the repository.",
+    "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.0"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.1b1"
 }

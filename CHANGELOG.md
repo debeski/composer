@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.13.1b1
 
 - **Proxy Files From Before DjangoLux 1.4.9 (security)**: `stored-files` said OK for a project whose proxy file is `.nginx/nginx.conf` or `.nginx/default.conf.template`, though that file serves every stored file to anyone. It is a FAIL now, in `check` and `check --files`, with the step that closes the folder at once. The active Compose files decide which file counts; a folder left over from before is no finding. `check --fix` does not rewrite such a file: `docs/proxy.md` has the steps. Until they are done the stack stays below schema 4, and `dlux update` names the file when it refuses a release that needs more.
 - **`.nginx/default.conf.template` Is A Stack File**: the check of the proxy file, the pgAdmin route cleanup and the repair of files owned by root cover it, as they did `.nginx/nginx.conf`. A left-over one that nothing mounts no longer stops the repairs.
