@@ -9,12 +9,7 @@ class DeploymentEnvironmentMixin:
     def _compose_env_with_secrets(self) -> Dict[str, str]:
         """The compose environment plus the secrets file's values, so a recreate never runs on defaults."""
         environment = self.build_compose_env()
-        for candidate in self.plaintext_env_candidates():
-            try:
-                environment.update(self.parse_env_file(candidate))
-                break
-            except (OSError, ValueError):
-                continue
+        environment.update(self.deployed_secrets())
         # An answer of this run, whichever file it went to.
         environment.update(getattr(self, "_written_secrets", None) or {})
         if self.dev_mode:

@@ -1262,6 +1262,18 @@ class ProxyRepairEnvironmentTests(unittest.TestCase):
             with self.subTest(module):
                 self.assertEqual(self._environment(module, apply, **plan)["CADDY_SITE"], "from-the-file")
 
+    def test_the_file_a_start_loads_is_the_one_that_is_read(self):
+        Path(".env").write_text("TZ=UTC\n", encoding="utf-8")
+        Path("compose.yml").write_text("services:\n  web:\n    image: ${CADDY_SITE}\n", encoding="utf-8")
+        launcher = DockerComposeLauncher()
+        launcher.active_compose_files = ["compose.yml"]
+        with patch.dict(os.environ):
+            os.environ.pop("CADDY_SITE", None)
+            self.assertEqual(launcher._compose_env_with_secrets()["CADDY_SITE"], "from-the-file")
+            self.assertNotIn("CADDY_SITE", os.environ, "read, not loaded")
+            self.assertTrue(launcher.resolve_secrets()[0])
+            self.assertEqual(launcher.secrets_source, ".secrets/.env")
+
     def test_an_answer_of_this_run_and_the_development_values_come_last(self):
         Path(".env").write_text("CADDY_SITE=another-file\nDEBUG=False\nNGINX_PORT=80\n", encoding="utf-8")
         launcher = DockerComposeLauncher()

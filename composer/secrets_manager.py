@@ -154,6 +154,20 @@ class SecretsMixin(SubprocessRunnerMixin):
         """
         return {"COMPOSER_VERSION", *(("NGINX_PORT", "DEBUG", "DEBUG_STATUS") if self.dev_mode else ())}
 
+    def deployed_secrets(self) -> Dict[str, str]:
+        """The values of the file a start loads (``resolve_secrets``), else of the first that has any. Loads nothing."""
+        required = self.required_compose_vars() - self.injected_compose_vars() - set(os.environ)
+        first: Dict[str, str] = {}
+        for path in self.plaintext_env_candidates():
+            try:
+                values = self.parse_env_file(path)
+            except (OSError, ValueError):
+                continue
+            if values and required <= set(values):
+                return values
+            first = first or values
+        return first
+
     def resolve_secrets(self) -> Tuple[bool, str]:
         """Resolve secrets from a plaintext env file: use the first candidate
         (``.env`` → ``secrets/.env`` → ``.secrets/.env``) that both satisfies
