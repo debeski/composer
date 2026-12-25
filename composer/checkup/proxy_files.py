@@ -45,14 +45,20 @@ def _file_at_fault(text: str, volumes, label: str) -> str:
     return label
 
 
+#: What Docker says when the host is in trouble. Anything else it refuses comes from the service as the Compose files
+#: define it (its user, command, mounts), and the next start would hear the same.
+_HOST_TROUBLE = re.compile(
+    r"docker daemon|docker API|no space left on device|cannot allocate memory|too many open files|"
+    r"resource temporarily unavailable|input/output error|i/o timeout|deadline exceeded|address pool|ttrpc|"
+    r"connection (?:refused|reset)|unexpected EOF|\b50[0-9]\b.*(?:error|unavailable)", re.I)
+
+
 def _docker_failure(text: str) -> str:
-    """Why Docker did not run the validation, or "" when the words are the proxy's own, or are about the stack's
-    mounts: the next start mounts the same files and would fail the same way."""
+    """Docker's own words when it did not run the validation, or "" when the words are the proxy's."""
     if text.startswith("Command timed out"):
         return text
-    if "mount a directory onto a file" in text:
-        return ""
-    return next((line for line in text.splitlines() if line.startswith("docker: ")), "")
+    return next((line for line in text.splitlines() if line.startswith("docker: ")
+                 or re.match(r"(?:failed|Cannot) (?:to )?connect to the docker ", line, re.I)), "")
 
 
 class ProxyFilesMixin:
@@ -206,9 +212,18 @@ class ProxyFilesMixin:
                 skipped.append(label)
                 continue
             reason = _docker_failure(text)
-            if reason:
+            if reason and (text.startswith("Command timed out") or _HOST_TROUBLE.search(reason)):
                 unjudged[label] = (proxy, reason)
                 continue
+            if reason:
+                return _result(
+                    FAIL, name,
+                    f"Docker cannot start {proxy} as the Compose files define it: "
+                    f"{re.split('from daemon: |container init: |^docker: ', reason)[-1].rstrip('.')}. "
+                    f"The next deploy would bring {proxy} down, and the site with it.",
+                    fix=f"Put right what the Compose files say about {proxy} (its user, command or mounts), then run "
+                    "'./start.sh check' again.",
+                )
             return _result(
                 FAIL, name,
                 f"{proxy} rejects {label}: " + _proxy_complaint(text) + " The next deploy would bring "
