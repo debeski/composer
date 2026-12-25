@@ -202,7 +202,7 @@ class RequestFileTests(StateDirTestCase):
         from composer import request_files
         from composer.watcher import _append_terminal_failure
 
-        for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
+        for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("log", False), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
             self.assertEqual(request_files.is_device(name), device, name)
         with patch("composer.request_files.set_aside") as aside, _quiet():
             _append_terminal_failure("/dev/null", "boom")
@@ -230,7 +230,7 @@ class RequestFileTests(StateDirTestCase):
         import pty
 
         code = ("import os, signal, sys, time\nfrom composer import session\n"
-                "session.install_hangup_guard()\nprint('up', flush=True)\n"
+                "session.install_hangup_guard()\nprint('up', flush=True)\nopen(sys.argv[1] + '.ready', 'w').close()\n"
                 "for _ in range(100):\n    time.sleep(0.05)\n    if session.terminal_detached(): break\n"
                 "print('goes on', flush=True)\nopen(sys.argv[1], 'w').write('finished')\n")
         other = self.state / "other.txt"
@@ -243,7 +243,12 @@ class RequestFileTests(StateDirTestCase):
                 run = subprocess.Popen([sys.executable, "-c", code, str(done)], stdin=inside, stdout=inside, stderr=inside, cwd=ROOT,
                                        env={**os.environ, "COMPOSER_LOG_FILE": str(log)}, start_new_session=True)
                 os.close(inside)
-                self.assertIn(b"up", os.read(terminal, 100))
+                ready = Path(f"{done}.ready")
+                for _ in range(600):
+                    if ready.exists():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists())
                 os.close(terminal)
                 run.send_signal(signal.SIGHUP)
                 self.assertEqual(run.wait(15), 0)

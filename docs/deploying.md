@@ -213,9 +213,10 @@ ready", and written to the console log as a `WARNING:` line.
 
 With `--status-file` (or `--log-file PATH`), each update run also writes a clean,
 ANSI-free console log (`deploy-log.txt` beside the status file, fresh per run). It is
-always a regular file: a link or a pipe at its name is renamed to `<name>.refused`. A
-device named as the log, such as `/dev/stdout`, is written to as it is. A name that is a
-folder, or lies in a folder that does not exist, gives no log.
+always a regular file: an update run replaces a link or a pipe at its name, and any
+other run renames it to `<name>.refused`. A device named as the log, such as
+`/dev/stdout`, is written to as it is. A name that is a folder gives no log, and only an
+update run makes a missing folder for it.
 Together with the deploy status, a proxy can render a live progress page and console
 while the app is being recreated and unreachable.
 

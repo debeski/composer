@@ -174,7 +174,7 @@ def document_token(document: dict) -> str:
 
 def is_device(path: PathLike) -> bool:
     """A name under ``/dev/`` or ``/proc/``, such as ``/dev/stdout``: an operator gave it, for no service can put it there."""
-    name = os.path.abspath(path)
+    name = os.path.normpath(os.fspath(path))
     return name.startswith(("/dev/", "/proc/")) and not name.startswith("/dev/shm/")
 
 
