@@ -1,7 +1,9 @@
 """The org.dlux labels on the project's services: the migrator Composer runs after a start, and which services may be restarted from outside."""
 
+import json
 import re
-from typing import Dict
+import shlex
+from typing import Dict, Optional
 
 from ..constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
 from .compose_blocks import _block_bodies, _service_block_span, _service_names
@@ -45,10 +47,24 @@ def _post_start_blocks(contents: str) -> Dict[str, tuple[str, str]]:
         if not block:
             continue
         entries = re.findall(r"(?m)^      -\s+command:\s+(.+?)\s*$", block.group(0))
-        if len(entries) != 1:
+        command = _label_command(entries[0]) if len(entries) == 1 else None
+        if command is None:
             continue
-        found[service] = (block.group(0), entries[0])
+        found[service] = (block.group(0), command)
     return found
+
+
+def _label_command(written: str) -> Optional[str]:
+    """A hook's command as the text of a double-quoted label. None for a list that is not read here."""
+    if not written.startswith("["):
+        return written
+    try:
+        words = json.loads(written)
+    except ValueError:
+        return None
+    if not words or not all(isinstance(word, str) for word in words):
+        return None
+    return shlex.join(words).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _label_line(block: str, name: str, value: str) -> str:
@@ -75,6 +91,8 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
             "  dlux-updater:\n" not in contents
             or "  web:\n" not in contents
             or POST_START_LABEL in contents
+            # A hook written as a list that is not read here still runs: a label beside it would be a second runner.
+            or re.search(r"(?m)^    post_start:[ \t]*\n(?:[ \t]*#.*\n)*      -\s+command:\s+\[", contents)
         ):
             return contents
         body_match = re.search(

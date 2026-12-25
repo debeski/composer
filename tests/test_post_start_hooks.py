@@ -1,7 +1,10 @@
+import shlex
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock
+
+import yaml
 
 from tests.compose_model import docker_ok
 from composer.agent_installer import (
@@ -283,6 +286,24 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         self.assertIn("      - static:/app/staticfiles:rw", updated)
         self.assertIn('org.dlux.restart: "safe"', updated)
         self.assertIn("  celery:", updated)
+
+    def test_a_hook_written_as_a_list_becomes_the_same_command(self):
+        listed = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", 'command: ["sh", "-c", "echo $$HOME"]')
+        self.assertNotEqual(listed, LEGACY_COMPOSE)
+        updated = _transform_post_start_to_label(listed, "demo")
+        self.assertNotIn("post_start:", updated)
+        self.assertIn("""org.dlux.post-start: "sh -c 'echo $$HOME'\"""", updated)
+        quoted = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", """command: ["echo", "it's \\"so\\""]""")
+        label = next(line for line in _transform_post_start_to_label(quoted, "demo").splitlines() if "org.dlux.post-start" in line)
+        self.assertEqual(shlex.split(yaml.safe_load(label)["org.dlux.post-start"]), ["echo", 'it\'s "so"'])
+
+    def test_a_list_that_cannot_be_read_here_keeps_its_hook(self):
+        for command in ("[python, manage.py]", '["python",  # why'):
+            with self.subTest(command):
+                listed = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {command}")
+                self.assertEqual(_transform_post_start_to_label(listed, "demo"), listed)
+                updater = listed.replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+                self.assertEqual(_transform_post_start_to_label(updater, "demo"), updater, "no second runner")
 
     def test_already_labelled_compose_is_left_alone(self):
         self.assertEqual(
