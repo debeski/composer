@@ -74,8 +74,8 @@ def _log(path: Path, reason: str, aside: bool) -> None:
         _logged.popitem(last=False)
     try:
         print(f"⚠ refused {path}: {reason}; {'set aside, ' if aside else ''}not read", flush=True)
-    except (OSError, ValueError):
-        # The terminal went away a moment ago: the hangup handler opens the log too.
+    except (OSError, ValueError, RuntimeError):
+        # The hangup handler opens the log too: the terminal is gone, perhaps in the middle of a line.
         pass
 
 

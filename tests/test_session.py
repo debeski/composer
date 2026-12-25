@@ -72,6 +72,34 @@ class HangupGuardTests(unittest.TestCase):
             self.assertIn("stderr after hangup", logged)
 
     @POSIX_ONLY
+    def test_a_hangup_in_the_middle_of_a_line_does_not_end_the_run(self):
+        """Python refuses a second write to a stream while the first one is still going on."""
+        script = textwrap.dedent(
+            """
+            import os, signal, sys, threading
+            sys.path.insert(0, sys.argv[1])
+            from composer.session import install_hangup_guard, terminal_detached
+
+            reader, writer = os.pipe()
+            os.dup2(writer, 1)
+            install_hangup_guard()
+            threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGHUP)).start()
+            threading.Timer(0.8, os.read, (reader, 1 << 20)).start()
+            print("x" * (1 << 17), flush=True)
+            assert terminal_detached()
+            print("after hangup", flush=True)
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "detached.log")
+            result = subprocess.run([sys.executable, "-c", script, str(REPO_ROOT)], stderr=subprocess.PIPE, text=True,
+                                    env=dict(os.environ, COMPOSER_DETACH_LOG=log_path), timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            logged = Path(log_path).read_text(encoding="utf-8")
+            self.assertIn("keeps running detached", logged)
+            self.assertIn("after hangup", logged)
+
+    @POSIX_ONLY
     def test_ctrl_c_still_cancels_after_the_guard_is_installed(self):
         script = textwrap.dedent(
             """

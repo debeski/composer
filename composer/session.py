@@ -105,11 +105,14 @@ def _on_hangup(signum, frame):
     _detach_log = _redirect_console(resolve_detach_log())
 
     target = _detach_log or os.devnull
-    print(
-        f"\nTerminal closed — composer keeps running detached (pid {os.getpid()}).\n"
-        f"Console output continues in {target}.",
-        flush=True,
-    )
+    try:
+        # Not print(): the signal may have come in the middle of one, and a stream refuses a second write.
+        os.write(1, (
+            f"\nTerminal closed — composer keeps running detached (pid {os.getpid()}).\n"
+            f"Console output continues in {target}.\n"
+        ).encode("utf-8", "replace"))
+    except OSError:
+        pass
 
 
 def _redirect_console(path: str) -> Optional[str]:
@@ -130,7 +133,7 @@ def _redirect_console(path: str) -> Optional[str]:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             pass
 
     try:
