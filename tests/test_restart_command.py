@@ -116,6 +116,11 @@ class RestartCommandTests(unittest.TestCase):
         self.assertEqual((watched, code), (["web", "worker"], 0))
         self.assertEqual(launcher.lists_read, 1, "reading the list again forgets every state")
 
+    def test_a_named_service_restarts_also_when_every_service_is_excluded(self):
+        with patch.dict(os.environ, {"COMPOSER_EXCLUDE_SERVICES": "web,worker"}):
+            launcher, _watched, code = self._restart(lambda secrets_loaded: True)
+        self.assertEqual((launcher.restarted, code), ([1], 0))
+
     def test_restart_stops_when_the_services_cannot_be_read(self):
         launcher, _watched, code = self._restart(lambda secrets_loaded: False)
         self.assertEqual((launcher.restarted, code), ([], 1))

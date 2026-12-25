@@ -59,7 +59,8 @@ class ProjectServicesMixin:
             return False
         self.services = self._select_services(discovered)
         excluded = set(getattr(self, "exclude_services", []) or [])
-        if excluded and not self.services and self._select_services(discovered, exclude=False):
+        self.all_excluded = bool(excluded and not self.services and self._select_services(discovered, exclude=False))
+        if self.all_excluded:
             self.last_runtime_diagnostic = (
                 "No compose services remain after COMPOSER_EXCLUDE_SERVICES="
                 + ",".join(sorted(excluded))

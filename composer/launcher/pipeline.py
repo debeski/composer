@@ -144,11 +144,10 @@ class PipelineMixin:
         self._show_start()
         self._load_secrets()
         self.sections["compose"] = RUNNING
-        if not self.services:
+        named = self.restart_service or self.restart_services or None
+        if not self.services and not (named and self.all_excluded):
             self._read_services()
-        self.mark_services_updating(
-            self.restart_service or self.restart_services or None
-        )
+        self.mark_services_updating(named)
         self.render()
         ok, out, err = self.restart_containers()
         if not ok:

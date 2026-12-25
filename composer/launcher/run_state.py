@@ -56,6 +56,8 @@ class RunStateMixin:
         self.last_progress_label = ""
         self.pull_progress = PullProgress()
         self.last_runtime_diagnostic = ""
+        #: COMPOSER_EXCLUDE_SERVICES leaves no service of this stack; one named on the command line still counts.
+        self.all_excluded = False
         self.last_render_line_count = 0
         self.compose_runtime_override: Optional[Path] = None
         self.build_images = False
