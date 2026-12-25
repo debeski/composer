@@ -1,3 +1,4 @@
+import http.client
 import json
 import socket
 import urllib.error
@@ -61,7 +62,7 @@ class ControlPlaneClient:
             except Exception:
                 detail = ""
             raise ControlPlaneError(detail or str(exc), status=exc.code) from exc
-        except (urllib.error.URLError, socket.timeout, OSError) as exc:
+        except (urllib.error.URLError, socket.timeout, OSError, http.client.HTTPException) as exc:
             raise ControlPlaneError(str(exc)) from exc
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}

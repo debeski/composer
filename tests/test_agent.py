@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import stat
 import tempfile
 import threading
@@ -155,6 +156,28 @@ class AgentProtocolTests(unittest.TestCase):
             ControlPlaneClient("http://control.example.com")
         ControlPlaneClient("http://localhost:8000", allow_http_localhost=True)
         ControlPlaneClient("https://control.example.com")
+
+    def test_a_broken_http_answer_is_a_control_plane_error(self):
+        answers = {
+            "cut short": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"a\"",
+            "not HTTP": b"bad gateway\r\n\r\n",
+        }
+        for name, answer in answers.items():
+            with self.subTest(name), socket.create_server(("127.0.0.1", 0)) as server:
+                def serve():
+                    connection, _address = server.accept()
+                    with connection:
+                        connection.recv(65536)
+                        connection.sendall(answer)
+
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+                client = ControlPlaneClient(
+                    f"http://127.0.0.1:{server.getsockname()[1]}", allow_http_localhost=True
+                )
+                with self.assertRaises(ControlPlaneError):
+                    client.next_command({"agent_id": "agent-id", "secret": "agent-secret"}, wait_seconds=0)
+                thread.join(timeout=5)
 
     def test_control_client_rejects_redirect_without_forwarding_credentials(self):
         received_headers = []
