@@ -77,10 +77,14 @@ class ComposerSwitchMixin:
         image = image_for_channel(channel)
         # A switch is the operator moving channels on purpose, so it may go to an
         # older release (beta -> stable). It is still a verified one.
+        current = image_pin.read_lock(".")
+        if current is not None and self._lock_mismatch(current):
+            # Its tag may name the channel's release, and that would keep it.
+            current = None
         try:
             resolution = image_pin.resolve(
                 channel,
-                current=image_pin.read_lock("."),
+                current=current,
                 running=self.composer_version,
                 allow_downgrade=True,
                 allow_unverified=bool(getattr(args, "allow_unverified_composer", False))

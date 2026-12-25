@@ -541,6 +541,31 @@ class CheckupPinTests(unittest.TestCase):
         self.assertIsNone(image_pin.read_lock(self.project))
         self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
 
+    def test_a_channel_switch_replaces_a_lock_whose_tag_and_digest_disagree(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_B), self.project)
+        versions = {DIGEST_A: "1.11.0", DIGEST_B: "1.10.4"}
+        with patch.object(self.launcher, "_pin_image_version", side_effect=lambda ref: versions[ref.split("@")[1]]), \
+             patch("composer.image_pin.resolution.channel_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.verified_pin", return_value=image_pin.Pin("1.11.0", DIGEST_A)), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.switch_composer_channel",
+                   functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
+            outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "stable")
+        self.assertEqual(outcome[0]["level"], "ok", outcome)
+        self.assertEqual(image_pin.read_lock(self.project).digest, DIGEST_A)
+
+    def test_a_channel_switch_keeps_a_good_lock_on_the_release_the_channel_has(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        with patch.object(self.launcher, "_pin_image_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.channel_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("fetched")), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.switch_composer_channel",
+                   functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
+            outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "stable")
+        self.assertEqual(outcome[0]["level"], "ok", outcome)
+        self.assertEqual(image_pin.read_lock(self.project).digest, DIGEST_A)
+
     def test_a_channel_switch_recreates_the_pair_on_the_new_pin(self):
         # O4: `check --beta` / `--stable` retagged the block and wrote the lock, and left the pair running.
         def model():

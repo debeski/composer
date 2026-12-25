@@ -418,7 +418,8 @@ FAIL, the fix, and what `--fix` does.
   `./start.sh check --stable` for a beta pin on the stable channel; `./start.sh agent
   update` for an unreadable `.composer-image` (or move the file into `.xclude/` to
   follow the channel tag); `--beta` or
-  `--stable` to move both halves to a channel. For a pin from before 1.11.0b1, with
+  `--stable` to move both halves to a channel, which also writes a lock whose tag and
+  digest disagree again from the verified release. For a pin from before 1.11.0b1, with
   `COMPOSER_SELF_IMAGE` set or not (unsetting it would run that release again):
   `docker pull debeski/composer:beta`, then
   `COMPOSER_SELF_IMAGE=debeski/composer:beta ./start.sh check --beta -y`
