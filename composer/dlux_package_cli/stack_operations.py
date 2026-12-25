@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from ..service_selection import parse_service_list
+from .stack_access import _launcher_for
 
 # Services that load DjangoLux from the runtime volume and must pick up a new
 # release, restarted where the stack defines them: `worker` from stack schema 5,
@@ -103,6 +105,41 @@ def _build_operations(args, services, *, only_defined=False):
         return launcher.monitor_health()
 
     return restart, health_check
+
+
+def _project_is_named(launcher) -> bool:
+    """Is COMPOSE_PROJECT_NAME set, in the environment or in the ``.env`` Compose reads itself?
+
+    `docker compose restart` then goes by that name when it cannot read the files.
+    """
+    if os.environ.get("COMPOSE_PROJECT_NAME", "").strip():
+        return True
+    try:
+        return bool(launcher.parse_env_file(Path(".env")).get("COMPOSE_PROJECT_NAME"))
+    except (OSError, ValueError):
+        return False
+
+
+def _restart_problem(args, services):
+    """``() -> str``: why the restart after the swap could not work, or ''.
+
+    The restart fails for the same reason, but by then the release is active,
+    and a release with nothing wrong would be rolled back and quarantined.
+    """
+
+    def problem():
+        launcher = _launcher_for(args)
+        secrets_ok, secrets_error = launcher.resolve_secrets()
+        if secrets_ok:
+            return ""
+        appliers = [name for name in launcher.migration_applier_services() if name in services]
+        if appliers:
+            return f"{', '.join(appliers)} cannot be recreated without the deployment's secrets: {secrets_error}"
+        if launcher.compose_config_json() is None and not _project_is_named(launcher):
+            return f"the Compose files cannot be read without the deployment's secrets: {secrets_error}"
+        return ""
+
+    return problem
 
 
 def _pre_update_backup(args):

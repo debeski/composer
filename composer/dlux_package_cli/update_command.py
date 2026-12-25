@@ -11,7 +11,7 @@ from ..dlux_runtime import DluxRuntime
 from . import availability, image_version
 from .availability import _resolved_channel, run_availability_check
 from .stack_access import _active_files, _without_the_runtime_volume
-from .stack_operations import _build_operations, _pre_update_backup, _restart_services
+from .stack_operations import _build_operations, _pre_update_backup, _restart_problem, _restart_services
 
 
 def _publish(path, result) -> None:
@@ -104,17 +104,19 @@ def run_dlux_update(args, argv=None) -> int:
     restart, health_check = _build_operations(args, services, only_defined=not explicit)
     progress = lambda message: print(f"⟳ {message}", flush=True)
     before_swap = _pre_update_backup(args)
+    restart_problem = _restart_problem(args, services)
 
     if args.mode == "rollback":
         result = rollback_package_update(
             runtime, restart=restart, health_check=health_check, progress=progress,
-            before_swap=before_swap, baked_version=image_version._baked_version_probe(args),
+            before_swap=before_swap, restart_problem=restart_problem, baked_version=image_version._baked_version_probe(args),
             target_version=args.version, force=args.force,
         )
     else:
         result = apply_package_update(
             runtime, restart=restart, health_check=health_check,
             target_version=args.version, progress=progress, before_swap=before_swap,
+            restart_problem=restart_problem,
             retry_quarantined=args.retry_quarantined, baked_version=image_version._baked_version_probe(args),
             **({"source": staged} if staged else {}),
         )

@@ -96,6 +96,7 @@ def rollback_package_update(
     health_check: Callable[[], tuple],
     progress: Optional[Callable[[str], None]] = None,
     before_swap: Optional[Callable[[], tuple]] = None,
+    restart_problem: Optional[Callable[[], str]] = None,
     baked_version: Optional[Callable[[], str]] = None,
     target_version: str = "",
     force: bool = False,
@@ -112,6 +113,8 @@ def rollback_package_update(
     restarted: the operator route out of a pointer nothing else can read.
 
     ``before_swap`` is the pre-rollback backup, taken before the pointer moves.
+    ``restart_problem`` (``() -> str``, ``''`` when there is none) runs before
+    it: why ``restart`` would be refused. The rollback stops there too.
     ``baked_version`` (``() -> str``, ``''`` when unknown) reads the DjangoLux
     version baked into the project image; it is called only when a staged
     release is a candidate or a target is named.
@@ -211,6 +214,12 @@ def rollback_package_update(
         return PackageUpdateResult(
             ok=False, previous_version=current, steps=steps,
             message=f"{dlux_key_env.refusal(landing)} Nothing was changed.",
+        )
+    problem = restart_problem() if restart_problem is not None else ""
+    if problem:
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, previous_version=current, message=f"Nothing was changed: {problem}", steps=steps,
         )
     say(ROLLBACK_SCHEMA_WARNING)
     if before_swap is not None:

@@ -71,6 +71,7 @@ def apply_package_update(
     workdir=None,
     channel: Optional[str] = None,
     before_swap: Optional[Callable[[], tuple]] = None,
+    restart_problem: Optional[Callable[[], str]] = None,
     retry_quarantined: bool = False,
     baked_version: Optional[Callable[[], str]] = None,
 ) -> PackageUpdateResult:
@@ -79,6 +80,9 @@ def apply_package_update(
     ``before_swap`` (``() -> (ok, detail)``) runs once the release is resolved
     and is not already active, before anything is staged: the operator CLI's
     pre-update backup. A failure stops the update with nothing changed.
+
+    ``restart_problem`` (``() -> str``, '' when there is none) runs just before
+    it: why ``restart`` would be refused. The update stops there too.
 
     `restart` and `health_check` each return ``(ok, detail)``. Without an
     explicit ``channel`` the deployment's published policy decides which
@@ -188,6 +192,14 @@ def apply_package_update(
         if problem:
             _discard(unpacked)
             return PackageUpdateResult(ok=False, version=candidate.version, message=problem, steps=steps)
+
+    problem = restart_problem() if restart_problem is not None else ""
+    if problem:
+        _discard(unpacked)
+        steps.append("refused")
+        return PackageUpdateResult(
+            ok=False, version=candidate.version, message=f"Nothing was changed: {problem}", steps=steps,
+        )
 
     if before_swap is not None:
         step("backing-up", "Taking a pre-update DjangoLux backup")
