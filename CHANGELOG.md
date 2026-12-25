@@ -24,6 +24,10 @@
 - **The Resident Pair**: an Operations result stays within the 64 KiB DjangoLux reads (the oldest log lines go, the longest diffs are shortened with a note, then the longest findings), where a longer one arrived empty; a broken answer from the control plane no longer ends `composer-agent`.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
+## v1.13.1
+
+- **Stable 1.13.1**: Promote the published and accepted 1.13.1b1: a failed DjangoLux update names its reason and every step of an update is reported, a server starts again after an update that failed late, `stored-files` judges proxy files from before DjangoLux 1.4.9 (security), and advice for a missing value names the pipeline's settings. No change in code since 1.13.1b1.
+
 ## v1.13.1b1
 
 - **Proxy Files From Before DjangoLux 1.4.9 (security)**: `stored-files` said OK for a project whose proxy file is `.nginx/nginx.conf` or `.nginx/default.conf.template`, though that file serves every stored file to anyone. It is a FAIL now, in `check` and `check --files`, with the step that closes the folder at once. The active Compose files decide which file counts; a folder left over from before is no finding. `check --fix` does not rewrite such a file: `docs/proxy.md` has the steps. Until they are done the stack stays below schema 4, and `dlux update` names the file when it refuses a release that needs more.
