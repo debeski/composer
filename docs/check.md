@@ -41,7 +41,7 @@ fetched.
 | Finding | FAIL | WARN |
 | --- | --- | --- |
 | `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
-| `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
+| `proxy-config` | a proxy file the Compose file mounts is not in the folder (`.proxy/sites/` may be missing) | |
 | `stored-files` | `/media/` is served to everyone | a protective header is missing |
 | `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
 | `compose-config` | the Compose file has a fault visible in its text (a tab in the indentation, a key given twice) | a brace that is not closed on its line cannot be judged |
@@ -615,7 +615,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   so and goes on. **FAIL** a mounted proxy file is missing: Docker creates an
   empty directory in its place and the proxy does not start on the next deploy; or the
   proxy rejects the file (a truncated Caddyfile, for example), quoting its words and
-  naming the file at fault, also when it is one in `.proxy/sites/`.
+  naming the file at fault, also when it is one in `.proxy/sites/`. That folder itself may
+  be missing: git keeps no empty folder, and an empty one is what Docker then creates.
 - **Fix:** put the file back (originals Composer replaced are under
   `.xclude/composer-check/`; a fresh `python -m dlux startproject` has the generated
   one), then `./start.sh restart caddy` (or `nginx`).

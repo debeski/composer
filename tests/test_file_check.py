@@ -77,6 +77,14 @@ class FolderTests(unittest.TestCase):
         (self.deploy / ".proxy" / "Caddyfile").unlink()
         self.assertEqual(self.levels()["proxy-config"], "fail")
 
+    def test_a_missing_sites_folder_is_an_empty_one(self):
+        # Git keeps no empty folder, and Caddyfile's import may match nothing.
+        for sites in ("./.proxy/sites", "./.proxy/sites/"):
+            self.write("compose.yml", COMPOSE + MOUNT + f"      - {sites}:/etc/caddy/sites:ro\n")
+            self.assertEqual(self.levels()["proxy-config"], "ok", sites)
+        self.write("compose.yml", COMPOSE + MOUNT + "      - ./.proxy/sites/shop.caddy:/etc/caddy/sites/shop.caddy:ro\n")
+        self.assertEqual(self.levels()["proxy-config"], "fail")
+
     def test_a_compose_file_compose_refuses_fails_with_its_line(self):
         text = COMPOSE + MOUNT
         for wrong, line in ((text.replace("  web:\n", "\tweb:\n", 1), "a tab"),

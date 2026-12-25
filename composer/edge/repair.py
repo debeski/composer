@@ -20,6 +20,8 @@ from .caddyfile_switch import migrate_caddyfile
 from .https_choice import read
 
 CADDYFILE = Path(".proxy") / "Caddyfile"
+#: Missing is as good as empty: Docker creates the mounted folder, and the Caddyfile's import may match nothing.
+#: A checkout has it missing when nobody added a site, because git keeps no empty folder.
 SITES = Path(".proxy") / "sites"
 
 

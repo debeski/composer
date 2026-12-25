@@ -20,9 +20,9 @@ private network, or behind Docker's own address, fake.
 from .caddy_service import EdgeError, migrate_compose, PORT_80, PORTS_443, SITES_MOUNT, unbound_ports
 from .caddyfile_switch import caddy_switch, classify_caddyfile, migrate_caddyfile
 from .https_choice import BIND, HTTPS, read
-from .repair import inspect, migrate
+from .repair import inspect, migrate, SITES
 
 __all__ = [
     "BIND", "caddy_switch", "classify_caddyfile", "EdgeError", "HTTPS", "inspect", "migrate", "migrate_caddyfile",
-    "migrate_compose", "PORT_80", "PORTS_443", "read", "SITES_MOUNT", "unbound_ports",
+    "migrate_compose", "PORT_80", "PORTS_443", "read", "SITES", "SITES_MOUNT", "unbound_ports",
 ]

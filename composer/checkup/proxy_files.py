@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .. import fetch_metadata, proxy_cleanup, stack_lifecycle
+from .. import edge, fetch_metadata, proxy_cleanup, stack_lifecycle
 from ..proxy_cleanup import PROXY_ROUTE_FILES
 from .findings import _result, FAIL, OK, WARN
 
@@ -165,6 +165,8 @@ class ProxyFilesMixin:
                     label.startswith(f"./{folder}/") for folder in (".proxy", ".nginx")
                 )
                 if own and not source.exists():
+                    if source.resolve() == root / edge.SITES and (volume.get("bind") or {}).get("create_host_path") is not False:
+                        continue
                     missing.append(f"{proxy} mounts {label} at {target}")
                 elif source.is_file() and source.resolve() in kinds:
                     checks.append((proxy, source, target, kinds[source.resolve()], label))

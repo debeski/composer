@@ -312,6 +312,15 @@ class ProxyConfigTests(_Project):
         self.assertNotIn("media", result["message"])
         self.assertEqual(calls, [])
 
+    def test_a_missing_sites_folder_is_an_empty_one(self):
+        self.write(".proxy/Caddyfile", ":80 {\n}\nimport sites/*.caddy\n")
+        sites = {"type": "bind", "source": str(self.root / ".proxy" / "sites"), "target": "/etc/caddy/sites"}
+        for bind, level in (({}, OK), ({"create_host_path": True}, OK), ({"create_host_path": False}, FAIL)):
+            model = self._model()
+            model["services"]["caddy"]["volumes"].append({**sites, "bind": bind})
+            with self.subTest(bind), patch.object(self, "_model", return_value=model):
+                self.assertEqual(self._check()[0]["level"], level)
+
     def test_a_file_caddy_rejects_fails_with_caddys_words(self):
         self.write(".proxy/Caddyfile", ":80 {\n  reverse_proxy web:8000\n")
         result, calls = self._check((False, "", "Error: adapting config using caddyfile: unexpected EOF"))

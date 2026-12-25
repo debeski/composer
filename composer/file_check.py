@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
+    edge,
     image_pin,
     media_migration,
     proxy_cleanup,
@@ -169,7 +170,8 @@ def _schema(root: Path, compose: str, version, where: str) -> List[Dict[str, Any
 
 def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
     live = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    missing = sorted({path for path in _BIND.findall(live) if not (root / path).exists()})
+    missing = sorted({path for path in _BIND.findall(live)
+                      if not (root / path).exists() and Path(path) != edge.SITES})
     results = []
     if missing:
         results.append(_result(
