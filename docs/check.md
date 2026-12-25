@@ -899,13 +899,16 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   and the summary names the edit by hand: `--appendonly no --save 60 1
   --stop-writes-on-bgsave-error no`, other flags kept.
 - **`--fix`:** rewrites the `redis` command in the Compose file that sets it, in that
-  file's own style (flow list, block list or string): `--appendonly no`, then
+  file's own style (flow list, block list or string; one written over several lines
+  comes back on one): `--appendonly no`, then
   `--save 60 1` unless the command already has a `--save`, then
   `--stop-writes-on-bgsave-error no` unless it says otherwise, `--appendfsync` dropped and
   every other flag kept, so the previous scaffold's line becomes
   `["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
   It validates the result with `docker compose config`, refuses when another file
-  still turns the append-only file on, archives the original under
+  still turns the append-only file on or when the resolved command would not keep its
+  other flags (a string command with a variable that holds several words, for example:
+  change that one by hand), archives the original under
   `.xclude/composer-check/<UTC>/redis-persistence/`, and `redis` is recreated
   ([after the repairs](#after-the-repairs)). A snapshot is written to a temporary
   file and renamed only when complete, so a crash leaves the previous good one; up to

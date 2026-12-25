@@ -13,7 +13,7 @@ from ..stack_cleanup import _archive_root, _compose_model, _project_file, _stage
 from ..stack_schema import ensure_writable, preview_diff, write_updates
 from ..worker_migration import _span
 from .compose_command import _has_aof, rewrite_block
-from .redis_command import AOF, classify, RedisPersistenceError, SERVICE
+from .redis_command import AOF, classify, command_tokens, rdb_tokens, RedisPersistenceError, SERVICE
 
 
 def _sources(project_root: Path, compose_files: Sequence[str], strict: bool) -> List[Path]:
@@ -59,6 +59,12 @@ NOTE = (
     "leave a half-written append-only file it refuses to start from. Up to about a minute of cache and sessions "
     "can be lost after a crash, so a few users may sign in again. redis is recreated after the repairs."
 )
+
+
+def _redis_command(model: Mapping[str, Any]) -> List[str]:
+    services = model.get("services") if isinstance(model.get("services"), dict) else {}
+    redis = services.get(SERVICE) if isinstance(services.get(SERVICE), dict) else {}
+    return command_tokens(redis.get("command")) or []
 
 
 def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
@@ -107,19 +113,22 @@ def migrate(
             command_runner, project_root, [staged.get(path, path) for path in sources],
             environment, "The Compose configuration with the new redis command",
         )
-        compose_edit.compare(
-            _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is"),
-            model, lambda change: change[0][:3] == ("services", SERVICE, "command"),
-        )
+        before = _compose_model(command_runner, project_root, sources, environment, "The Compose configuration as it is")
+        compose_edit.compare(before, model, lambda change: change[0][:3] == ("services", SERVICE, "command"))
     finally:
         for candidate in staged.values():
             if candidate.exists():
                 candidate.unlink()
-    services = model.get("services") if isinstance(model.get("services"), dict) else {}
-    redis = services.get(SERVICE) if isinstance(services.get(SERVICE), dict) else {}
-    if classify(redis.get("command")) == AOF:
+    old, new = _redis_command(before), _redis_command(model)
+    if classify(new) == AOF:
         raise RedisPersistenceError(
             "Another Compose file still turns redis's append-only file on; change its command there by hand."
+        )
+    # Unchanged is fine: another Compose file sets the command that runs.
+    if new not in (old, rdb_tokens(old)):
+        raise RedisPersistenceError(
+            "The new redis command would not keep its other flags as they are (a variable that holds several words, "
+            "for example); change it by hand."
         )
     archive = _archive_root(project_root)
     result["backup_root"] = str(archive)

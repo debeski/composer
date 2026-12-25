@@ -71,14 +71,28 @@ def _strip_comment(text: str) -> str:
     return text[: match.start()].rstrip() if match else text.rstrip()
 
 
+def _folded(lines: Sequence[str]) -> str:
+    """A plain string written over one or more lines, as YAML folds it into one."""
+    parts: List[str] = []
+    ended = False
+    for line in lines:
+        text = _strip_comment(line)
+        if ended and text:
+            raise ValueError("a comment inside it")
+        ended = ended or text != line
+        parts.append(text)
+    return " ".join(part for part in parts if part)
+
+
 def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
     """The ``command:`` value of a Compose service, without a YAML library.
 
     ``body`` starts with the ``command:`` line. Compose files write it as a flow
     list (``["redis-server", "--appendonly", "yes"]``, on one or more lines), a
-    block list (``- redis-server`` items) or a plain or quoted string; anything
-    else (block scalars, anchors, nested values) raises ``ValueError``. Every
-    item comes back as a string, as YAML's base loader reads it.
+    block list (``- redis-server`` items), a plain string (on one or more
+    lines) or a quoted one; anything else (block scalars, anchors, nested values)
+    raises ``ValueError``. Every item comes back as a string, as YAML's base loader
+    reads it.
     """
     after_key = body[0].split("command:", 1)[1].strip()
     if after_key.startswith(("|", ">", "&", "*", "!")):
@@ -104,8 +118,9 @@ def parse_command(body: Sequence[str]) -> Union[str, List[str]]:
             elif not text.startswith("]"):
                 raise ValueError("a flow list without its closing ']'")
     if after_key and not after_key.startswith("#"):
-        stripped = after_key if after_key.startswith(("'", '"')) else _strip_comment(after_key)
-        value, rest = _scalar(stripped)
+        if not after_key.startswith(("'", '"')):
+            return _folded([after_key] + [line.strip() for line in body[1:]])
+        value, rest = _scalar(after_key)
         if rest.strip() and not rest.strip().startswith("#"):
             raise ValueError("text after the quoted command")
         return value

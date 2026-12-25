@@ -9,6 +9,7 @@ complete, so a crash leaves the previous good one.
 import io
 import json
 import os
+import shlex
 import subprocess
 import unittest
 from pathlib import Path
@@ -113,6 +114,17 @@ class RewriteTests(unittest.TestCase):
 
         self.assertIn("    command: redis-server --appendonly no --save 60 1 --stop-writes-on-bgsave-error no --maxmemory 500mb\n", updated)
 
+    def test_a_string_command_over_several_lines_is_read_whole(self):
+        wanted = "redis-server --appendonly no --save 60 1 --stop-writes-on-bgsave-error no --maxmemory 500mb --maxclients 50"
+        for command in (
+            "redis-server --appendonly yes\n      --maxmemory 500mb\n\n      --maxclients 50  # enough\n",
+            "redis-server\n      --appendonly yes --maxmemory 500mb\n      --maxclients 50\n",
+        ):
+            with self.subTest(command):
+                updated, notes = self._plan(_compose(f"    command: {command}"))
+                self.assertEqual(notes, [])
+                self.assertEqual(updated, _compose(f"    command: {wanted}\n"))
+
     def test_a_block_list_stays_a_block_list_and_quotes_what_yaml_would_misread(self):
         block = '    command:\n      - redis-server\n      - --appendonly\n      - yes\n      - --maxmemory\n      - 500mb\n'
         updated, _notes = self._plan(_compose(block))
@@ -191,6 +203,41 @@ class MigrateTests(unittest.TestCase):
                 self.assertRaises(RedisPersistenceError):
             migrate(str(self.root), ["compose.yml"], command_runner=self._runner(OLD))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), _compose())
+
+    def _resolving(self, extra):
+        """``docker compose config`` for one file: ``${EXTRA}`` replaced, a string command split into words."""
+        def run(argv, **kwargs):
+            text = Path(argv[argv.index("-f") + 1]).read_text(encoding="utf-8").replace("${EXTRA}", extra)
+            model = yaml.load(text, Loader=yaml.BaseLoader)
+            command = model["services"]["redis"]["command"]
+            if isinstance(command, str):
+                model["services"]["redis"]["command"] = shlex.split(command)
+            return Mock(returncode=0, stdout=json.dumps(model), stderr="")
+        return run
+
+    def test_a_variable_that_holds_several_flags_is_left_for_a_hand_edit(self):
+        from composer.redis_persistence import RedisPersistenceError, migrate
+
+        for command in ("redis-server --appendonly yes ${EXTRA}",
+                        "redis-server\n      --appendonly yes\n      ${EXTRA}"):
+            with self.subTest(command), patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+                original = _compose(f"    command: {command}\n")
+                (self.root / "compose.yml").write_text(original, encoding="utf-8")
+                with self.assertRaises(RedisPersistenceError) as raised:
+                    migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("--maxmemory 500mb --maxclients 50"))
+                self.assertIn("by hand", str(raised.exception))
+                self.assertNotIn("500mb", str(raised.exception))
+                self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), original)
+
+    def test_a_variable_that_holds_one_value_is_kept(self):
+        from composer.redis_persistence import migrate
+
+        original = _compose("    command: redis-server --appendonly yes --maxmemory ${EXTRA}\n")
+        (self.root / "compose.yml").write_text(original, encoding="utf-8")
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+            outcome = migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("500mb"))
+        self.assertTrue(outcome["applied"])
+        self.assertIn("--maxmemory '${EXTRA}'\n", (self.root / "compose.yml").read_text(encoding="utf-8"))
 
 
 class MoveAsideScriptTests(unittest.TestCase):
