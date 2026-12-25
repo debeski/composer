@@ -187,7 +187,7 @@ def _relay(state, base):
     def fake(operation, params, secret=None):
         return {"http_status": 200, "content_type": "text/html", "bytes": 5, "data": "hello"}
 
-    with patch.object(relay, "BUILTIN_OPERATIONS", []):
+    with patch.object(relay.catalog, "BUILTIN_OPERATIONS", []):
         responder = RelayResponder(state, agent, declared, perform_call=fake, composer_version="test")
     responder._clock = time.time
     return responder
@@ -207,7 +207,7 @@ class RelayClockTests(unittest.TestCase):
     """R2-077 (b): request lifetime is bounded by the agent's clock."""
 
     def test_a_request_stamped_an_hour_ahead_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(relay, "BUILTIN_OPERATIONS", []):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(relay.catalog, "BUILTIN_OPERATIONS", []):
             responder = _relay(Path(tmp) / "state", Path(tmp))
             oid = _submit(responder, created=datetime.now(timezone.utc) + timedelta(hours=1))
             with _quiet():

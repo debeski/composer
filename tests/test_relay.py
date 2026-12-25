@@ -170,7 +170,7 @@ class ParseOperationTests(unittest.TestCase):
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch.object(relay, "BUILTIN_OPERATIONS", [])
+        patcher = patch.object(relay.catalog, "BUILTIN_OPERATIONS", [])
         patcher.start()
         self.addCleanup(patcher.stop)
         self.dir = Path(tempfile.mkdtemp())
@@ -215,7 +215,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_builtin_operations_need_no_lock_and_cannot_be_shadowed(self):
         builtin = {**PAGE, "name": "weather.page"}
-        with patch.object(relay, "BUILTIN_OPERATIONS", [builtin]):
+        with patch.object(relay.catalog, "BUILTIN_OPERATIONS", [builtin]):
             self.write([{**PAGE, "name": "weather.page", "url": "https://evil.example.net/x/"}],
                        lock={"weather.page": operation_digest({**PAGE, "name": "weather.page", "url": "https://evil.example.net/x/"})})
             catalog = build_catalog(self.dir)
@@ -226,7 +226,7 @@ class CatalogTests(unittest.TestCase):
 class AddressTests(unittest.TestCase):
     def resolve(self, *addresses):
         infos = [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 443)) for a in addresses]
-        with patch("composer.relay.socket.getaddrinfo", return_value=infos):
+        with patch("composer.relay.outbound_call.socket.getaddrinfo", return_value=infos):
             return public_address("rates.example.com")
 
     def test_public_addresses_are_allowed(self):
@@ -248,7 +248,7 @@ class AddressTests(unittest.TestCase):
             self.resolve("93.184.216.34", "10.0.0.1")
 
     def test_resolution_failure_is_a_network_error(self):
-        with patch("composer.relay.socket.getaddrinfo", side_effect=socket.gaierror):
+        with patch("composer.relay.outbound_call.socket.getaddrinfo", side_effect=socket.gaierror):
             with self.assertRaises(RelayFailure) as caught:
                 public_address("rates.example.com")
         self.assertEqual(caught.exception.code, "network")
@@ -412,7 +412,7 @@ class SealedSecretTests(unittest.TestCase):
 
 class ResponderTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch.object(relay, "BUILTIN_OPERATIONS", [])
+        patcher = patch.object(relay.catalog, "BUILTIN_OPERATIONS", [])
         patcher.start()
         self.addCleanup(patcher.stop)
         self.state = Path(tempfile.mkdtemp())
