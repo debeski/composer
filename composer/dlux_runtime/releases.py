@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,18 +27,31 @@ class ReleasesMixin:
         Staging is deliberately separate from activation: a release is put in
         place and verified *before* anything points at it, so a failure here
         never affects the running deployment.
+
+        A source on another filesystem is copied, which can fail half way. The
+        copy is made under ``staging/`` and renamed into place when it is whole:
+        a rollback takes whatever it finds in ``releases/``.
         """
         version = normalize_version(version)
         source = Path(source_dir)
         if not (source / "dlux").is_dir():
             raise DluxRuntimeError("Staged directory does not contain a 'dlux' package.")
         target = self.release_path(version)
-        if target.exists():
-            if not overwrite:
-                return target
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        if target.exists() and not overwrite:
+            return target
+        incoming = self.staging / "incoming"
+        if incoming.exists():
+            shutil.rmtree(incoming)
+        self.staging.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.move(str(source), str(incoming))
+            if target.exists():
+                shutil.rmtree(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(incoming, target)
+        except BaseException:
+            shutil.rmtree(incoming, ignore_errors=True)
+            raise
         return target
 
     def verify_release(self, version) -> dict:
