@@ -14,6 +14,8 @@ from .session import restore_default_signals
 #: callback still sees every line. A command that prints without end must not
 #: grow this process without end.
 MAX_STREAMED_LINES = 5000
+#: How long the children of a timed-out command may take to end by themselves.
+KILL_GRACE_SECONDS = 5
 
 
 class SubprocessRunnerMixin:
@@ -63,6 +65,27 @@ class SubprocessRunnerMixin:
         except subprocess.TimeoutExpired:
             process.kill()
 
+    def _kill_timed_out(self, process) -> str:
+        """Kill a command that ran out of time and return what it printed.
+
+        ``docker`` runs Compose as a child, which holds the output pipe. It gets
+        ``KILL_GRACE_SECONDS`` to notice that ``docker`` is gone; one that is stuck
+        is killed with its process group, so a timeout always ends the wait.
+        """
+        process.kill()
+        for _ in range(2):
+            try:
+                stdout, _err = process.communicate(timeout=KILL_GRACE_SECONDS)
+                return stdout or ""
+            except subprocess.TimeoutExpired:
+                if sys.platform == "win32":
+                    break
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    break
+        return ""
+
     def run_command(
         self,
         cmd: List[str],
@@ -85,9 +108,8 @@ class SubprocessRunnerMixin:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            process.kill()
-            stdout, _ = process.communicate()
-            return False, stdout or "", f"Command timed out after {timeout} seconds"
+            stdout = self._kill_timed_out(process)
+            return False, stdout, f"Command timed out after {timeout} seconds"
         except KeyboardInterrupt:
             self._interrupt_child(process)
             raise
