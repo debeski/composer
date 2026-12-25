@@ -317,7 +317,8 @@ def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
     launcher.render = lambda *args, **kwargs: None
     launcher.statuses = []
     launcher.write_status = lambda status, error=None: launcher.statuses.append((status, error))
-    launcher.prepare_app_data = lambda services=None: (True, "")
+    launcher.prepared = []
+    launcher.prepare_app_data = lambda services=None: (launcher.prepared.append(services) or (True, ""))
     launcher.launched = []
     launcher.launch_containers = lambda: (launcher.launched.append(True) or launch)
     launcher.monitor_health = lambda: health
@@ -328,6 +329,16 @@ def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
         except SystemExit as exc:
             return exc.code
     return 0
+
+
+class ScopedStartTests(unittest.TestCase):
+    def test_a_scoped_start_prepares_the_data_of_the_services_it_starts(self):
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {"services": {"caddy": {"depends_on": {"web": {}}}, "web": {}, "worker": {}}}
+        launcher.run_docker_compose = lambda *args, **kwargs: (False, "", "")
+        launcher.up_service = ["caddy"]
+        self.assertEqual(_deploy(launcher), 0)
+        self.assertEqual(launcher.prepared, [["caddy", "web"]])
 
 
 class FailedDeployKeepsProxyTests(unittest.TestCase):

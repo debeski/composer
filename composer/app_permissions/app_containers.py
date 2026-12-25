@@ -37,14 +37,15 @@ def _project_containers(runner, project: str) -> List[Tuple[str, str]]:
     return rows
 
 
-def converge_app_containers(launcher, config: dict) -> Tuple[bool, str]:
+def converge_app_containers(launcher, config: dict, only: Optional[List[str]] = None) -> Tuple[bool, str]:
     """Create or recreate, without starting, the app containers ``up`` would create or recreate.
 
     No ``--no-recreate`` and no ``--force-recreate``: Compose decides as ``up``
     does (a changed definition or image), so a container that is current, and
-    running, is left as it is. ``(ok, detail)``.
+    running, is left as it is. ``only`` names the services that ``up`` reaches: one
+    recreated here outside them would stay stopped. ``(ok, detail)``.
     """
-    services = app_services(config)
+    services = [name for name in app_services(config) if only is None or name in only]
     if not services:
         return True, ""
     ok, out, err = launcher.run_docker_compose(

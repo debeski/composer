@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from typing import Collection, List, Optional, Tuple
 
 from .access_rule import APP_GID, APP_UID
 from .app_mounts import discover_targets, Target
@@ -41,13 +41,13 @@ def sibling_command(
     depth: Optional[int],
     manifest_dir: Optional[str] = None,
     manifest_name: Optional[str] = None,
-    keep_empty: bool = False,
+    keep_empty: Collection[str] = (),
     owner: str = "",
 ) -> List[str]:
     """``docker run`` for the walk. ``targets`` pairs each target with whether it may be created.
 
-    ``keep_empty`` has a grant put ``KEEP_NAME`` in each writable named volume
-    that is still empty; ``owner`` is the value of ``WALK_LABEL``.
+    ``keep_empty`` holds the labels of the writable named volumes in which a grant
+    puts ``KEEP_NAME`` when they are still empty; ``owner`` is the value of ``WALK_LABEL``.
     """
     writes = action in {"apply", "revert"}
     command = [
@@ -74,7 +74,7 @@ def sibling_command(
         }
         if target.kind == "bind":
             entry["host"] = target.source
-        if keep_empty and action == "apply" and target.kind == "volume" and not target.read_only:
+        if target.label in keep_empty and action == "apply" and target.kind == "volume" and not target.read_only:
             entry["keep"] = True
         specs.append(entry)
     if manifest_dir:
@@ -96,12 +96,14 @@ def run(
     project_dir: Optional[str] = None,
     revert_manifest: Optional[str] = None,
     keep_empty: bool = False,
+    filled_by: Optional[List[str]] = None,
 ) -> dict:
     """Scan, grant or revert app-data access for this stack; returns the summary.
 
     ``keep_empty`` (a grant only) adds ``KEEP_NAME`` to each writable named
     volume that is still empty. Pass it only once the app's containers exist,
-    so Docker has already filled each volume from the image.
+    so Docker has already filled each volume from the image; ``filled_by`` limits it
+    to the volumes those services mount.
 
     Missing named volumes are left alone here: ``ensure_for_image`` has Compose
     create them before a start, and a ``docker run`` mount would create one
@@ -147,12 +149,13 @@ def run(
         manifest_path = os.path.abspath(str(revert_manifest or ""))
         manifest_dir, manifest_name = os.path.dirname(manifest_path), os.path.basename(manifest_path)
 
+    filled = {target.label for target in discover_targets(config, project, filled_by)} if keep_empty else ()
     owner = str(config.get("name") or project)
     clear_leftover_walks(launcher.run_command, owner)
     command = sibling_command(
         chosen, image=self_image(launcher.run_command), action=action, uid=uid, gid=gid,
         depth=depth, manifest_dir=manifest_dir, manifest_name=manifest_name,
-        keep_empty=keep_empty, owner=owner,
+        keep_empty=filled, owner=owner,
     )
     ok, out, err = launcher.run_command(command, timeout=WALK_TIMEOUT)
     lines = [line for line in out.splitlines() if line.strip().startswith("{")]

@@ -3,6 +3,7 @@
 from typing import List, Optional, Tuple
 
 from .. import orphan_containers
+from ..service_selection import scoped_service_list
 
 #: Start of a Compose temporary name: ``<12 hex>_<project>-<service>-<n>`` (a recreate in progress).
 INTERRUPTED_NAME = __import__("re").compile(r"^/?([0-9a-f]{12})_(.+)$")
@@ -90,8 +91,6 @@ class BeforeUpMixin:
         asked (``--network none``, ``--pull never``) whether it ships the engine;
         an image that cannot be asked is left to `up` as before.
         """
-        from ..service_selection import scoped_service_list
-
         config = self.compose_config_json() or {}
         scoped = scoped_service_list(self.up_service)
         held = []
@@ -121,11 +120,26 @@ class BeforeUpMixin:
             ))
         return held
 
+    def services_up_reaches(self) -> Optional[List[str]]:
+        """The services ``launch_containers`` creates or starts: the ones it names and what they depend on. None: all."""
+        named = scoped_service_list(self.up_service) or (list(self.services) if self.exclude_services else [])
+        if not named:
+            return None
+        defined = (self.compose_config_json() or {}).get("services") or {}
+        reached: List[str] = []
+        while named:
+            name = named.pop()
+            if name not in reached:
+                reached.append(name)
+                named.extend((defined.get(name) or {}).get("depends_on") or [])
+        return sorted(reached)
+
     def prepare_app_data(self, services: Optional[List[str]] = None) -> Tuple[bool, str]:
         """``(ready, note)``: give a non-root app image access to its data before ``up``.
 
         ``services`` scopes it to a recreate of those services: nothing to do
-        when none of them runs the app image.
+        when none of them runs the app image, and an app container outside them
+        keeps running as it is.
         """
         from .. import app_permissions
 
@@ -135,4 +149,4 @@ class BeforeUpMixin:
             return True, ""
         if services is not None and not set(services) & set(app_permissions.app_services(config)):
             return True, ""
-        return app_permissions.ensure_for_image(self, image, config)
+        return app_permissions.ensure_for_image(self, image, config, services=services)

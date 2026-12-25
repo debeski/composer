@@ -114,13 +114,15 @@ def _role(container_target: str) -> str:
     return "data"
 
 
-def discover_targets(config: dict, project_dir: str) -> List[Target]:
-    """Every bind source and named volume an app service mounts, once each."""
+def discover_targets(config: dict, project_dir: str, only: Optional[List[str]] = None) -> List[Target]:
+    """Every bind source and named volume an app service (one of ``only``, when given) mounts, once each."""
     from ..dlux_runtime_access import qualified_volume_name
 
     project = os.path.abspath(project_dir)
     found: Dict[Tuple[str, str], Target] = {}
     for name in app_services(config):
+        if only is not None and name not in only:
+            continue
         spec = config["services"][name]
         for kind, source, target, read_only in _mounts(spec):
             if kind not in {"bind", "volume"} or not source or not target:

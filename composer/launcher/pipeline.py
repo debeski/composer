@@ -273,7 +273,7 @@ class PipelineMixin:
         # A DjangoLux image that runs as a non-root uid needs group access to
         # data a root image wrote. Granted here, before anything is recreated;
         # if it cannot be granted the running stack is left as it is.
-        ready, note = self.prepare_app_data()
+        ready, note = self.prepare_app_data(self.services_up_reaches())
         if not ready:
             self._fail("compose", note)
         if note:

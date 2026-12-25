@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import List, Optional, Tuple
 
@@ -10,12 +11,15 @@ from .app_containers import (
     converge_app_containers, create_app_volumes, fetch_app_image, missing_app_containers, missing_app_volumes,
     restart_refused,
 )
+from .app_mounts import discover_targets
 from .data_walk import KEEP_NAME, run_sibling
 from .sibling_run import PermissionsError, run
 from .walk_report import refusal, totals
 
 
-def ensure_for_image(launcher, image: str, config: Optional[dict] = None) -> Tuple[bool, str]:
+def ensure_for_image(
+    launcher, image: str, config: Optional[dict] = None, *, services: Optional[List[str]] = None,
+) -> Tuple[bool, str]:
     """Before ``up``: grant the image's non-root uid what it needs, or refuse.
 
     A root image needs nothing. An image that is not on the host yet is pulled
@@ -34,6 +38,10 @@ def ensure_for_image(launcher, image: str, config: Optional[dict] = None) -> Tup
     no image content is held out of a volume Docker had not filled yet. ``up``
     then only starts them. App containers already looping on the refusal are
     restarted.
+
+    ``services`` are the ones that ``up`` reaches (None: all). No app container
+    outside them is recreated, and an empty volume only those mount is left for
+    the run that reaches them: Docker may not have filled it yet.
     """
     if config is None:
         config = launcher.compose_config_json() or {}
@@ -64,7 +72,8 @@ def ensure_for_image(launcher, image: str, config: Optional[dict] = None) -> Tup
             )
     try:
         scan = run(launcher, "scan", uid=uid, gid=gid)
-        empty = any(item.get("empty") for item in scan["targets"])
+        reached = {target.label for target in discover_targets(config, os.getcwd(), services)}
+        empty = any(item.get("empty") and item["label"] in reached for item in scan["targets"])
         if not totals(scan)["wrong"] and not scan["missing"] and not empty:
             return True, ""
         summary = run(launcher, "apply", uid=uid, gid=gid) if totals(scan)["wrong"] or scan["missing"] else None
@@ -75,14 +84,14 @@ def ensure_for_image(launcher, image: str, config: Optional[dict] = None) -> Tup
     changed = totals(summary)["changed"] if summary is not None else 0
     manifests = [summary["manifest"]] if summary is not None and summary.get("manifest") else []
     if empty:
-        converged, detail = converge_app_containers(launcher, config)
+        converged, detail = converge_app_containers(launcher, config, services)
         if not converged:
             return False, (
                 f"Could not create the app's containers for uid {uid} (gid {gid}) before the grant, so nothing "
                 "was started." + (f"\n{detail}" if detail else "")
             )
         try:
-            summary = run(launcher, "apply", uid=uid, gid=gid, keep_empty=True)
+            summary = run(launcher, "apply", uid=uid, gid=gid, keep_empty=True, filled_by=services)
         except PermissionsError as exc:
             return False, f"Could not prepare the app's data for uid {uid} (gid {gid}): {exc}"
         if totals(summary)["errors"] or not summary.get("ok", True):

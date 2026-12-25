@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from composer import app_permissions as ap
 from composer.checkup import FAIL, OK, WARN, CheckupMixin
+from composer.launcher.before_up import BeforeUpMixin
 
 DLUX_CHECKOUT = Path(
     os.environ.get("DLUX_CHECKOUT") or Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
@@ -713,6 +714,32 @@ class ContainerFirstTests(unittest.TestCase):
         self.assertTrue(runtime["keep"])
         self.assertFalse(any(t.get("keep") for t in spec["targets"] if t["kind"] == "bind"))
 
+    def test_a_recreate_of_web_leaves_the_worker_running(self):
+        # `up web` starts web only: a worker recreated unstarted here stayed stopped.
+        launcher = FakeLauncher(self.project, lambda action: [
+            {"label": "volume static", "wrong": 0, "empty": action == "scan", "kept": int(action == "apply")}])
+        launcher.config["services"]["worker"]["volumes"].append(
+            {"type": "volume", "source": "exports", "target": "/app/exports"})
+        with patch("os.getcwd", return_value=self.project):
+            ready, note = BeforeUpMixin.prepare_app_data(launcher, ["web"])
+        self.assertTrue(ready, note)
+        self.assertEqual([args for args in launcher.compose if args[0] == "up"], [["up", "--no-start", "--no-deps", "web"]])
+        apply = next(c for c in launcher.commands if c[:2] == ["docker", "run"] and "apply" in c)
+        kept = {t["label"] for t in json.loads(apply[-1])["targets"] if t.get("keep")}
+        self.assertIn("volume static", kept)
+        self.assertNotIn("volume exports", kept)
+
+    def test_an_empty_volume_of_another_service_costs_a_scoped_run_nothing(self):
+        # Only the worker mounts it, so this run cannot fill or keep it: the next one would do it all again.
+        launcher = FakeLauncher(self.project, lambda action: [
+            {"label": "volume static", "wrong": 0}, {"label": "volume exports", "wrong": 0, "empty": True}])
+        launcher.config["services"]["worker"]["volumes"].append(
+            {"type": "volume", "source": "exports", "target": "/app/exports"})
+        with patch("os.getcwd", return_value=self.project):
+            self.assertEqual(BeforeUpMixin.prepare_app_data(launcher, ["web"]), (True, ""))
+        self.assertEqual([args for args in launcher.compose if args[0] == "up"], [])
+        self.assertFalse(any("apply" in c for c in launcher.commands if c[:2] == ["docker", "run"]))
+
     def test_an_empty_volume_with_a_stale_container_grants_twice(self):
         # C3-01 scenario D: web and worker exist on another definition, so `up` would
         # recreate them onto the empty volumes and Docker would reset the granted roots.
@@ -815,6 +842,21 @@ class PrepareScopeTests(unittest.TestCase):
         with patch.object(ap, "ensure_for_image", return_value=(True, "")) as ensure:
             launcher.prepare_app_data(["worker"])
         ensure.assert_called_once()
+
+    def test_a_scoped_start_prepares_only_what_it_starts(self):
+        # `agent update` reaches no app service; `update caddy` starts web, which caddy depends on.
+        launcher = self._launcher()
+        config = _config("/srv/a")
+        config["services"]["caddy"]["depends_on"] = {"web": {"condition": "service_started"}}
+        launcher.compose_config_json = lambda: config
+        self.assertIsNone(launcher.services_up_reaches())
+        launcher.up_service = ["composer-executor"]
+        self.assertEqual(launcher.services_up_reaches(), ["composer-executor"])
+        launcher.up_service = "caddy"
+        self.assertEqual(launcher.services_up_reaches(), ["caddy", "web"])
+        launcher.up_service = None
+        launcher.exclude_services, launcher.services = ["worker"], ["web", "caddy"]
+        self.assertEqual(launcher.services_up_reaches(), ["caddy", "web"])
 
     def test_a_refused_grant_recreates_nothing(self):
         launcher = self._launcher()
