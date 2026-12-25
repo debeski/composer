@@ -4,8 +4,8 @@
 
 - **The Code In Small Modules**: 29 large modules are packages of small ones now, and `checkup.py` (6,208 lines) and the 930-line repair function in it are gone. No file is over 400 lines. Commands, options, output, exit codes, files, the agent protocol and the import paths other code uses are the same. `docs/code-map.md` says which file to open; `tests/test_import_graph.py` keeps imports going one way.
 - **The Image Check Loads Every Module**: `scripts/smoke-test.sh` imports each one in the built image, read-only and without capabilities. Most load only when a command needs them, so the help texts would not notice a broken one.
-- **Inline Updates Stop Before The Swap When They Cannot Finish**: `dlux update` and `dlux rollback` load the secrets before they read the Compose files, and check before the backup that the restart can work with them. On a stack with `${VAR:?}` in its Compose file, or without usable secrets, a good release used to be activated, rolled back, quarantined and reported as critical. The first now updates normally; the second ends with exit `1` before the backup, with nothing changed. So does a rollback from an unusable runtime pointer.
-- **A Full Runtime Volume**: a release is copied into `releases/` under a name that is no version and renamed when it is complete, so half of one can no longer be activated later. `dlux rollback` says so when it cannot write the pointer, and changes nothing. An operation from the Operations card whose answer cannot be written runs once; it ran again every two seconds until there was space.
+- **A Rollback From An Unusable Runtime Pointer**: like every other one, it checks first that the restart can work with the deployment's secrets, and ends with exit `1` and nothing changed when it cannot.
+- **A Full Runtime Volume**: the last step works too where `releases/` is a mount of its own, and the earlier copy of a release goes only after the new one is in place. `dlux rollback` says so when it cannot write the pointer, and changes nothing. An operation from the Operations card whose answer cannot be written runs once; it ran again every two seconds until there was space.
 - **Releases That Should Not Be Chosen**: `dlux check` and an unpinned `dlux update` skip a DjangoLux release yanked on PyPI (`--version` still installs one), and an unpinned update through the agent skips a release quarantined here.
 - **A Docker Failure Is Not A Proxy Fault**: when Docker times out or fails while validating a proxy file, `proxy-config` warns that the file was not judged, and a start says so and goes on. It used to say that the proxy rejects the file, and refuse the start. A service Docker can never start as it is defined (a wrong user, command or mount) is still refused, and named as that.
 - **A Missing `.proxy/sites` Folder Is Fine**: Git keeps no empty folder, so a fresh checkout failed `check --files` and refused to start, though the proxy runs without it. Switching `CADDY_HTTPS` on creates it with the project folder's owner instead of root.
@@ -24,6 +24,17 @@
 - **Files Composer Cannot Write Or Read**: `agent enable --apply` and `executor enable --apply` stop at a Compose file they cannot write before a container is removed; a Caddyfile that is not UTF-8 is named in the report; a channel policy that is not UTF-8 reads as stable; `relay approve` keeps the owner of `relay/operations.lock`.
 - **The Resident Pair**: an Operations result stays within the 64 KiB DjangoLux reads (the oldest log lines go, the longest diffs are shortened with a note, then the longest findings), where a longer one arrived empty; a broken answer from the control plane no longer ends `composer-agent`.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
+
+## v1.13.2b1
+
+- **Inline Updates Stop Before The Swap When They Cannot Finish**: `dlux update` and `dlux rollback` load the secrets before they read the Compose files, and check before the backup that the restart can work with them. On a stack with `${VAR:?}` in its Compose file the restart could name a service the stack does not have; without usable secrets a good release was activated, rolled back and quarantined, with exit `3`. The first updates normally now; the second ends with exit `1` before the backup, with nothing changed.
+- **A Full Runtime Volume**: a release is copied under `staging/` and renamed into `releases/` when it is complete, so half of one is never left there for a rollback to pick.
+- **An Update Request That Cannot Be Run**: it is acknowledged as failed, like an update that fails, and the agent goes on.
+- **`redis-persistence` And Commands Over Several Lines**: a plain `command:` written over several lines is read whole and comes back on one line. When the resolved command would not keep its other flags, `check --fix` leaves it for an edit by hand.
+- **Proxy Repairs And The Secrets File**: the maintenance page, stored files and send-files repairs recreate the proxy with the values of the secrets file, also with an answer given in the same `check --fix`.
+- **The Deploy Record**: it is written to the runtime volume through a temporary file of its own, like the other documents there.
+- **Update Status And Console Log**: every line of the two files follows the same rule, the streamed lines and the warnings too: an address or a database's own words appear shortened. The terminal and the private result keep the full text.
+- **Tests**: two tests that failed now and then on a busy machine leave their request as the real sender does.
 
 ## v1.13.1
 

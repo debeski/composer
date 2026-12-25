@@ -427,7 +427,7 @@ already runs it stays on it until a newer release is out.
    to spare (the message names the free space). A copy that is not staged, after
    a refusal or a failure, is removed. A release appears in `releases/` only when it
    is whole, so a volume that fills up on the way leaves nothing a rollback could
-   pick;
+   pick. A release staged again needs room for its second copy until then;
 4. refuses a release whose `requires.baked_image` floor the project image is
    below, read the way DjangoLux's supervisor reads it, before the backup: the
    supervisor would keep serving the baked DjangoLux, so activating it would only

@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.13.1",
-  "summary": "Composer 1.13.1, fixes for 1.13.0. A failed DjangoLux update names its real reason, and every step of an update shows while it runs. A server starts again after an update that failed late. The check finds an old proxy file that hands stored files to anyone.",
+  "version": "1.13.2b1",
+  "summary": "Composer 1.13.2, fixes for 1.13.1. A DjangoLux update that cannot finish stops before anything changes. A full disk no longer leaves half a release behind. A request that cannot be run is answered as failed. The repairs of Redis and the proxy keep every setting.",
   "highlights": [
-    "A failed DjangoLux update says why, in one line, on the Updates card and in the terminal. The services' last log lines come with it.",
-    "The Updates card and the maintenance page follow a DjangoLux update step by step, and the bar never goes back.",
-    "After an update that failed late, ./start.sh starts the site again. It refused every start until --force was used.",
-    "check finds a proxy file in .nginx/, from before DjangoLux 1.4.9, that hands every stored file to anyone, and names the steps to close it.",
-    "Where a pipeline writes the secrets file, check says to change a missing value in the pipeline's settings, not in the repository.",
+    "Without the server's secrets, a DjangoLux update stops before the backup and changes nothing. It used to roll back and block a good release.",
+    "When the disk fills up during a DjangoLux update, no half-copied release stays behind for a later rollback.",
+    "An update request that cannot be run is shown as failed, and the update service goes on working.",
+    "check --fix keeps every option of a Redis command that is written over several lines.",
+    "check --fix recreates the proxy with the values of the secrets file.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.2b1"
 }
