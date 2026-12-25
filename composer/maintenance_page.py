@@ -222,6 +222,15 @@ def _set_aside(proxy: int, served: int, name: str) -> None:
         _log_once(f"could not move {name} out of the published maintenance page: {exc}")
 
 
+def _is_ours(proxy: int, name: str) -> bool:
+    """Composer's own folder is never writable for others; another one this process made may be."""
+    try:
+        info = os.stat(name, dir_fd=proxy, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+
+
 @contextmanager
 def _served(runtime_root: Path) -> Iterator[Tuple[int, int]]:
     """``proxy/`` and in it ``maintenance/``, opened, the latter owned by this process and 0755.
@@ -231,13 +240,15 @@ def _served(runtime_root: Path) -> Iterator[Tuple[int, int]]:
     """
     volume_root(runtime_root)
     name = PUBLISHED.name
-    with reached(Path(runtime_root) / PUBLISHED.parent) as proxy:
+    parent = Path(runtime_root) / PUBLISHED.parent
+    with reached(parent) as proxy:
+        ours = _is_ours(proxy, name)
+    with reached(parent, write=not ours) as proxy:
         try:
             info = os.stat(name, dir_fd=proxy, follow_symlinks=False)
         except FileNotFoundError:
             info = None
-        # Composer's own is never writable for others; another folder this process made may be.
-        if info is not None and not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022):
+        if info is not None and not _is_ours(proxy, name):
             aside = f"{name}.refused-{time.time_ns()}"
             os.rename(name, aside, src_dir_fd=proxy, dst_dir_fd=proxy)
             _log_once(f"{published_dir(runtime_root)} was not Composer's folder; moved to {aside}")

@@ -109,8 +109,7 @@ class PathTests(_Volume):
             with self.subTest(folder.name):
                 folder.mkdir()
                 folder.chmod(mode)
-                volume_files.volume_folder(folder)
-                (folder / "x").touch()
+                safe_files.atomic_write_text(folder / "x", "x")
                 folder.with_name(f"{folder.name}.refused").chmod(0o700)
         self.state.chmod(0)
         try:
@@ -119,6 +118,55 @@ class PathTests(_Volume):
         finally:
             self.state.chmod(0o755)
         self.assertFalse((self.root / "state.refused").exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root may use every folder")
+    def test_a_folder_that_is_only_read_is_left_as_it_is(self):
+        """An app that keeps ``state/agent/results`` for itself: Composer has nothing to write there."""
+        results = self.state / "agent" / "results"
+        results.mkdir(parents=True)
+        (results / "one.json").write_text("{}")
+        for folder in (results, self.state / "agent"):
+            folder.chmod(0o555)
+        try:
+            volume_files.volume_folder(results)
+            self.assertEqual(safe_files.read_bounded(results / "one.json"), b"{}")
+            self.assertEqual(os.listdir(self.state), ["agent"])
+            # Something new has to be made in ``agent/`` now: that one makes way, and no folder above it.
+            safe_files.atomic_write_text(self.state / "agent" / "requests" / "x", "x")
+            self.assertEqual(sorted(os.listdir(self.state)), ["agent", "agent.refused"])
+            self.assertEqual(os.listdir(self.root), ["state"])
+        finally:
+            for folder in (self.state / "agent", self.state / "agent.refused", self.state / "agent.refused" / "results", results):
+                if folder.exists():
+                    folder.chmod(0o755)
+
+    @unittest.skipIf(os.geteuid() == 0, "root may use every folder")
+    def test_an_operators_folders_beside_a_state_folder_are_theirs(self):
+        app = self.base / "srv"
+        (app / "state").mkdir(parents=True)
+        (app / "www").mkdir()
+        (app / "www" / "index.html").touch()
+        volume_files.volume_of(app / "state")
+        (app / "www").chmod(0o555)
+        try:
+            with self.assertRaises(OSError):
+                safe_files.atomic_write_text(app / "www" / "deploy.json", "x")
+        finally:
+            (app / "www").chmod(0o755)
+        self.assertEqual(sorted(os.listdir(app)), ["state", "www"])
+        volume_files.volume_of("/state")
+        self.assertNotIn("/", volume_files._ROOTS)
+
+    @unittest.skipIf(os.geteuid() == 0 or not hasattr(os, "O_PATH"), "needs Linux and a user")
+    def test_an_operators_folder_that_may_be_entered_but_not_listed_is_enough(self):
+        drop = self.base / "drop"
+        drop.mkdir()
+        drop.chmod(0o333)
+        try:
+            safe_files.atomic_write_text(drop / "deploy.json", "x")
+        finally:
+            drop.chmod(0o755)
+        self.assertEqual(os.listdir(drop), ["deploy.json"])
 
     def test_an_operators_own_linked_state_folder_and_its_neighbours_are_used(self):
         """`agent watch --trigger-file /srv/app/state/req.json` on a server that keeps these folders elsewhere."""

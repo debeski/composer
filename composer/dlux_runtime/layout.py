@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterator
 
 from ..versions import try_parse
-from ..volume_files import clear, open_folder, opened_folder, volume_folder, volume_root
+from ..volume_files import clear, open_folder, reached, volume_root
 
 CONTRACT_SCHEMA_VERSION = 1
 
@@ -94,10 +94,9 @@ class LayoutMixin:
 
     def new_staging_folder(self) -> Path:
         """A new name for a folder under ``staging/``; what killed runs left there is removed."""
-        staging = volume_folder(self.staging)
-        with opened_folder(staging) as opened:
-            clear(opened, "unpacked", "incoming")
-        return staging / f"unpacked-{uuid.uuid4().hex}"
+        with reached(self.staging, write=True) as staging:
+            clear(staging, "unpacked", "incoming")
+        return self.staging / f"unpacked-{uuid.uuid4().hex}"
 
     def staged_versions(self) -> list:
         """Staged releases, oldest first — by version, not by string.

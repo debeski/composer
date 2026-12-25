@@ -26,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from composer import volume_files
 from composer import executor_protocol as proto
 from composer import maintenance_page as mp
 from composer import ops, relay
@@ -82,6 +83,10 @@ class StateDirTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.state = Path(self._tmp.name)
+        known = patch.object(volume_files, "_ROOTS", {volume_files.DEFAULT_ROOT})
+        known.start()
+        self.addCleanup(known.stop)
+        volume_files.volume_root(self.state)
         self.trigger = self.state / "image-update-request.json"
 
     def runtime(self, **overrides):
@@ -214,6 +219,21 @@ class RequestFileTests(StateDirTestCase):
             runtime.process({"token": "t1"})
         self.assertNotIn("/dev/null", [str(call.args[0]) for call in written.call_args_list])
 
+    def test_an_operators_own_log_may_be_a_link_and_nothing_of_theirs_is_renamed(self):
+        """On a command-line run, outside the runtime volume."""
+        from composer.launcher import DockerComposeLauncher
+
+        launcher = DockerComposeLauncher()
+        with tempfile.TemporaryDirectory() as elsewhere:
+            real, link, pipe = (Path(elsewhere) / name for name in ("real.txt", "link.txt", "pipe"))
+            link.symlink_to(real)
+            os.mkfifo(pipe)
+            for path in (link, pipe):
+                launcher.log_file = str(path)
+                launcher.append_console("said")
+            self.assertEqual(real.read_text(), "said\n")
+            self.assertEqual(sorted(os.listdir(elsewhere)), ["link.txt", "pipe", "real.txt"])
+
     def test_a_failure_note_starts_a_replaced_log_again(self):
         from composer.watcher import _append_terminal_failure
 
@@ -241,7 +261,7 @@ class RequestFileTests(StateDirTestCase):
                 plant(log)
                 terminal, inside = pty.openpty()
                 run = subprocess.Popen([sys.executable, "-c", code, str(done)], stdin=inside, stdout=inside, stderr=inside, cwd=ROOT,
-                                       env={**os.environ, "COMPOSER_LOG_FILE": str(log)}, start_new_session=True)
+                                       env={**os.environ, "COMPOSER_LOG_FILE": str(log), volume_files.STATE_VARIABLE: str(self.state)}, start_new_session=True)
                 os.close(inside)
                 ready = Path(f"{done}.ready")
                 for _ in range(600):

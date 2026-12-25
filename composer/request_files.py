@@ -19,7 +19,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterable, Optional, Tuple
 
-from .volume_files import log_refusal, open_file, PathLike, reached, refuse, set_aside_in
+from .volume_files import is_on_a_volume, log_refusal, open_file, PathLike, reached, refuse, set_aside_in
 
 #: The ceiling for one request, trigger or acknowledgement.
 MAX_REQUEST_BYTES = 65536
@@ -148,6 +148,18 @@ def is_device(path: PathLike) -> bool:
     return name.startswith(("/dev/", "/proc/")) and not name.startswith("/dev/shm/")
 
 
+def _regular_append(path: PathLike, extra: int) -> Optional[int]:
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | extra
+    try:
+        descriptor = open_file(path, flags, 0o664)
+    except OSError:
+        return None
+    if stat.S_ISREG(os.fstat(descriptor).st_mode):
+        return descriptor
+    os.close(descriptor)
+    return None
+
+
 def _open_append(path: PathLike) -> Optional[int]:
     """A descriptor that appends to a regular file, or None. Never through a link and never blocking.
 
@@ -172,16 +184,19 @@ def _open_append(path: PathLike) -> Optional[int]:
 def open_log(path: PathLike) -> Optional[int]:
     """A descriptor that appends to the console log, or None when it cannot be written.
 
-    A link or a pipe is set aside and the log starts again under its name. A device
-    is opened as it is. A folder is left alone, and no missing folder is made.
+    On a runtime volume a link or a pipe is set aside and the log starts again under
+    its name; an operator's own link is followed. A device is opened as it is. A folder is left alone, and no missing folder is made.
     """
     if is_device(path):
         try:
             return os.open(path, os.O_WRONLY | os.O_APPEND | getattr(os, "O_CLOEXEC", 0))
         except OSError:
             return None
-    if os.path.isdir(path) and not os.path.islink(path):
+    if os.path.isdir(path) and not (os.path.islink(path) and is_on_a_volume(path)):
         return None
+    if not is_on_a_volume(path):
+        # An operator's own file: a link of theirs is followed, and nothing of theirs is renamed.
+        return _regular_append(path, 0)
     descriptor = _open_append(path)
     return _open_append(path) if descriptor is None else descriptor
 

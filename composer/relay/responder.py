@@ -105,7 +105,7 @@ class RelayResponder:
         with reached(self.root) as root, contextlib.ExitStack() as opened:
             self._at = {}
             for name in ("requests", "results", "processed"):
-                self._at[name] = own_folder(name, root, where=self.root / name)
+                self._at[name] = own_folder(name, root, where=self.root / name, write=name == "results")
                 opened.callback(os.close, self._at[name])
             return self._answer_in(root)
 
