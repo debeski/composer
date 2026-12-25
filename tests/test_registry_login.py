@@ -78,7 +78,7 @@ class FakeGitLab:
 
 class RegistryLoginTransportTests(unittest.TestCase):
     def _digest(self, server, credentials):
-        with patch.object(registry, "_open", server):
+        with patch.object(registry.registry_http, "_open", server):
             return registry.tag_digest(IMAGE, credentials=credentials)
 
     def test_the_login_buys_a_pull_token_from_the_realm(self):
@@ -149,7 +149,7 @@ class RegistryLoginTransportTests(unittest.TestCase):
                 raise _error(url, 307, {"Location": cdn})
             return _Response(b"{}")
 
-        with patch.object(registry, "_open", server):
+        with patch.object(registry.registry_http, "_open", server):
             body = registry._fetch_bytes(blob, "application/json", None, 5, follow=True, credentials=LOGIN)
         self.assertEqual(body, b"{}")
         self.assertEqual(seen[-1][0], cdn)

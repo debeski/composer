@@ -242,7 +242,7 @@ class TerminalStatusDescribesOnlyItsRequestTests(unittest.TestCase):
 
 
 class WatcherAvailabilityTests(unittest.TestCase):
-    @patch("composer.registry.remote_image_labels")
+    @patch("composer.registry.image_reads.remote_image_labels")
     def test_existing_remote_image_version_api_uses_shared_label_lookup(self, labels):
         labels.return_value = {
             "org.opencontainers.image.version": "2.4.0",
