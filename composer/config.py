@@ -1,3 +1,5 @@
+"""What the Compose files say before Docker reads them: the address, the debug switch, and the variables they need from outside."""
+
 import os
 import re
 from pathlib import Path

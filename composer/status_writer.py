@@ -1,3 +1,5 @@
+"""The status file a deploy writes for DjangoLux and the resident agent."""
+
 import json
 import os
 import tempfile

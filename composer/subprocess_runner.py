@@ -1,3 +1,5 @@
+"""Running a command in a session of its own: with a time limit, or line by line while it runs."""
+
 import os
 import shutil
 import signal

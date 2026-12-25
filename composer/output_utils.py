@@ -1,3 +1,5 @@
+"""What a command printed, made readable: terminal codes removed, the cause of a failure picked out, and the console log."""
+
 import json
 import re
 from typing import Dict, List, Optional

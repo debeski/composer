@@ -1,3 +1,5 @@
+"""Waiting for the services after a start: healthy first, then still running after a moment."""
+
 import os
 import re
 import time

@@ -58,7 +58,7 @@ class UpdateRequestsMixin:
 
         Mirrors `process()`: run the update, ack the token whatever happens, and
         never let an unreadable request wedge the loop. The runner owns the
-        rollback decision — see composer/dlux_package_update.py.
+        rollback decision — see composer/dlux_package_update/.
         """
         with self.work_lock:
             return self._process_package(request, runner)

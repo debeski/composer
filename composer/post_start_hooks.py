@@ -1,3 +1,5 @@
+"""The command to run once the stack is healthy (the org.dlux.post-start label, or an older native hook), and running it."""
+
 import re
 import shlex
 import sys

@@ -1,17 +1,16 @@
 """Named operations DjangoLux asks the resident Composer to perform.
 
 DjangoLux's Operations card writes `state/ops-request.json` naming ONE operation
-from ``HANDLERS`` below; this module performs it and publishes
+from ``HANDLERS`` (in ``responder``); this package performs it and publishes
 `state/ops-result.json` plus `ops-request.json.ack`, both carrying the request's
 token so a stale document can never be read as the current answer. The shape is
 the package-update handoff's, for the same reason: it already survives
 restarts, crashes and a request nobody is left to answer.
 
-Phase 1 is read-only. An operation that is not in ``HANDLERS`` is refused with a
-message rather than attempted, and nothing here takes an argument from the
-request beyond the operation's own name — the request cannot carry a command,
-a path or a flag, so there is nothing for a compromised database to smuggle
-through. See the Operations Centre plan in the DjangoLux repository.
+An operation that is not in ``HANDLERS`` is refused with a message rather than
+attempted. The only arguments a request can carry are the ones
+`docs/agent-protocol-v1.md` lists (a service, a number of log lines, the digest
+of a preview), each validated: never a command, a path or a flag.
 """
 
 from .deployment_check import _dry_run_repairs, _run_check, _run_check_local, compose_digest

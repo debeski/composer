@@ -1,3 +1,5 @@
+"""The HTTPS client for the control plane: one origin, no redirect with credentials, bounded answers."""
+
 import http.client
 import json
 import socket

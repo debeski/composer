@@ -1,3 +1,5 @@
+"""The secrets file: where it is, reading it, and giving its values to Compose for one run."""
+
 import os
 import shlex
 import stat

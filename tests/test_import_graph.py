@@ -8,6 +8,7 @@ them), so only inside one package do they count as imports.
 import ast
 import importlib
 import inspect
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,13 +21,23 @@ def _module_name(path):
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-MODULES = {_module_name(path): path for path in sorted(PACKAGE.rglob("*.py"))}
-#: Modules cut into packages: `composer.checkup` and the like, not `composer` itself.
-PACKAGES = {name for name, path in MODULES.items() if path.name == "__init__.py" and name != "composer"}
+def _packages(folder):
+    """The modules that are folders: `checkup` and the like."""
+    return {path.parent.name for path in folder.glob("*/__init__.py")}
+
+
+def _doubled(folder):
+    """Packages with a module of the same name beside them. Python loads the package and never the file."""
+    return sorted(name for name in _packages(folder) if (folder / f"{name}.py").exists())
+
+
+# A package comes after a file of the same name, as it does for Python.
+MODULES = {_module_name(path): path for path in sorted(PACKAGE.rglob("*.py"), key=lambda path: path.name == "__init__.py")}
+PACKAGES = {f"composer.{name}" for name in _packages(PACKAGE)}
 
 
 def _imports(name):
-    """``(line, module it names, names it takes, inside a function)`` for each import of Composer's own code."""
+    """``(line, module it names, {name it takes: name it gets here}, inside a function)`` for each import of Composer's own code."""
     path = MODULES[name]
     found = []
 
@@ -37,10 +48,10 @@ def _imports(name):
                 base = base[:len(base) - (child.level - 1)] if child.level else []
                 target = ".".join([*base, *([child.module] if child.module else [])])
                 if target.split(".")[0] == "composer":
-                    found.append((child.lineno, target, [alias.name for alias in child.names], inside))
+                    found.append((child.lineno, target, {alias.name: alias.asname or alias.name for alias in child.names}, inside))
             elif isinstance(child, ast.Import):
                 found.extend(
-                    (child.lineno, alias.name, [], inside) for alias in child.names if alias.name.split(".")[0] == "composer")
+                    (child.lineno, alias.name, {}, inside) for alias in child.names if alias.name.split(".")[0] == "composer")
             walk(child, inside or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)))
 
     walk(ast.parse(path.read_text(encoding="utf-8")), False)
@@ -128,7 +139,7 @@ class ImportDirectionTests(unittest.TestCase):
             tree = ast.parse(MODULES[name].read_text(encoding="utf-8"))
             bound = {}
             for _line, module, names, _inside in _imports(name):
-                bound.update({taken: f"{module}.{taken}" for taken in names if f"{module}.{taken}" in MODULES})
+                bound.update({here: f"{module}.{taken}" for taken, here in names.items() if f"{module}.{taken}" in MODULES})
             assigned = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
@@ -138,17 +149,31 @@ class ImportDirectionTests(unittest.TestCase):
                     continue
                 with self.subTest(where=f"{name}:{node.lineno}"):
                     self.assertTrue(hasattr(importlib.import_module(module), node.attr), f"{module} has no {node.attr}")
+                    self.assertFalse(
+                        f"{module}.{node.attr}" in MODULES and module in PACKAGES and not name.startswith(f"{module}."),
+                        f"{module}.{node.attr} is inside the package: import what you need from {module}",
+                    )
 
 
 class PackageTests(unittest.TestCase):
     def test_no_old_module_beside_its_package(self):
         """A merge from before the split can bring `composer/x.py` back beside `composer/x/`; Python would ignore it."""
-        self.assertEqual([name for name in PACKAGES if (PACKAGE / f"{name.split('.')[-1]}.py").exists()], [])
+        self.assertEqual(_doubled(PACKAGE), [])
+
+    def test_an_old_module_beside_its_package_is_noticed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "checkup").mkdir()
+            (root / "checkup" / "__init__.py").touch()
+            (root / "config.py").touch()
+            self.assertEqual(_doubled(root), [])
+            (root / "checkup.py").touch()
+            self.assertEqual(_doubled(root), ["checkup"])
 
     def test_every_module_says_what_it_is_for(self):
         silent = [
             name for name, path in MODULES.items()
-            if "." in name and any(name.startswith(f"{package}.") for package in PACKAGES)
+            if name not in ("composer", "composer.__main__")
             and not ast.get_docstring(ast.parse(path.read_text(encoding="utf-8")))
         ]
         self.assertEqual(silent, [])

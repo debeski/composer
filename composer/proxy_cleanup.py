@@ -1,3 +1,5 @@
+"""Which files are the proxy's, and removing the pgAdmin routes that an older scaffold wrote into them."""
+
 import os
 import re
 from pathlib import Path
