@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.13.2b2",
+  "version": "1.13.2b3",
   "summary": "Composer 1.13.2, fixes for 1.13.1. A DjangoLux update that cannot finish stops before anything changes. A full disk no longer leaves half a release behind. A request that cannot be run is answered as failed. The repairs of Redis and the proxy keep every setting.",
   "highlights": [
     "Without the server's secrets, a DjangoLux update stops before the backup and changes nothing. It used to roll back and block a good release.",
@@ -10,5 +10,5 @@
     "check --fix recreates the proxy with the values of the secrets file.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.2b2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.2b3"
 }
