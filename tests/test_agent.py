@@ -311,7 +311,7 @@ class ComposerAgentTests(unittest.TestCase):
             value = command("composer.restart", {"service": "web"})
             agent.store.enqueue_command(value)
             agent.execute_received_command()
-            with patch("composer.agent.subprocess.run") as run:
+            with patch("composer.agent.remote_commands.subprocess.run") as run:
                 agent.flush_outbox()
                 agent.execute_received_command()
             run.assert_not_called()
@@ -332,8 +332,8 @@ class ComposerAgentTests(unittest.TestCase):
             agent.client = client = Client()
             agent.store.save_credentials("agent-id", "agent-secret")
             agent.publish_capabilities()
-            with patch("composer.agent.random.random", return_value=0.0), \
-                    patch("composer.agent.time.monotonic") as clock:
+            with patch("composer.agent.control_plane.random.random", return_value=0.0), \
+                    patch("composer.agent.control_plane.time.monotonic") as clock:
                 clock.return_value = 100.0
                 agent.flush_outbox()
                 agent.flush_outbox()
@@ -429,7 +429,7 @@ class ComposerAgentTests(unittest.TestCase):
             value = command("composer.restart", {"service": "db"})
             agent.store.enqueue_command(value)
             with patch.dict(os.environ, {"COMPOSER_AGENT_RESTART_SERVICES": "web,db"}, clear=True), patch(
-                "composer.agent.subprocess.run"
+                "composer.agent.remote_commands.subprocess.run"
             ) as run:
                 agent.execute_received_command()
             run.assert_not_called()
@@ -445,7 +445,7 @@ class ComposerAgentTests(unittest.TestCase):
                 {"COMPOSER_AGENT_RESTART_SERVICES": "web,db,dlux-updater"},
                 clear=True,
             ), patch(
-                "composer.agent.subprocess.run",
+                "composer.agent.remote_commands.subprocess.run",
                 return_value=SimpleNamespace(returncode=0),
             ) as run:
                 agent.execute_received_command()
@@ -463,7 +463,7 @@ class ComposerAgentTests(unittest.TestCase):
                 {"force": True, "reason": "DLUX cannot start"},
             )
             agent.store.enqueue_command(value)
-            with patch("composer.agent.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            with patch("composer.agent.remote_commands.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                 agent.execute_received_command()
             argv = run.call_args.args[0]
             self.assertIn("update", argv)
@@ -544,7 +544,7 @@ class AgentPairingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             agent = ComposerAgent(agent_args(Path(temp_dir)))
             clock = [1000.0]
-            with patch.object(agent_module.time, "monotonic", side_effect=lambda: clock[0]):
+            with patch.object(agent_module.control_plane.time, "monotonic", side_effect=lambda: clock[0]):
                 agent.publish_agent_status()
                 first = json.loads(agent.agent_status_path.read_text())
                 self.assertEqual(first["heartbeat_seconds"], 60)
