@@ -33,8 +33,8 @@ _DATABASE_ERROR = re.compile(
     r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b|\b(?:FATAL|PANIC|ERROR):  |connection to server at ")
 #: A quoted value, also one whose end was cut off; the apostrophe of "isn't" opens none.
 _QUOTED = re.compile(r"\"[^\"]*(?:\"|$)|(?<![A-Za-z]{2})'[^']*(?:'|$)|(?<=\)=)\([^)]*(?:\)|$)")
-#: The lines PostgreSQL adds below its error: a row, a statement.
-_DATABASE_DETAIL = re.compile(r"^(.*?\b(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):)\s.*")
+#: The lines PostgreSQL adds below its error: a row, a statement. Django's own "HINT:" has one space after it.
+_DATABASE_DETAIL = re.compile(r"^(.*?\b(?:(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):(?=\s)|(?:HINT|QUERY):(?=  ))).*")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
 #: Killed by the kernel: the container's main process, and one under DjangoLux's supervisor, which returns -9.
