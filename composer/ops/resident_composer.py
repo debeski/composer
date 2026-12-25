@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
+from ..volume_files import reached
 from .documents import _trim
 
 
@@ -162,7 +164,8 @@ def _update_resident_pair(runtime, request, self_request_path=None) -> dict:
     # "does not perform the operation" over a run that was proceeding fine.
     # DjangoLux matches the ack by token and needs no request file to wait.
     try:
-        os.unlink(self_request_path)
+        with reached(Path(self_request_path).parent, make=False) as state:
+            os.unlink(Path(self_request_path).name, dir_fd=state)
     except OSError:
         pass
     return {"deferred": True}

@@ -26,7 +26,14 @@ from typing import BinaryIO, Iterator, Optional, Sequence, Tuple, Union
 PathLike = Union[str, os.PathLike]
 
 #: Where the generated stacks mount the volume; ``volume_root`` adds the others.
-_ROOTS = {"/opt/dlux-runtime"}
+DEFAULT_ROOT = "/opt/dlux-runtime"
+_ROOTS = {DEFAULT_ROOT}
+#: An operator's own links to a state folder: such a path is followed once, at its start.
+_LINKED: set = set()
+#: The names a volume's folders have: at its root, in ``state/`` and in the agent's folder.
+_FOLDERS = frozenset({"state", "releases", "staging", "downloads", "failed", "proxy", "agent", "relay", "requests", "results"})
+#: How a child process learns of a state folder that is not at the default root.
+STATE_VARIABLE = "COMPOSER_RUNTIME_STATE"
 #: Deeper than any DjangoLux release.
 MAX_DEPTH = 64
 #: A refused entry is renamed to ``<name>.refused`` beside it.
@@ -85,23 +92,36 @@ def set_aside_in(folder: int, name: str) -> Optional[str]:
 
 
 def volume_root(path: PathLike) -> None:
-    """``path`` is the root of a runtime volume: below it nothing is followed."""
+    """``path`` is the root of a runtime volume: nothing is followed in the folders such a volume has."""
     _ROOTS.update({os.path.abspath(path), os.path.realpath(path)})
 
 
 def volume_of(state: PathLike) -> None:
-    """``state`` holds the requests: ``<root>/state`` in the generated stacks, else a folder an operator chose."""
+    """``state`` holds the requests: ``<root>/state`` in the generated stacks, else a folder an operator chose.
+
+    A link that stands there already, on another path than the generated one, is that operator's own.
+    """
     folder = Path(os.path.abspath(state))
-    volume_root(folder.parent if folder.name == "state" else folder)
+    if folder.name != "state":
+        volume_root(folder)
+    elif folder.is_symlink() and folder.is_dir() and str(folder.parent) != DEFAULT_ROOT:
+        _LINKED.add(str(folder))
+    else:
+        volume_root(folder.parent)
 
 
 def _on_a_volume(path: PathLike) -> Optional[Tuple[str, Tuple[str, ...]]]:
     """``(root, names below it)`` of a path on a known volume, else None."""
     full = os.path.abspath(path)
-    root = max((root for root in _ROOTS if full == root or full.startswith(root.rstrip("/") + "/")), key=len, default=None)
-    if root is None:
-        return None
-    return root, tuple(name for name in os.path.relpath(full, root).split("/") if name != ".")
+    # The outermost root first: what lies below another one can be swapped itself.
+    for root in (*_LINKED, *sorted(_ROOTS, key=len)):
+        if full != root and not full.startswith(root.rstrip("/") + "/"):
+            continue
+        names = tuple(name for name in os.path.relpath(full, root).split("/") if name != ".")
+        # Beside the volume's own folders an operator may keep others, linked or not.
+        if root == DEFAULT_ROOT or not names or names[0] in _FOLDERS:
+            return root, names
+    return None
 
 
 def open_folder(path: PathLike, folder: Optional[int] = None) -> int:
@@ -200,9 +220,16 @@ def reached(path: PathLike, *, make: bool = True) -> Iterator[int]:
 
 
 def volume_folder(path: PathLike) -> Path:
-    """``path`` as a folder of its own, made when it is missing. Anything else at its name is set aside, never followed."""
-    os.close(reach(path))
-    return Path(path)
+    """``path`` as a folder of its own, made when it is missing. Anything else at its name is set aside, never followed.
+
+    A folder an operator chose may be a link to one: there only what is no folder at all is set aside.
+    """
+    folder = Path(path)
+    place = _on_a_volume(folder)
+    if (place is None or not place[1]) and os.path.lexists(folder) and not folder.is_dir():
+        refuse(folder, "it is not a folder")
+    os.close(reach(folder))
+    return folder
 
 
 def share(path: PathLike) -> None:
@@ -362,3 +389,7 @@ def move_folder(source: Union[str, Path], name: Union[str, Path], *, source_fold
     finally:
         os.close(reading)
     shutil.rmtree(source, dir_fd=source_folder)
+
+
+if os.environ.get(STATE_VARIABLE):
+    volume_of(os.environ[STATE_VARIABLE])

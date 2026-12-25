@@ -11,7 +11,7 @@ from ..agent_store import AgentStore
 from ..app_permissions import share_runtime_dirs, SHARED_UMASK
 from ..control_client import ControlPlaneError
 from ..version import read_composer_version
-from ..volume_files import volume_folder, volume_of
+from ..volume_files import volume_folder, volume_of, volume_root
 from ..watcher import WatchRuntime
 from .bridge import BridgeMixin
 from .control_plane import ControlPlaneMixin
@@ -62,6 +62,7 @@ class AgentLoopMixin:
         self.bridge_requests = self.bridge_dir / "requests"
         self.bridge_results = self.bridge_dir / "results"
         volume_of(trigger.parent)
+        volume_root(self.bridge_dir)
         for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
             volume_folder(folder)
         share_runtime_dirs(

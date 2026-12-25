@@ -10,7 +10,7 @@ from typing import Optional
 from .. import request_files
 from ..agent_protocol import redact_text
 from ..service_selection import join_service_list, parse_service_list
-from ..volume_files import volume_of
+from ..volume_files import STATE_VARIABLE, volume_of
 from .scheduled_checks import (
     CHECK_POLICY_FILENAME, CHECK_REQUEST_FILENAME, DEFAULT_CHECK_INTERVAL_SECONDS, LOCAL_DIGEST_PROBE_SECONDS,
     ScheduledChecksMixin,
@@ -107,6 +107,7 @@ class WatchStateMixin:
         # the root itself (downloads/ sits beside state/).
         self.runtime_root = self.package_trigger.parent.parent
         volume_of(self.package_trigger.parent)
+        self.env[STATE_VARIABLE] = os.path.abspath(self.package_trigger.parent)
 
     def maybe_answer_ops_request(self):
         """Start one DjangoLux Operations request, if a new one is waiting.

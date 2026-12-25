@@ -2,9 +2,9 @@
 
 import json
 import os
-from pathlib import Path
 from typing import List, Optional, Tuple
 
+from .. import safe_files
 from .image_needs import DEFAULT_VERSION_LABEL
 
 DEFAULT_ACTIVE_VERSION_KEY = "version"
@@ -25,8 +25,8 @@ class ActiveVersionGateMixin:
         if not path:
             return None
         try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            payload = json.loads(safe_files.read_bounded(path))
+        except (OSError, ValueError, RecursionError):
             return None
         key = getattr(self, "active_version_key", None) or DEFAULT_ACTIVE_VERSION_KEY
         value = payload

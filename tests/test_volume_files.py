@@ -8,7 +8,10 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -38,9 +41,10 @@ class _Volume(unittest.TestCase):
         self.root = self.base / "volume"
         self.state = self.root / "state"
         self.state.mkdir(parents=True)
-        known = patch.object(volume_files, "_ROOTS", set())
-        known.start()
-        self.addCleanup(known.stop)
+        for name in ("_ROOTS", "_LINKED"):
+            known = patch.object(volume_files, name, set())
+            known.start()
+            self.addCleanup(known.stop)
         volume_files.volume_root(self.root)
         self.outside = self.base / "outside"
         self.outside.mkdir()
@@ -116,6 +120,47 @@ class PathTests(_Volume):
             self.state.chmod(0o755)
         self.assertFalse((self.root / "state.refused").exists())
 
+    def test_an_operators_own_linked_state_folder_and_its_neighbours_are_used(self):
+        """`agent watch --trigger-file /srv/app/state/req.json` on a server that keeps these folders elsewhere."""
+        app = self.base / "app"
+        app.mkdir()
+        for name in ("state", "logs"):
+            (self.base / f"real-{name}").mkdir()
+            (app / name).symlink_to(self.base / f"real-{name}")
+        volume_files.volume_of(app / "state")
+        safe_files.atomic_write_text(app / "state" / "req.json.ack", "x")
+        safe_files.atomic_write_text(app / "logs" / "log.txt", "x")
+        self.assertTrue((self.base / "real-state" / "req.json.ack").is_file() and (self.base / "real-logs" / "log.txt").is_file())
+        self.assertTrue((app / "state").is_symlink())
+        (self.base / "real-state" / "agent").symlink_to(self.outside)
+        safe_files.atomic_write_text(app / "state" / "agent" / "credentials.json", "x")
+        self.assertOutsideUntouched()
+
+    def test_the_outermost_volume_counts(self):
+        """A folder of the agent below ``state/`` is known too, and ``state/`` can still be swapped."""
+        volume_files.volume_root(self.state / "agent")
+        self.swap(self.state)
+        safe_files.atomic_write_text(self.state / "agent" / "requests" / "x", "x")
+        self.assertFalse((self.outside / "agent").exists())
+
+    def test_what_is_no_folder_at_all_is_replaced_outside_a_volume_too(self):
+        chosen = self.base / "bridge"
+        for plant in (chosen.touch, lambda: chosen.symlink_to(self.base / "nowhere")):
+            if chosen.is_dir():
+                chosen.rename(self.base / os.urandom(3).hex())
+            plant()
+            self.assertTrue(volume_files.volume_folder(chosen).is_dir())
+            self.assertFalse(chosen.is_symlink())
+
+    def test_a_child_process_learns_where_the_state_is(self):
+        """The agent's own folder is swapped; only a child that was told treats it as part of a volume."""
+        (self.state / "agent").symlink_to(self.outside)
+        code = "import sys; from composer import safe_files; safe_files.atomic_write_text(sys.argv[1], 'x')"
+        done = subprocess.run([sys.executable, "-c", code, str(self.state / "agent" / "credentials.json")], capture_output=True, text=True,
+                              cwd=Path(__file__).resolve().parent.parent, env={**os.environ, volume_files.STATE_VARIABLE: str(self.state)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertOutsideUntouched()
+
 
 class RelayTests(_Volume):
     def test_the_spool_is_never_swept_or_archived_elsewhere(self):
@@ -171,6 +216,23 @@ class MaintenancePageTests(_Volume):
         self.assertEqual(sorted(path.name for path in self.served.iterdir()), sorted(maintenance_page.BUNDLE_FILES))
         [kept] = self.served.with_name("maintenance.refused").iterdir()
         self.assertTrue(kept.name.startswith("stray-"))
+
+    def test_a_folder_the_app_put_there_is_not_taken_for_composers(self):
+        """One this process made for something else, writable for the app, with a file of its own as the marker."""
+        made = self.state / "relay"
+        made.mkdir()
+        made.chmod(0o775)
+        (made / maintenance_page.CUSTOM_MARKER).write_text("{}")
+        (made / "index.html").write_text("<p>theirs</p>")
+        (made / ("x" * 250)).touch()
+        self.served.parent.mkdir()
+        made.rename(self.served)
+        self.publish()
+        self.assertEqual((self.served / "index.html").read_bytes(), (maintenance_page.BUNDLE / "index.html").read_bytes())
+        self.assertFalse((self.served / ("x" * 250)).exists())
+        (self.served / ("y" * 250)).touch()
+        self.publish()
+        self.assertFalse((self.served / ("y" * 250)).exists())
 
 
 class WheelTests(_Volume):
@@ -266,6 +328,53 @@ class SpaceTests(_Volume):
         self.assertIn("runtime volume is full", result.message)
         self.assertIn("Free space", result.message)
 
+    def ended(self, call):
+        """What ``call`` returns, or a failure when it waits for ever."""
+        got = []
+        waiting = threading.Thread(target=lambda: got.append(call()), daemon=True)
+        waiting.start()
+        waiting.join(10)
+        self.assertTrue(got, "it waits for ever")
+        return got[0]
+
+    def test_the_version_gate_never_waits_for_the_active_version(self):
+        from composer.launcher import DockerComposeLauncher
+
+        launcher = DockerComposeLauncher()
+        launcher.active_version_file = str(self.state / "active.json")
+        for plant in (os.mkfifo, lambda path: path.write_text("[" * 60000), lambda path: path.symlink_to("/dev/zero")):
+            with self.subTest(plant):
+                path = self.state / "active.json"
+                if os.path.lexists(path):
+                    path.rename(self.state / os.urandom(3).hex())
+                plant(path)
+                self.assertIsNone(self.ended(launcher.read_active_version))
+                self.assertTrue(launcher.active_version_file_present())
+
+    def script(self, script, *args):
+        return self.ended(lambda: subprocess.run([sys.executable, "-I", "-c", script, *map(str, args)], capture_output=True, text=True, timeout=9))
+
+    def test_the_guards_scripts_never_wait_and_say_what_can_be_read(self):
+        from composer.downgrade_guard import MIGRATIONS_SCRIPT, RUNTIME_STATE_SCRIPT, RUNTIME_WRITE_SCRIPT
+
+        manifest = {"version": "1.8.0", "migrations": {"rollback_compatible": True}, "requires": {"baked_image": ">=1.7.0"}}
+        for version in ("1.8.0", "1.8.1"):
+            (self.root / "releases" / version / "dlux" / "migrations").mkdir(parents=True)
+            (self.root / "releases" / version / "dlux" / "migrations" / "__init__.py").touch()
+        (self.root / "releases" / "1.8.0" / "dlux" / "release-manifest.json").write_text(json.dumps(manifest))
+        os.mkfifo(self.root / "releases" / "1.8.1" / "dlux" / "release-manifest.json")
+        os.mkfifo(self.root / "releases" / "1.8.0" / "dlux" / "migrations" / "0001_initial.py")
+        os.mkfifo(self.state / "secrets-key.json")
+        (self.state / "active.json").write_text(json.dumps({"source": "volume", "version": "1.8.0"}))
+        written = self.script(RUNTIME_WRITE_SCRIPT, self.root, json.dumps({"app": "2.0", "dlux": "1.8.0"}))
+        self.assertEqual((written.returncode, written.stderr), (0, ""))
+        self.assertEqual((self.state / "composer-deployed.json").stat().st_mode & 0o777, 0o664)
+        said = json.loads(self.script(RUNTIME_STATE_SCRIPT, self.root).stdout)
+        self.assertEqual((said["active"], said["floor"], said["record"]), ("1.8.0", "1.7.0", {"app": "2.0", "dlux": "1.8.0"}))
+        self.assertEqual(said["manifests"], {"releases/1.8.0": {"version": "1.8.0", "rollback_compatible": True}})
+        [group] = json.loads(self.script(MIGRATIONS_SCRIPT, "--only", self.root / "releases" / "1.8.0").stdout)["groups"]
+        self.assertEqual((group["known"], group["manifest"]["version"]), ({"dlux": ["0001_initial"]}, "1.8.0"))
+
 
 class GrantTests(_Volume):
     @unittest.skipUnless(hasattr(os, "O_PATH"), "the grant runs in a Linux container")
@@ -273,14 +382,67 @@ class GrantTests(_Volume):
         entry = self.state / "file"
         entry.touch(mode=0o600)
         seen = os.lstat(entry)
-        app_permissions.data_walk._grant(str(entry), seen, None, 0o640)
+        folder = volume_files.reach(self.state)
+        self.addCleanup(os.close, folder)
+        app_permissions.data_walk._grant(folder, "file", seen, None, 0o640)
         self.assertEqual(entry.stat().st_mode & 0o777, 0o640)
         for plant in (lambda: entry.symlink_to(self.outside / "credentials.json"), lambda: entry.touch(mode=0o600)):
             entry.rename(self.state / os.urandom(3).hex())
             plant()
             with self.assertRaises(OSError):
-                app_permissions.data_walk._grant(str(entry), seen, None, 0o666)
+                app_permissions.data_walk._grant(folder, "file", seen, None, 0o666)
         self.assertOutsideUntouched()
+
+    def tree(self):
+        app = self.root / "state" / "app"
+        app.mkdir()
+        for name in ("a", "b"):
+            (app / name).touch(mode=0o600)
+        return {"path": str(self.root), "label": "volume", "role": "runtime", "read_only": False, "kind": "volume"}
+
+    def rows(self):
+        info = os.stat(self.state / "app" / "a")
+        return [["volume", "state/app/a", f"{info.st_uid}:{info.st_gid}", "0600", str(info.st_gid), f"{info.st_mode & 0o7777:04o}"]]
+
+    def test_the_walk_lists_everything_once_and_never_follows_a_link(self):
+        self.tree()
+        (self.state / "elsewhere").symlink_to(self.outside)
+        found = {path: name for path, _st, _folder, name in app_permissions.data_walk.walk(str(self.root))}
+        self.assertEqual(sorted(found), [".", "state", "state/app", "state/app/a", "state/app/b", "state/elsewhere"])
+        self.assertEqual([path for path, *_ in app_permissions.data_walk.walk(str(self.root), 1)], [".", "state"])
+        self.assertEqual([path for path, *_ in app_permissions.data_walk.walk(str(self.state / "app" / "a"))], ["."])
+
+    def test_a_grant_stays_in_the_folder_it_listed(self):
+        spec = self.tree()
+        (self.outside / "a").touch(mode=0o600)
+        before = self.listed(self.outside)
+        grant = app_permissions.data_walk._grant
+
+        def swapped(folder, name, *args):
+            if name == "a" and not (self.state / "app").is_symlink():
+                self.swap(self.state / "app")
+            return grant(folder, name, *args)
+
+        with patch.object(app_permissions.data_walk, "_grant", swapped):
+            app_permissions.process_target(spec, apply=True, uid=os.geteuid() + 1, gid=os.getegid(), depth=None)
+        self.assertEqual(self.listed(self.outside), before)
+
+    def test_a_revert_never_reaches_through_a_link(self):
+        spec = self.tree()
+        (self.state / "app" / "a").chmod(0o640)
+        rows = self.rows()
+        (self.outside / "a").touch()
+        (self.outside / "a").chmod(0o640)
+        before = self.listed(self.outside)
+        self.swap(self.state / "app")
+        self.assertEqual(app_permissions.revert_target(spec, rows)["skipped"], 1)
+        self.assertEqual(self.listed(self.outside), before)
+        (self.state / "app").unlink()
+        next(self.state.glob("app-taken-*")).rename(self.state / "app")
+        self.assertEqual(app_permissions.revert_target(spec, rows)["reverted"], 1)
+        self.assertEqual((self.state / "app" / "a").stat().st_mode & 0o777, 0o600)
+        for relative in ("../outside/a", "state/../../outside/a", "/etc/passwd"):
+            self.assertEqual(app_permissions.revert_target(spec, [[*rows[0][:1], relative, *rows[0][2:]]])["skipped"], 1)
 
 
 if __name__ == "__main__":

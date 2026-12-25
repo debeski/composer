@@ -15,7 +15,7 @@ from .runtime_volume import RUNTIME_ROOT
 # names it ships, the ones a squashed migration ``replaces`` included; its
 # ``manifest`` is the DjangoLux release manifest found in it.
 MIGRATIONS_SCRIPT = r"""
-import ast, json, os, site, sys, sysconfig
+import ast, json, os, site, stat, sys, sysconfig
 SKIP = {"__pycache__", "node_modules", ".git", "static", "staticfiles", "media", "locale", "templates"}
 args = sys.argv[1:]
 only = bool(args) and args[0] == "--only"
@@ -31,11 +31,17 @@ if not only:
             roots.append((os.path.realpath(path), "project"))
     roots += [(path, "package") for path in packages]
 roots += [(os.path.realpath(path), "package") for path in extra if os.path.isdir(path)]
+def read(path):
+    # A release lies on a volume other services write: a pipe there is never waited for.
+    entry = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(entry, "rb") as stream:
+        info = os.fstat(entry)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 512 * 1024:
+            raise OSError("not read")
+        return stream.read(512 * 1024).decode("utf-8", "replace")
 def replaced(path):
     try:
-        if os.path.getsize(path) > 512 * 1024:
-            return []
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = read(path)
         if "replaces" not in text:
             return []
         for node in ast.walk(ast.parse(text)):
@@ -47,7 +53,7 @@ def replaced(path):
 def manifest_in(root):
     for candidate in (os.path.join(root, "dlux", "release-manifest.json"),):
         try:
-            data = json.load(open(candidate, encoding="utf-8"))
+            data = json.loads(read(candidate))
         except Exception:
             continue
         if isinstance(data, dict):

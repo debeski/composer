@@ -215,7 +215,7 @@ def _set_aside(proxy: int, served: int, name: str) -> None:
         holding = own_folder(f"{PUBLISHED.name}.refused", proxy)
         try:
             os.fchmod(holding, 0o700)
-            os.rename(name, f"{name}-{time.time_ns()}", src_dir_fd=served, dst_dir_fd=holding)
+            os.rename(name, f"{name[:100]}-{time.time_ns()}", src_dir_fd=served, dst_dir_fd=holding)
         finally:
             os.close(holding)
     except OSError as exc:
@@ -236,7 +236,8 @@ def _served(runtime_root: Path) -> Iterator[Tuple[int, int]]:
             info = os.stat(name, dir_fd=proxy, follow_symlinks=False)
         except FileNotFoundError:
             info = None
-        if info is not None and not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()):
+        # Composer's own is never writable for others; another folder this process made may be.
+        if info is not None and not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022):
             aside = f"{name}.refused-{time.time_ns()}"
             os.rename(name, aside, src_dir_fd=proxy, dst_dir_fd=proxy)
             _log_once(f"{published_dir(runtime_root)} was not Composer's folder; moved to {aside}")
@@ -286,13 +287,9 @@ def _mirror(proxy: int, served: int, files: Dict[str, bytes]) -> bool:
 def _legacy_override_in_place(served: int) -> bool:
     """A page published from a copy (``publish --override``) where the project is not visible.
 
-    Trusted only when Composer wrote the marker (owned by this process's uid).
+    Trusted only when Composer wrote the marker: its text, in a file of this process's uid.
     """
-    try:
-        info = os.stat(CUSTOM_MARKER, dir_fd=served, follow_symlinks=False)
-    except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+    return _current(served, CUSTOM_MARKER) == CUSTOM_MARKER_TEXT
 
 
 def publish(runtime_root: Path, project_root: Optional[Path] = None) -> bool:
