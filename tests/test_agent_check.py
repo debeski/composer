@@ -239,3 +239,15 @@ class AgentCheckCommandTests(unittest.TestCase):
                 json.loads(stdout.getvalue()),
             )
             self.assertFalse(target.with_name(f".{target.name}.tmp").exists())
+
+
+class UnreadLocalImageTests(unittest.TestCase):
+    def test_it_is_said_and_the_exit_code_is_that_of_an_unread_registry(self):
+        found = payload(local=None)
+        found["images"][0]["local_unknown"] = True
+        out = io.StringIO()
+        with patch("composer.watcher.availability.availability_payload", return_value=found), redirect_stdout(out):
+            code = run_agent_check(parse_agent_check_args(["--no-publish", "registry.example/dlux/app:latest"]))
+        self.assertEqual(code, 1)
+        self.assertIn("the local image could not be read", out.getvalue())
+        self.assertNotIn("update available", out.getvalue())

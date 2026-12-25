@@ -92,7 +92,10 @@ def _read_image_digests(operation_id: str, image: str) -> Dict:
     if image not in _readable_images() and image not in _compose_images():
         return proto.build_result(operation_id, "rejected", exit_code=2,
                                   detail="That image is not one this deployment checks for updates.")
-    digests = _docker_repo_digests(image)
+    try:
+        digests = _docker_repo_digests(image)
+    except ValueError as exc:
+        return proto.build_result(operation_id, "failed", exit_code=1, detail=str(exc))
     result = proto.build_result(operation_id, "succeeded")
     result["repo_digests"] = None if digests is None else [
         str(entry)[:_MAX_REPO_DIGEST_CHARS] for entry in digests[:_MAX_REPO_DIGESTS]

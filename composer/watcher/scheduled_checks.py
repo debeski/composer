@@ -72,7 +72,7 @@ class ScheduledChecksMixin:
         if not due:
             due = self.local_image_changed()
         if due:
-            payload = write_availability(self.availability_file, self.check_images)
+            payload = write_availability(self.availability_file, self.check_images, self.local_digests)
             self.record_local_digests(payload)
             self.next_check = time.monotonic() + self.check_interval
 
@@ -116,6 +116,8 @@ class ScheduledChecksMixin:
             digest = entry.get("local_digest")
             if image and digest:
                 self.local_digests[image] = digest
+            elif image and entry.get("local_unknown"):
+                self.local_digests[image] = ""  # the first readable digest is a change
 
     def local_image_changed(self) -> bool:
         """Did a watched image move under us since the last availability check?
@@ -134,9 +136,12 @@ class ScheduledChecksMixin:
         self.next_local_probe = now + self.local_probe_interval
         for image in self.check_images:
             known = self.local_digests.get(image)
-            if not known:
+            if known is None:
                 continue
-            current = availability._local_repo_digest(image)
+            try:
+                current = availability._local_repo_digest(image)
+            except availability.LocalImageUnknown:
+                continue
             if current and current != known:
                 return True
         return False

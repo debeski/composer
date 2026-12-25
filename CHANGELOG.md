@@ -31,6 +31,7 @@
 - **`secrets` No Longer Goes In Circles**: after the `setfacl` it advises, `check` asked for `chmod 600`, which took the executor's access away again. It reads the access list now, gives a command that keeps the executor in, and a repair that rewrites the secrets file keeps the users the list names.
 - **Warnings A Run Kept To Itself**: `pull`, `restart` and a failed deploy print their warnings at the end, as a successful one does, and every warning is in the console log. The note about a killed run says what this run does about it; `stop` leaves it out.
 - **A Service With Replicas**: one unhealthy container fails the deploy and shows in the Services table, whichever it is. Only the last one listed counted.
+- **No Update Offered Because Docker Did Not Answer**: a check while the executor or Docker was away took the local image for missing and offered an update for up to 15 minutes. It is unknown now, the last digest stands in, and `agent check` says so and exits `1`.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

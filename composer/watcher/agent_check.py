@@ -60,6 +60,8 @@ def run_agent_check(args) -> int:
                     f"? {image}: registry digest unavailable"
                     f"{': ' + why if why else ''} (local: {local or 'missing'})"
                 )
+            elif entry.get("local_unknown"):
+                print(f"? {image}: the local image could not be read (registry: {remote})")
             elif entry["update_available"]:
                 version = f" · version {entry['version']}" if entry.get("version") else ""
                 print(
@@ -69,4 +71,6 @@ def run_agent_check(args) -> int:
             else:
                 print(f"✓ {image}: current ({remote})")
 
-    return 1 if publish_error or any(not entry["remote_digest"] for entry in payload["images"]) else 0
+    return 1 if publish_error or any(
+        not entry["remote_digest"] or entry.get("local_unknown") for entry in payload["images"]
+    ) else 0

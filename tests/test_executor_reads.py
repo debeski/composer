@@ -262,7 +262,15 @@ class AgentReadsTests(unittest.TestCase):
     def test_an_unanswered_digest_probe_is_unknown_not_a_change(self):
         with patch("composer.watcher.availability.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
                 patch("composer.executor_client.read", side_effect=ValueError("busy")):
-            self.assertIsNone(watcher.availability._local_repo_digest("acme/app:latest"))
+            with self.assertRaises(watcher.availability.LocalImageUnknown):
+                watcher.availability._local_repo_digest("acme/app:latest")
+
+    def test_docker_down_behind_the_executor_is_a_failed_read(self):
+        gone = watcher.availability.LocalImageUnknown("Docker did not answer")
+        with patch("composer.executor_ops.reads._readable_images", return_value={"acme/app:latest"}), \
+                patch("composer.watcher._docker_repo_digests", side_effect=gone):
+            result = executor_ops.reads._read_image_digests("one", "acme/app:latest")
+        self.assertEqual((result["state"], result["detail"]), ("failed", "Docker did not answer"))
 
     def test_the_executor_itself_reads_docker_directly(self):
         with patch.dict(os.environ, {"COMPOSER_IN_EXECUTOR": "1"}), \

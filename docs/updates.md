@@ -636,8 +636,9 @@ pulling anything.
   manual `docker compose pull`). Between scheduled checks the watched images' local
   digests are polled every 30 s, and a moved digest re-publishes immediately, so an
   already-installed update stops being advertised within seconds instead of
-  lingering until the next check. An unreadable local digest is "unknown" and never
-  triggers a re-publish.
+  lingering until the next check. While Docker or the executor does not answer, the
+  digest read last stands in; without one the image is published as not available
+  with `local_unknown: true`, and the first digest that can be read corrects it.
 - **What the update brings.** For an available image, Composer also reads remote
   image labels once and publishes two independent, optional fields. `version` comes
   from `COMPOSER_VERSION_LABEL` (default `org.opencontainers.image.version`).
@@ -666,7 +667,8 @@ the deployment's document; `--availability-file PATH` instead writes to that pat
 the CLI's filesystem. Deployments without a configured image publisher keep
 diagnostic behavior, and outside a configured deployment, image discovery falls back
 to `COMPOSER_CHECK_IMAGE`, `WEB_IMAGE`, then the Compose agent block. A stopped
-service or unwritable runtime file returns exit `1` and a stderr diagnostic; `--json`
+service, an unwritable runtime file or a local image that cannot be read returns exit
+`1` with a diagnostic; `--json`
 still prints the checked document when publication fails. Exit codes:
 [commands](commands.md#agent-check).
 

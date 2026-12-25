@@ -3,7 +3,7 @@
 import json
 import os
 import subprocess
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .. import registry_login, safe_files
 from ..registry import DEFAULT_VERSION_LABEL, LOGIN_REQUIRED, NOT_FOUND, remote_image_labels, tag_digest
@@ -16,20 +16,26 @@ from .trigger_files import _now_iso
 STACK_SCHEMA_LABEL = "org.dlux.stack-schema"
 
 
+class LocalImageUnknown(ValueError):
+    """Docker, or the executor asked instead, could not say which image is here."""
+
+
 def _docker_repo_digests(image: str) -> Optional[list]:
     """`docker image inspect`'s RepoDigests for `image` (honors DOCKER_HOST).
 
-    None when the image is not present or Docker cannot say.
+    None when the image is not present; ``LocalImageUnknown`` when Docker cannot say.
     """
     try:
         proc = subprocess.run(
             ["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"],
             capture_output=True, text=True, timeout=20,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise LocalImageUnknown(f"Docker did not answer: {type(exc).__name__}") from exc
     if proc.returncode != 0:
-        return None
+        if "no such image" in (proc.stderr or "").lower():
+            return None
+        raise LocalImageUnknown("Docker could not read the local image.")
     try:
         digests = json.loads(proc.stdout.strip() or "[]")
     except ValueError:
@@ -46,14 +52,14 @@ def _repo_digests(image: str) -> Optional[list]:
         return _docker_repo_digests(image)
     try:
         digests = executor_client.read("image_digests", {"image": image}).get("repo_digests")
-    except ValueError:
-        return None
+    except ValueError as exc:
+        raise LocalImageUnknown(str(exc)) from exc
     return digests if isinstance(digests, list) else None
 
 
 def _local_repo_digest(image: str) -> Optional[str]:
     """The digest the local image for `image` was pulled at (its RepoDigest).
-    None if not present."""
+    None if not present, or built here; raises ``LocalImageUnknown``."""
     repo = str(image).split("@", 1)[0].rsplit(":", 1)[0]
     digests = _repo_digests(image)
     if not digests:
@@ -66,8 +72,11 @@ def _local_repo_digest(image: str) -> Optional[str]:
     return None
 
 
-def check_availability(images: List[str]) -> Tuple[bool, list]:
-    """Compare each image's remote tag digest to its local pulled digest."""
+def check_availability(images: List[str], known: Optional[Dict[str, str]] = None) -> Tuple[bool, list]:
+    """Compare each image's remote tag digest to its local pulled digest.
+
+    ``known``: the digests read last, which stand in while the local image cannot be read.
+    """
     token = os.environ.get("COMPOSER_REGISTRY_TOKEN") or None
     version_label = os.environ.get("COMPOSER_VERSION_LABEL") or DEFAULT_VERSION_LABEL
     manifest_label = (
@@ -79,10 +88,14 @@ def check_availability(images: List[str]) -> Tuple[bool, list]:
     for image in images:
         credentials = registry_login.credentials_for(image)
         remote, reason = tag_digest(image, token=token, credentials=credentials)
-        local = _local_repo_digest(image)
+        try:
+            local, unread = _local_repo_digest(image), False
+        except LocalImageUnknown:
+            local = (known or {}).get(image) or None
+            unread = local is None
         # A difference (or a remote we have never pulled) means an update exists.
-        # An unreadable remote is "unknown" — never a false positive.
-        new = bool(remote) and remote != local
+        # An unreadable remote or local image is "unknown" — never a false positive.
+        new = bool(remote) and not unread and remote != local
         any_new = any_new or new
         entry = {
             "image": image,
@@ -90,6 +103,8 @@ def check_availability(images: List[str]) -> Tuple[bool, list]:
             "local_digest": local,
             "update_available": new,
         }
+        if unread:
+            entry["local_unknown"] = True
         if remote is None and reason and not (
             reason in (LOGIN_REQUIRED, NOT_FOUND) and registry_login.is_bare_name(image)
         ):
@@ -117,8 +132,8 @@ def check_availability(images: List[str]) -> Tuple[bool, list]:
     return any_new, results
 
 
-def availability_payload(images: List[str]) -> dict:
-    any_new, results = check_availability(images)
+def availability_payload(images: List[str], known: Optional[Dict[str, str]] = None) -> dict:
+    any_new, results = check_availability(images, known)
     return {"available": any_new, "checked_at": _now_iso(), "images": results}
 
 
@@ -126,8 +141,8 @@ def _write_availability_payload(path: str, payload: dict):
     safe_files.atomic_write_json(path, payload, sort_keys=False)
 
 
-def write_availability(path: str, images: List[str]) -> dict:
-    payload = availability_payload(images)
+def write_availability(path: str, images: List[str], known: Optional[Dict[str, str]] = None) -> dict:
+    payload = availability_payload(images, known)
     try:
         _write_availability_payload(path, payload)
     except OSError:
