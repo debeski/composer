@@ -23,7 +23,7 @@ from .constants import (
     SUPERVISOR_MODULE,
 )
 from . import registry_login
-from .failure_hints import likely_cause, next_steps, uninformative
+from .failure_hints import hook_failures, likely_cause, next_steps, uninformative
 from .output_utils import OutputUtilsMixin
 from .service_selection import scoped_service_list
 from .subprocess_runner import SubprocessRunnerMixin
@@ -691,6 +691,11 @@ class DockerComposeMixin(OutputUtilsMixin, SubprocessRunnerMixin):
             ["up", "-d", "--no-deps", "--force-recreate", *services],
             progress_callback=lambda line: self.emit_progress("Recreate", line),
         )
+
+    def start_failure(self, out: str, err: str) -> str:
+        """Why Compose could not start or restart services: reason, summary, their state and logs."""
+        diagnostics = self.collect_service_diagnostics(culprits=hook_failures(f"{out}\n{err}"))
+        return self.failure_detail(out, err, diagnostics)
 
     def migration_applier_services(self) -> List[str]:
         """Services whose `pre_start` applies DjangoLux migrations."""

@@ -465,6 +465,24 @@ sets the earlier record aside the same way before recording the new failure.
 Exit `3` means the rollback was also unhealthy: a deployment that needs a human, and
 one a caller must not retry.
 
+**Why it failed.** The message names the reason in one line: the failed system check
+or the exception a start-up step ended with (`worker did not start: dlux.W201: …`),
+Compose's own error, or the services that did not become healthy with the error their
+log ends with. The same line is the quarantine's reason and what DjangoLux's card
+shows. The terminal prints the services' state and last log lines before it.
+
+**Reports.** With `--status-file` (the resident pair always passes it) the update
+writes two files as it works:
+
+- the status file, at every step: `kind: package`, `mode`, the DjangoLux request's
+  `request_token`, `step`, a `log` of the steps so far, and `status`. The statuses are
+  `downloading`, `checking`, `verifying`, `backing_up`, `staging`, `switching`,
+  `restarting`, `verifying_health` and `rolling_back`, then `completed`, `rolled_back`
+  or `failed` with `message` and `error`. The proxy serves this file to anyone, so it
+  never holds more than the one line on a failure;
+- `package-update-result.json` beside it, at the end: the same outcome with the whole
+  failure in `detail`. No proxy route leads to it. DjangoLux's worker reads it.
+
 ### Rolling back: `dlux rollback`
 
 `composer dlux rollback` restores the previous release: the newest staged release

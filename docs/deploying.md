@@ -192,7 +192,12 @@ dashboard) can watch a deploy:
 
 States: `starting` → `pulling` → `recreating` → `migrating` → `ready`, or `failed`
 (with an `error`). `pull` reports `starting` → `pulling` → `pulled`. The restart flow
-reports `restarting`/`ready`/`failed`. Nothing is written unless configured.
+reports `restarting`/`ready`/`failed`. An inline DjangoLux update has steps of its own
+([updates](updates.md#inline-djangolux-updates)). Nothing is written unless configured.
+
+A failure's first line says why: the exception or the failed system check a start-up
+step ended with, else Compose's own error. The summary, the services' state and their
+last log lines follow.
 
 A run that succeeds but needs the operator's attention lists it in `warnings` (an
 array of strings, present only when there is one), in every status written after it

@@ -11,7 +11,7 @@
     verifying: true, applying: true, staging: true, preflight: true, pulling: true,
     pulled: true, recreating: true, restarting: true, migrating: true, backing_up: true,
     maintenance: true, collecting_static: true, switching: true, verifying_health: true,
-    awaiting_recreate: true
+    awaiting_recreate: true, rolling_back: true
   };
   var STRINGS = {
     en: {
@@ -26,7 +26,12 @@
       updated: "Updated ",
       phase: "Current phase: ",
       log: "Waiting for deployment log...",
-      phases: {}
+      phases: {
+        checking: "checking the release",
+        verifying: "checking the release",
+        verifying_health: "waiting for the site to answer",
+        rolling_back: "going back to the earlier version"
+      }
     },
     ar: {
       dir: "rtl",
@@ -41,6 +46,11 @@
       phase: "المرحلة الحالية: ",
       log: "بانتظار سجل النشر...",
       phases: {
+        checking: "فحص الإصدار",
+        downloading: "تنزيل الإصدار",
+        verifying: "فحص الإصدار",
+        staging: "تجهيز الإصدار",
+        rolling_back: "العودة إلى الإصدار السابق",
         starting: "البدء",
         preparing: "التحضير",
         pulling: "تنزيل الصورة",
@@ -86,7 +96,15 @@
   var logEl = document.getElementById("log");
   var recoveryTimer = null;
   var updating = false;
+  // One update's bar never goes back; the next update starts its own.
+  var shownRun = "";
+  var shownPercent = 0;
   var percentByStatus = {
+    checking: 8,
+    downloading: 12,
+    verifying: 22,
+    staging: 56,
+    rolling_back: 90,
     starting: 12,
     preparing: 16,
     pulling: 30,
@@ -162,7 +180,12 @@
       return;
     }
     var status = String((doc && doc.status) || "maintenance");
-    var percent = percentByStatus[status] || 20;
+    var run = String((doc && (doc.request_token || doc.run_token || doc.operation_id)) || "");
+    if (run !== shownRun) {
+      shownRun = run;
+      shownPercent = 0;
+    }
+    var percent = shownPercent = Math.max(shownPercent, percentByStatus[status] || 20);
     phaseEl.textContent = label(status);
     updatedEl.textContent = doc && doc.updated_at ? text.updated + doc.updated_at : text.waiting;
     barEl.style.width = percent + "%";

@@ -30,6 +30,7 @@ from typing import Callable, List, Optional
 from . import dlux_channel, dlux_key_env
 from . import dlux_release_source as release_source
 from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
+from .failure_hints import failure_reason
 from .versions import try_parse
 
 # Releases kept on the volume besides the active one, so a rollback target is
@@ -48,6 +49,9 @@ class PackageUpdateResult:
     critical: bool = False
     message: str = ""
     steps: List[str] = field(default_factory=list)
+    # A failure in full: the services' state and logs. For the terminal and the
+    # administrators; not part of ``as_dict``, which goes where anyone may read.
+    detail: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -199,6 +203,12 @@ def quarantine_message(runtime: DluxRuntime, version, *, refused=False) -> str:
     )
 
 
+def _why(detail, otherwise: str) -> str:
+    """A failure's reason as a sentence."""
+    reason = failure_reason(detail) or otherwise
+    return reason if reason.endswith((".", "!", "?", "…")) else f"{reason}."
+
+
 def _exclusive(operation):
     """Run an update or rollback under the runtime volume's operation lock.
 
@@ -253,6 +263,7 @@ def apply_package_update(
     before_swap: Optional[Callable[[], tuple]] = None,
     retry_quarantined: bool = False,
     baked_version: Optional[Callable[[], str]] = None,
+    on_step: Optional[Callable[[str, str], None]] = None,
 ) -> PackageUpdateResult:
     """Fetch, stage, activate, restart, health-check — and undo if unhealthy.
 
@@ -260,7 +271,9 @@ def apply_package_update(
     and is not already active, before anything is staged: the operator CLI's
     pre-update backup. A failure stops the update with nothing changed.
 
-    `restart` and `health_check` each return ``(ok, detail)``. Without an
+    `restart` and `health_check` each return ``(ok, detail)``; a failure's
+    ``detail`` says why on its first line. ``on_step`` is told every step as it
+    begins, with its message. Without an
     explicit ``channel`` the deployment's published policy decides which
     releases an unpinned update may pick, exactly as `dlux check` does; an
     unreadable policy reads as stable.
@@ -280,10 +293,7 @@ def apply_package_update(
     """
     say = progress or _noop
     steps: List[str] = []
-
-    def step(name: str, message: str = "") -> None:
-        steps.append(name)
-        say(message or name)
+    step = _stepper(steps, say, on_step)
 
     def refused_quarantine(version) -> Optional[PackageUpdateResult]:
         if retry_quarantined:
@@ -418,21 +428,22 @@ def apply_package_update(
         )
 
     # -- the branch this whole design exists for ------------------------
-    reason = health_detail or restart_detail or "The updated deployment did not become healthy."
+    detail = health_detail or restart_detail or ""
+    reason = _why(detail, "The updated deployment did not become healthy")
     step("rolling-back", f"Rolling back to {previous_version or 'the image release'}")
     try:
         runtime.restore(previous)
-        runtime.quarantine(candidate.version, reason=reason)
+        runtime.quarantine(candidate.version, reason=reason.rstrip("."))
     except DluxRuntimeError as exc:
         return PackageUpdateResult(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=False, critical=True,
-            message=f"{reason} Rollback also failed: {exc}", steps=steps,
+            message=f"{reason} Rollback also failed: {exc}", steps=steps, detail=detail,
         )
 
     recovered, recover_detail = restart()
     if recovered:
-        step("rollback-health-check")
+        step("rollback-health-check", "Waiting for the earlier release to become healthy")
         recovered, recover_detail = health_check()
 
     if not recovered:
@@ -441,8 +452,8 @@ def apply_package_update(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=True, critical=True,
             message=(f"{reason} The previous release was restored but did not become "
-                     f"healthy either: {recover_detail}"),
-            steps=steps,
+                     f"healthy either: {_why(recover_detail, 'no reason was given')}"),
+            steps=steps, detail=f"{detail}\n\nAfter the rollback:\n{recover_detail}".strip(),
         )
 
     step("rolled-back")
@@ -450,7 +461,7 @@ def apply_package_update(
         ok=False, version=candidate.version, previous_version=previous_version,
         rolled_back=True,
         message=f"{reason} Rolled back to {previous_version or 'the image release'}.",
-        steps=steps,
+        steps=steps, detail=detail,
     )
 
 
@@ -508,26 +519,38 @@ def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:
         return {}
 
 
-def _recover_pointer(runtime, problem, *, restart, health_check, say, steps):
+def _stepper(steps, say, on_step):
+    """``step(name, message)``: record a step, say it, and tell ``on_step``."""
+
+    def step(name: str, message: str = "") -> None:
+        steps.append(name)
+        say(message or name)
+        if on_step is not None:
+            on_step(name, message)
+
+    return step
+
+
+def _recover_pointer(runtime, problem, *, restart, health_check, step, steps):
     """`dlux rollback` on an unusable ``active.json``: set it aside, serve the image."""
-    steps.append("pointer-set-aside")
-    say(f"{problem} Setting it aside and returning to the DjangoLux release baked into the image")
+    step("pointer-set-aside",
+         f"{problem} Setting it aside and returning to the DjangoLux release baked into the image")
     try:
         kept = runtime.set_aside_pointer()
     except OSError as exc:
         return PackageUpdateResult(ok=False, message=f"{problem} It could not be set aside: {exc}",
                                    steps=steps)
-    steps.append("restarting")
+    step("restarting", "Restarting services on the image's release")
     ok, detail = restart()
     if ok:
-        steps.append("health-check")
+        step("health-check", "Waiting for services to become healthy")
         ok, detail = health_check()
     where = f" (kept as state/{kept.name})" if kept is not None else ""
     if not ok:
-        return PackageUpdateResult(ok=False, critical=True, steps=steps,
-                                   message=f"The unusable pointer was set aside{where}, but the "
-                                           f"deployment did not become healthy: {detail}")
-    steps.append("done")
+        return PackageUpdateResult(ok=False, critical=True, steps=steps, detail=detail or "",
+                                   message=f"The unusable pointer was set aside{where}, but the deployment "
+                                           f"did not become healthy: {_why(detail, 'no reason was given')}")
+    step("done")
     return PackageUpdateResult(
         ok=True, rolled_back=True, steps=steps,
         message=(f"The unusable runtime pointer was set aside{where}; the DjangoLux release baked "
@@ -553,6 +576,7 @@ def rollback_package_update(
     baked_version: Optional[Callable[[], str]] = None,
     target_version: str = "",
     force: bool = False,
+    on_step: Optional[Callable[[str, str], None]] = None,
 ) -> PackageUpdateResult:
     """Operator-requested rollback below the active release.
 
@@ -572,6 +596,7 @@ def rollback_package_update(
     """
     say = progress or _noop
     steps: List[str] = []
+    step = _stepper(steps, say, on_step)
     wanted = str(target_version or "").strip()
     try:
         active = runtime.read_active()
@@ -584,7 +609,7 @@ def rollback_package_update(
                         f"{wanted}: run './start.sh dlux rollback' without --version. Nothing was changed.",
             )
         return _recover_pointer(runtime, exc.problem, restart=restart, health_check=health_check,
-                                say=say, steps=steps)
+                                step=step, steps=steps)
     except DluxRuntimeError as exc:
         return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
 
@@ -668,8 +693,7 @@ def rollback_package_update(
         )
     say(ROLLBACK_SCHEMA_WARNING)
     if before_swap is not None:
-        steps.append("backing-up")
-        say("Taking a pre-rollback DjangoLux backup")
+        step("backing-up", "Taking a pre-rollback DjangoLux backup")
         backed_up, backup_detail = before_swap()
         if not backed_up:
             return PackageUpdateResult(ok=False, previous_version=current,
@@ -680,32 +704,30 @@ def rollback_package_update(
     if not chosen:
         # No staged release that would run below the active one: fall back to
         # the image copy.
-        steps.append("restore-image")
-        say("Returning to the DjangoLux release baked into the image"
-            + (f" ({baked})" if baked else ""))
+        step("restore-image", "Returning to the DjangoLux release baked into the image"
+             + (f" ({baked})" if baked else ""))
         runtime.restore({})
     else:
-        steps.append("activating")
-        say(f"Activating DjangoLux {chosen}")
+        step("activating", f"Activating DjangoLux {chosen}")
         try:
             runtime.activate(chosen)
         except DluxRuntimeError as exc:
             return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
 
-    steps.append("restarting")
+    step("restarting", "Restarting services on the earlier release")
     ok, detail = restart()
     if ok:
-        steps.append("health-check")
+        step("health-check", "Waiting for services to become healthy")
         ok, detail = health_check()
     if not ok:
         return PackageUpdateResult(ok=False, previous_version=current, critical=True,
-                                   message=f"Rollback did not become healthy: {detail}",
-                                   steps=steps)
+                                   message=f"Rollback did not become healthy: {_why(detail, 'no reason was given')}",
+                                   steps=steps, detail=detail or "")
     try:
         restored = runtime.read_active().get("version", "")
     except DluxRuntimeError:
         restored = ""
-    steps.append("done")
+    step("done")
     return PackageUpdateResult(ok=True, version=restored, previous_version=current,
                                rolled_back=True,
                                message=f"Rolled back to {restored or 'the image release'}.",

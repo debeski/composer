@@ -36,7 +36,6 @@ from .constants import (
     RUNNING,
 )
 from .docker_compose_manager import DockerComposeMixin
-from .failure_hints import clarify_hook_lines, hook_failures
 from .downgrade_guard import DowngradeGuardMixin
 from .health_monitor import HealthMonitorMixin
 from . import orphan_containers, post_check
@@ -1486,8 +1485,7 @@ class DockerComposeLauncher(
                 ok, out, err = self.restart_containers()
                 if not ok:
                     self.sections["compose"] = ERROR
-                    diagnostics = self.collect_service_diagnostics(culprits=hook_failures(f"{out}\n{err}"))
-                    detail = clarify_hook_lines(self.build_failure_detail(out, err, diagnostics))
+                    detail = self.start_failure(out, err)
                     self.write_status("failed", error=detail)
                     self.render(f"Failed to restart containers\n\n{detail}")
                     sys.exit(1)
@@ -1641,8 +1639,7 @@ class DockerComposeLauncher(
             self.record_deployed_release()
             if not ok:
                 self.sections["compose"] = ERROR
-                diagnostics = self.collect_service_diagnostics(culprits=hook_failures(f"{out}\n{err}"))
-                detail = clarify_hook_lines(self.build_failure_detail(out, err, diagnostics))
+                detail = self.start_failure(out, err)
                 detail = self.keep_site_reachable(detail)
                 self.write_status("failed", error=detail)
                 self.render(f"Failed to start containers\n\n{detail}")

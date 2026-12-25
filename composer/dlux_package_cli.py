@@ -23,6 +23,7 @@ from pathlib import Path
 from . import safe_files
 from .dlux_package_update import apply_package_update, rollback_package_update
 from .dlux_runtime import DluxRuntime, DluxRuntimeError
+from .package_report import PackageReport
 from .service_selection import parse_service_list
 
 DEFAULT_RUNTIME_ROOT = "/opt/dlux-runtime"
@@ -442,9 +443,9 @@ def _build_operations(args, services, *, only_defined=False):
                 f"Refusing to recreate {', '.join(appliers)} without the deployment's "
                 f"secrets: {secrets_error} The release was not activated."
             )
-        ok, _out, err = launcher.recreate_containers(appliers)
+        ok, out, err = launcher.recreate_containers(appliers)
         if not ok:
-            return False, err or ""
+            return False, launcher.start_failure(out, err)
         # A task service under the watching supervisor restarts itself when the
         # activation bumps the generation; a second restart from here stopped it
         # again mid-task. web is still restarted: the health gate reads a fresh
@@ -453,9 +454,9 @@ def _build_operations(args, services, *, only_defined=False):
         if not rest:
             return True, ""
         launcher.restart_services = list(rest)
-        ok, _out, err = launcher.restart_containers()
+        ok, out, err = launcher.restart_containers()
         launcher.restart_services = list(services)
-        return ok, err or ""
+        return ok, "" if ok else launcher.start_failure(out, err)
 
     def health_check():
         # Scope the health wait to the services actually restarted, so an
@@ -464,18 +465,6 @@ def _build_operations(args, services, *, only_defined=False):
         return launcher.monitor_health()
 
     return restart, health_check
-
-
-def _publish(path, result) -> None:
-    if not path:
-        return
-    target = Path(path)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # deploy-status.json lives on the shared runtime volume: replace, never follow.
-        safe_files.atomic_write_json(target, result.as_dict())
-    except OSError:
-        pass
 
 
 def _staged_source(args, runtime):
@@ -742,30 +731,39 @@ def run_dlux_update(args, argv=None) -> int:
         return _dry_run(args, runtime, staged)
 
     restart, health_check = _build_operations(args, services, only_defined=not explicit)
-    progress = lambda message: print(f"⟳ {message}", flush=True)
+    report = PackageReport(args.status_file, mode=args.mode)
+
+    def progress(message):
+        print(f"⟳ {message}", flush=True)
+        if " " in message:  # A step without a message says only its name.
+            report.note(message)
+
     before_swap = _pre_update_backup(args)
 
     if args.mode == "rollback":
         result = rollback_package_update(
             runtime, restart=restart, health_check=health_check, progress=progress,
             before_swap=before_swap, baked_version=_baked_version_probe(args),
-            target_version=args.version, force=args.force,
+            target_version=args.version, force=args.force, on_step=report.step,
         )
     else:
         result = apply_package_update(
             runtime, restart=restart, health_check=health_check,
             target_version=args.version, progress=progress, before_swap=before_swap,
             retry_quarantined=args.retry_quarantined, baked_version=_baked_version_probe(args),
+            on_step=report.step,
             **({"source": staged} if staged else {}),
         )
 
     if not result.ok and not result.critical:
-        # The status file is what DjangoLux shows for a panel-started update.
+        # The report is what DjangoLux shows for a panel-started update.
         result.message = stack_schema_way_out(
             result.message, runtime, baked=_baked_version_probe(args), compose_files=_active_files(args),
         ) or result.message
-    _publish(args.status_file, result)
+    report.finish(result)
 
+    if result.detail:
+        print(f"\n{result.detail}\n", file=sys.stderr)
     if result.ok:
         print(f"✔ {result.message}", flush=True)
         return 0
