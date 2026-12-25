@@ -138,7 +138,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             compose.write_text(COMPOSE, encoding="utf-8")
             runner = Mock(side_effect=_successful_lifecycle())
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],
@@ -184,7 +184,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaises(StackCleanupError),
             ):
                 remove_obsolete_services(
@@ -213,7 +213,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
             runner = Mock(side_effect=_successful_lifecycle())
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml", "compose.dev.yml"],
@@ -238,7 +238,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             runner = Mock(side_effect=lifecycle)
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaisesRegex(StackCleanupError, "container removal failed"),
             ):
                 remove_obsolete_services(
@@ -263,7 +263,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             runner = Mock(side_effect=lifecycle)
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaisesRegex(StackCleanupError, "demo_database_backups"),
             ):
                 remove_obsolete_services(
@@ -320,7 +320,7 @@ class StackCleanupApplyTests(unittest.TestCase):
                 ]
             )
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],
@@ -389,7 +389,7 @@ class StackCleanupApplyTests(unittest.TestCase):
                 ]
             )
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],

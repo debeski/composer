@@ -223,7 +223,7 @@ class WritersTests(_Project):
 
         path = self.write("compose.yml", COMPOSE, mode=0o640)
         before = path.stat()
-        with mock.patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+        with mock.patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
             result = remove_obsolete_services(
                 str(self.root), ["compose.yml"], command_runner=mock.Mock(side_effect=_successful_lifecycle())
             )
