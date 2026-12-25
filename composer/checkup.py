@@ -42,6 +42,7 @@ from . import (
     stack_owner,
     worker_migration,
 )
+from .failure_hints import start_reason
 from .stack_schema import collect_all_stamps, has_env_stamp, invalid_env_stamps, mixed_line_endings, read_stamps
 from .stack_cleanup import OBSOLETE_SERVICES
 
@@ -5272,7 +5273,7 @@ print(json.dumps({'readable':readable,'host_uid':host_uid}))
             if finish is not None:
                 finish()
             if not ok:
-                detail = (str(err or out or "").strip().splitlines() or ["Compose gave no reason"])[-1][:500]
+                detail = start_reason(f"{out}\n{err}")[:500] or "Compose gave no reason"
                 return False, _result(
                     FAIL, name,
                     f"Could not recreate {join(services)}: {detail}. Read '{logs}', fix the cause, then run "

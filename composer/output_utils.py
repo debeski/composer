@@ -5,6 +5,7 @@ from typing import Dict, List, Optional
 from .agent_protocol import redact_text
 
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
+from .failure_hints import clarify_hook_lines, start_reason
 from .session import plain_output
 
 #: Terminal control sequences: OSC (titles, links), CSI (colours, ``ESC[2K``
@@ -73,6 +74,17 @@ class OutputUtilsMixin:
         if not details:
             details.append("Docker Compose did not return a detailed error.")
         return "\n\n".join(details)
+
+    def failure_detail(self, stdout: str = "", stderr: str = "", diagnostics: str = "") -> str:
+        """A failed Compose command in full, with the reason on the first line.
+
+        The reason is read from the whole output: the summary keeps the last
+        lines only. A streamed command has everything in ``stdout``, so a caller
+        passes both and never ``stderr`` alone.
+        """
+        reason = start_reason(f"{stdout}\n{stderr}")
+        detail = clarify_hook_lines(self.build_failure_detail(stdout, stderr, diagnostics))
+        return detail if not reason or detail.splitlines()[0].strip() == reason else f"{reason}\n\n{detail}"
 
     def parse_compose_json_output(self, text: str) -> List[Dict[str, str]]:
         payload = self.sanitize_output(text).strip()

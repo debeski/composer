@@ -5,7 +5,7 @@ left the operator to work out why. The patterns here cover the failures seen on
 DjangoLux stacks; anything else gets only the generic next steps.
 """
 import re
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Tuple
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 #: Compose's log prefix, ``worker-1  | ``.
@@ -13,9 +13,23 @@ _LOG_PREFIX = re.compile(r"^[A-Za-z0-9_.-]+-\d+\s+\|\s?")
 #: Python's traceback marker lines (``~~~~^^``): they point at text, they say nothing.
 _CARET = re.compile(r"^[\s~^]*$")
 _FRAME = re.compile(r'^\s*(File "|Traceback \(most recent call last\)|\.\.\.)')
-_EXCEPTION = re.compile(r"^[A-Za-z_][\w.]*(Error|Exception|Exit|Interrupt|Warning|Failure)\b")
+_EXCEPTION = re.compile(
+    r"^(?:[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning|Failure)"
+    r"|(?:[\w.]+\.)?(?:ImproperlyConfigured|DoesNotExist))\b")
 #: Compose's message for a failed lifecycle hook; the tail is the hook's last output line.
 _HOOK = re.compile(r'service "([^"]+)" (pre_start|post_start)\[\d+\] exited with code (\d+)(?::[ \t]*(.*))?$')
+#: What Compose appends to that output.
+_RETAINED = re.compile(r"\s*\(hook container \S+ retained for inspection\)\s*$")
+#: The headings of ``manage.py check`` that stop a command, and one finding under them.
+_CHECK_HEADING = re.compile(r"^(CRITICALS|ERRORS):$")
+_CHECK_FINDING = re.compile(r"^(\S+): \(([\w.]+)\) (.+)$")
+#: Where the logs begin that ``collect_service_diagnostics`` adds to a failure.
+_LOGS_SECTION = re.compile(r"^(\S+) logs:$")
+_DID_NOT_START = " did not start"
+#: ``SubprocessRunner``'s own word on a command it ended.
+_TIMED_OUT = re.compile(r"^Command timed out after ")
+#: Longest reason for one line of a card, a record or a status file.
+REASON_LIMIT = 400
 
 _CAUSES = (
     (
@@ -94,7 +108,7 @@ def next_steps(services: Iterable[str]) -> str:
 
 
 def _clean(line: str) -> str:
-    return _LOG_PREFIX.sub("", _ANSI.sub("", line)).strip()
+    return _RETAINED.sub("", _LOG_PREFIX.sub("", _ANSI.sub("", line))).strip()
 
 
 def uninformative(line: str) -> bool:
@@ -103,16 +117,40 @@ def uninformative(line: str) -> bool:
     return not line or bool(_CARET.match(line)) or bool(_FRAME.match(line))
 
 
+def _check_error(lines: List[str]) -> Tuple[int, str]:
+    """``(index, text)`` of the last refusal of Django's system check: ``dlux.W201: …``, or ``(-1, "")``."""
+    for index in reversed(range(len(lines))):
+        if not _CHECK_HEADING.match(lines[index]):
+            continue
+        for line in lines[index + 1:]:
+            found = _CHECK_FINDING.match(line)
+            if found:
+                where = "" if found.group(1) == "?" else f"{found.group(1)}: "
+                return index, f"{found.group(2)}: {where}{found.group(3)}"
+    return -1, ""
+
+
+def error_line(text: str) -> str:
+    """The exception or the failed system check ``text`` ends with, or ""."""
+    lines = [_clean(line) for line in (text or "").splitlines()]
+    index, check = _check_error(lines)
+    for later in reversed(range(index + 1, len(lines))):
+        if _EXCEPTION.match(lines[later]):
+            return lines[later]
+    return check
+
+
 def meaningful_line(text: str) -> str:
     """The last line of ``text`` that says what went wrong (R2-002, R2-126).
 
-    The last exception line (``AttributeError: …``) when there is one, else the
-    last line that is neither blank, a caret line (``~~~~^^``) nor a frame line.
+    The last exception line (``AttributeError: …``) or failed system check when
+    there is one, else the last line that is neither blank, a caret line
+    (``~~~~^^``) nor a frame line.
     """
+    said = error_line(text)
+    if said:
+        return said
     lines = [_clean(line) for line in (text or "").splitlines()]
-    for line in reversed(lines):
-        if _EXCEPTION.match(line):
-            return line
     for line in reversed(lines):
         if not uninformative(line):
             return line
@@ -127,6 +165,52 @@ def hook_failures(text: str) -> List[str]:
         if match and match.group(1) not in found:
             found.append(match.group(1))
     return found
+
+
+def start_reason(text: str) -> str:
+    """One line on why Compose could not start the services, from its whole output, or "".
+
+    Compose prints a failed hook's output behind the hook's line, so the reason
+    is read there; without a failed hook it is Compose's own last word.
+    """
+    lines = (text or "").splitlines()
+    for index in reversed(range(len(lines))):
+        match = _HOOK.search(_clean(lines[index]))
+        if match:
+            service, hook, code, first = match.groups()
+            said = meaningful_line("\n".join([first or "", *lines[index + 1:]]))
+            return f"{service}{_DID_NOT_START}: " + (said or f"its {hook} step ended with exit code {code}")
+    if lines and _TIMED_OUT.match(lines[-1].strip()):
+        return lines[-1].strip()
+    return meaningful_line(text)
+
+
+def failure_reason(detail: str) -> str:
+    """The one line of a failure's ``detail`` that belongs on a card or in a record.
+
+    A failed start carries its reason on the first line (``failure_detail``). A
+    failed health check names the services there, so the error their logs end
+    with is added.
+    """
+    lines = [_clean(line) for line in (detail or "").splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    if not lines:
+        return ""
+    reason = lines[0]
+    if reason.endswith(":") and len(lines) > 1:
+        reason = f"{reason} {lines[1].lstrip('- ')}"
+    if _DID_NOT_START not in reason:
+        for index, line in enumerate(lines):
+            section = _LOGS_SECTION.match(line)
+            if not section:
+                continue
+            end = next((at for at in range(index + 1, len(lines)) if not lines[at]), len(lines))
+            said = error_line("\n".join(lines[index + 1:end]))
+            if said and said not in reason:
+                reason = f"{reason.rstrip('.')}. {section.group(1)}: {said}"
+                break
+    return reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1].rstrip() + "…"
 
 
 def clarify_hook_lines(text: str) -> str:

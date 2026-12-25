@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer.dlux_package_update import (
+    PackageUpdateResult,
     apply_package_update,
     prune_releases,
     rollback_package_update,
@@ -592,13 +593,12 @@ class BakedVersionProbeTests(unittest.TestCase):
             args = parse_dlux_update_args(
                 ["--runtime-root", tmp, "--backup", "skip"], action="rollback"
             )
-            done = unittest.mock.Mock(ok=True, critical=False, message="Rolled back.")
+            done = PackageUpdateResult(ok=True, message="Rolled back.")
             with (
                 unittest.mock.patch.object(dlux_package_cli, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
                 unittest.mock.patch.object(dlux_package_cli, "rollback_package_update",
                                            return_value=done) as rollback,
-                unittest.mock.patch.object(dlux_package_cli, "_publish"),
             ):
                 self.assertEqual(run_dlux_update(args, []), 0)
 
@@ -998,13 +998,12 @@ class RetryQuarantinedFlagTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             DluxRuntime(tmp).state_dir.mkdir(parents=True)
             args = parse_dlux_update_args(["--runtime-root", tmp, "--backup", "skip", *argv])
-            done = unittest.mock.Mock(ok=True, critical=False, message="DjangoLux 1.8.0 is active.")
+            done = PackageUpdateResult(ok=True, message="DjangoLux 1.8.0 is active.")
             with (
                 unittest.mock.patch.object(dlux_package_cli, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
                 unittest.mock.patch.object(dlux_package_cli, "apply_package_update",
                                            return_value=done) as apply,
-                unittest.mock.patch.object(dlux_package_cli, "_publish"),
                 unittest.mock.patch("sys.stdout"), unittest.mock.patch("sys.stderr"),
             ):
                 code = run_dlux_update(args, [])

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A Failed DjangoLux Update Says Why**: the message, the quarantine and DjangoLux's Updates card name the real reason in one line, such as `worker did not start: dlux.W201: …`. They said "did not become healthy", and with the resident pair "executor operation failed", whatever had happened. The terminal also prints the services' state and last log lines. A failed `up`, restart, recreate and post-start task start with the same line. `failure_hints.start_reason()` reads a system check's error behind a failed start-up step, not only a traceback.
+- **A DjangoLux Update Reports Every Step**: `deploy-status.json` follows a package update from the download to its end, going back included, with the request it belongs to and a log of the steps. The maintenance page shows them, and the Updates card of DjangoLux 1.20 does; the maintenance page showed the finished backup until the end. The whole failure goes into `state/package-update-result.json`, which no proxy route serves.
+- **The Maintenance Page's Bar Never Goes Back** during one update.
+
 ## v1.13.0
 
 - **Stable 1.13.0**: Promote the published and accepted 1.13.0b4, which carries 1.13.0b1 to b3: `dlux-key` and the guard on the way back into locked secrets, `signin-env`, stack schema 6 with downloads sent by the proxy (`send-files`), HTTPS in the stack's own Caddy (`https`), the check before every start (`pre-check`), `.composer-files` and `check --files`, a `composer-agent` that cannot read the secrets file, `django-security`, release notes for the Composer row, upgrades that leave `db`, `redis` and the proxy running, repairs compared before they write, and wrapper 9. Pairs with DjangoLux 1.19.0; on DjangoLux 1.18 the new checks stay silent. To update: `./start.sh update self`, then `./start.sh agent update`, then `./start.sh check --fix`.

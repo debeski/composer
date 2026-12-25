@@ -16,7 +16,8 @@ import sys
 from typing import Dict, Tuple
 
 from . import executor_protocol as proto
-from . import update_policy
+from . import package_report, update_policy
+from .failure_hints import start_reason
 from .service_selection import (
     PROTECTED_LIFECYCLE_SERVICES,
     PROTECTED_RESTART_SERVICES,
@@ -44,6 +45,8 @@ def _op_env(operation_id: str) -> dict:
     return env
 
 
+#: Where the resident block puts the shared deploy status when it does not say so itself.
+DEPLOY_STATUS_FILE = "/opt/dlux-runtime/state/deploy-status.json"
 #: The start of the operation lock's refusal (``check_lock``), forwarded to the panel.
 _LOCK_REFUSAL = "Another Composer operation is running for this project"
 
@@ -114,7 +117,7 @@ def _run_recreate(operation_id: str, service: str) -> Tuple[int, str]:
     ok, out, err = launcher.run_docker_compose(
         ["up", "-d", "--no-deps", "--force-recreate", service], timeout=600,
     )
-    return (0, "") if ok else (1, (err or out or f"Could not recreate {service}.").strip()[-1000:])
+    return (0, "") if ok else (1, (start_reason(f"{out}\n{err}") or f"Could not recreate {service}.")[:1000])
 
 
 def _run_restart(operation_id: str, service: str) -> Tuple[int, str]:
@@ -172,18 +175,28 @@ def _run_dlux_package_apply(operation_id: str, payload: Dict) -> Tuple[int, str]
     unhealthy) travels back to the agent unchanged — a caller that retries on
     failure must not retry that one.
     """
-    argv = [
-        sys.executable, "-m", "composer", "dlux", "update",
+    return _run_dlux_package(operation_id, [
+        "update",
         "--version", payload["version"],
         "--staged-wheel", payload["filename"],
         "--staged-sha256", payload["sha256"],
-    ]
-    return _run(argv, _op_env(operation_id))
+    ])
 
 
 def _run_dlux_package_rollback(operation_id: str) -> Tuple[int, str]:
-    argv = [sys.executable, "-m", "composer", "dlux", "rollback"]
-    return _run(argv, _op_env(operation_id))
+    return _run_dlux_package(operation_id, ["rollback"])
+
+
+def _run_dlux_package(operation_id: str, args) -> Tuple[int, str]:
+    """`composer dlux …`, reporting its steps on the runtime volume; a failure's detail is its one-line reason."""
+    env = _op_env(operation_id)
+    status_file = env.get("COMPOSER_STATUS_FILE") or DEPLOY_STATUS_FILE
+    exit_code, detail = _run(
+        [sys.executable, "-m", "composer", "dlux", *args, "--status-file", status_file], env)
+    if exit_code and not detail:
+        result = package_report.read_result(os.path.dirname(status_file), operation_id=operation_id)
+        detail = str(result.get("message") or "")
+    return exit_code, detail
 
 
 def _capture(argv) -> Tuple[bool, str, str]:
