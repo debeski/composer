@@ -70,7 +70,7 @@ class PairingMixin:
             return
         try:
             request = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (ValueError, RecursionError):
             return
         if not isinstance(request, dict) or request.get("schema_version") != 1:
             return

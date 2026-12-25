@@ -98,7 +98,7 @@ class PublishingMixin:
         try:
             raw = safe_files.read_bounded(path, MAX_SNAPSHOT_BYTES)
             snapshot = json.loads(raw.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return
         if not isinstance(snapshot, dict):
             return

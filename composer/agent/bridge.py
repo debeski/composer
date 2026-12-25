@@ -56,7 +56,7 @@ class BridgeMixin:
             try:
                 raw = safe_files.read_bounded(path)
                 value = json.loads(raw.decode("utf-8"))
-            except (OSError, UnicodeDecodeError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 continue
             if not isinstance(value, dict) or str(value.get("operation_id")) != operation_id:
                 continue

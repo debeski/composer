@@ -192,6 +192,18 @@ class PolicyReadingTests(unittest.TestCase):
         self._write({"schema_version": 1, "channel": "nightly"})
         self.assertEqual(dlux_channel.read_policy(self.state)[0], "stable")
 
+    def test_a_pipe_a_link_and_endless_brackets_read_as_stable_at_once(self):
+        policy = self.state / dlux_channel.POLICY_FILENAME
+        for plant in (lambda: os.mkfifo(policy), lambda: policy.symlink_to(self.state / "other"),
+                      lambda: policy.write_text("[" * 60000), lambda: policy.write_text("[" * 250000)):
+            with self.subTest(plant):
+                if policy.exists() or policy.is_symlink():
+                    policy.rename(self.state / f"earlier-{os.urandom(4).hex()}")
+                plant()
+                channel, error = dlux_channel.read_policy(self.state)
+                self.assertEqual(channel, "stable")
+                self.assertIn("policy", error)
+
     def test_a_request_is_pending_until_its_token_is_acknowledged(self):
         request = dlux_channel.request_channel(self.state, "beta")
         self.assertEqual(dlux_channel.describe(self.state)["pending"], "beta")
