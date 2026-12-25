@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "1.13.1b1",
-  "summary": "Composer 1.13.1b1, fixes for 1.13.0. A failed DjangoLux update names its real reason, and every step of an update shows while it runs. A server starts again after an update that failed late. The check finds an old proxy file that hands stored files to anyone.",
+  "version": "1.13.1",
+  "summary": "Composer 1.13.1, fixes for 1.13.0. A failed DjangoLux update names its real reason, and every step of an update shows while it runs. A server starts again after an update that failed late. The check finds an old proxy file that hands stored files to anyone.",
   "highlights": [
     "A failed DjangoLux update says why, in one line, on the Updates card and in the terminal. The services' last log lines come with it.",
     "The Updates card and the maintenance page follow a DjangoLux update step by step, and the bar never goes back.",
@@ -10,5 +10,5 @@
     "Where a pipeline writes the secrets file, check says to change a missing value in the pipeline's settings, not in the repository.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.1b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.1"
 }
