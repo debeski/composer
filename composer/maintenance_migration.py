@@ -24,6 +24,7 @@ from . import compose_edit, maintenance_page, safe_files
 from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
+    ensure_writable,
     preview_diff,
     read_stamp,
     restamp,
@@ -272,6 +273,7 @@ def migrate(
     }
     if not updates:
         return result
+    ensure_writable(project_root, updates)
     if not shutil.which("docker"):
         raise StackCleanupError("Docker is required to validate the migrated proxy configuration.")
 
@@ -290,8 +292,8 @@ def migrate(
     try:
         for path, text in proxy_updates.items():
             candidate = path.with_name(f".{path.name}.composer-maintenance.tmp")
-            candidate.write_text(text, encoding="utf-8", newline="\n")
             staged[path] = candidate
+            candidate.write_text(text, encoding="utf-8", newline="\n")
         _validate_proxy_candidates(command_runner, project_root, sources, environment, mounts, staged)
     finally:
         for candidate in staged.values():

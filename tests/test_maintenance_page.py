@@ -216,6 +216,29 @@ class MigrateTests(unittest.TestCase):
         self.assertNotIn(env, staged, "the secrets are never written to a proxy candidate")
         self.assertFalse((Path(outcome["backup_root"]) / "maintenance-migration" / ".secrets").exists())
 
+    def test_a_letter_that_is_not_utf8_stops_it_with_nothing_changed(self):
+        path = self.root / ".proxy" / "Caddyfile"
+        data = b"# caf\xe9\n" + path.read_bytes()
+        path.write_bytes(data)
+        with self.assertRaisesRegex(OSError, "Save it as UTF-8"):
+            self._migrate()
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual([entry.name for entry in (self.root / ".proxy").iterdir()], ["Caddyfile"])
+        self.assertFalse((self.root / ".xclude").exists())
+
+    def test_a_candidate_that_cannot_be_written_is_not_left_behind(self):
+        write = Path.write_text
+
+        def full(path, text, **options):
+            if path.name.endswith(".composer-maintenance.tmp"):
+                write(path, text[:20], **options)
+                raise OSError(28, "No space left on device")
+            return write(path, text, **options)
+
+        with patch.object(Path, "write_text", full), self.assertRaisesRegex(OSError, "No space left"):
+            self._migrate()
+        self.assertEqual([entry.name for entry in (self.root / ".proxy").iterdir()], ["Caddyfile"])
+
     def test_a_migrated_stack_is_left_alone(self):
         self._migrate()
         self.docker.calls.clear()
