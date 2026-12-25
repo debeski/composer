@@ -113,7 +113,7 @@ class AgentInstallerTests(unittest.TestCase):
             (root / "compose.yml").chmod(0o600)
             runner = Mock(side_effect=docker_ok)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = enable_agent(str(root), apply=True, command_runner=runner)
 
             updated = (root / "compose.yml").read_text(encoding="utf-8")
@@ -141,7 +141,7 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertEqual(validation.args[0][-5:], ["-f", "-", "config", "--format", "json"])
             self.assertEqual(validation.kwargs["input"], updated)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 repeated = enable_agent(str(root), apply=True, command_runner=runner)
             self.assertTrue(repeated["applied"])
             self.assertEqual(repeated["files"], [])
@@ -153,7 +153,7 @@ class AgentInstallerTests(unittest.TestCase):
             root = Path(temp_dir)
             create_project(root)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 enable_agent(str(root), apply=True, command_runner=Mock(side_effect=docker_ok))
 
             updated = (root / "compose.yml").read_text(encoding="utf-8")
@@ -207,7 +207,7 @@ class AgentInstallerTests(unittest.TestCase):
                 )
             )
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 with self.assertRaisesRegex(AgentInstallError, "no project files were changed"):
                     enable_agent(str(root), apply=True, command_runner=runner)
 
@@ -233,7 +233,7 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertEqual(dry_run["files"], ["compose.yml"])
             self.assertIn("No dependency manifest", dry_run["warnings"][0])
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = enable_agent(str(root), apply=True, command_runner=runner)
 
             self.assertTrue(result["applied"])
@@ -248,7 +248,7 @@ class AgentInstallerTests(unittest.TestCase):
             "backup_root": "",
             "warnings": [],
         }
-        with patch("composer.agent_installer.enable_agent", return_value=result), patch(
+        with patch("composer.agent_installer.migrations.enable_agent", return_value=result), patch(
             "builtins.print"
         ) as output:
             self.assertEqual(run_enable_agent(args), 0)
@@ -356,7 +356,7 @@ volumes:
             (root / "compose.dev.yml").write_text(DEV_OVERRIDE_LEGACY, encoding="utf-8")
             runner = Mock(side_effect=docker_ok)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = migrate_dlux_dev_override(str(root), apply=True, command_runner=runner)
 
             self.assertTrue(result["applied"])

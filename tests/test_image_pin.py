@@ -290,7 +290,7 @@ class PinBlockTests(unittest.TestCase):
         self.project = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
         (self.project / "compose.yml").write_text(BLOCK, encoding="utf-8")
-        which = patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
@@ -398,7 +398,7 @@ class CheckupPinTests(unittest.TestCase):
         return self.launcher._check_composer_channel()
 
     def _pin_block(self, pin):
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
             agent_installer.pin_composer_image(str(self.project), pin=pin, apply=True, command_runner=_compose_ok)
 
     def test_a_pair_still_running_the_old_image_warns(self):
@@ -457,7 +457,7 @@ class CheckupPinTests(unittest.TestCase):
 
     def test_fix_pins_the_block_to_the_lock_and_the_finding_clears(self):
         image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.pin_composer_image",
                    functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)):
             fixed = self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
@@ -494,7 +494,7 @@ class CheckupPinTests(unittest.TestCase):
     def test_a_channel_switch_pins_the_verified_release(self):
         resolution = image_pin.Resolution(pin=image_pin.Pin("1.11.0b2", DIGEST_A), current=None, changed=True)
         with patch("composer.image_pin.resolve", return_value=resolution) as resolve, \
-             patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.switch_composer_channel",
                    functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
             outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "beta")
@@ -535,7 +535,7 @@ class CheckupPinTests(unittest.TestCase):
         recreate = unittest.mock.Mock(return_value=(True, "", ""))
         resolution = image_pin.Resolution(pin=image_pin.Pin("1.11.0b2", DIGEST_A), current=None, changed=True)
         with patch("composer.image_pin.resolve", return_value=resolution), \
-             patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.switch_composer_channel",
                    functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)), \
              patch.object(self.launcher, "compose_config_json", side_effect=model), \
@@ -608,7 +608,7 @@ class RestoreResidentPinTests(unittest.TestCase):
         os.chdir(self.project)
         self.addCleanup(os.chdir, cwd)
         for target, value in (
-            ("composer.agent_installer.shutil.which", "/usr/bin/docker"),
+            ("composer.agent_installer.guarded_apply.shutil.which", "/usr/bin/docker"),
             ("composer.agent_installer.pin_composer_image",
              functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)),
         ):

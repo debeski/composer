@@ -1,0 +1,141 @@
+"""The org.dlux labels on the project's services: the migrator Composer runs after a start, and which services may be restarted from outside."""
+
+import re
+from typing import Dict
+
+from ..constants import DEFAULT_MIGRATOR_COMMAND, POST_START_LABEL
+from .compose_blocks import _block_bodies, _service_block_span, _service_names
+
+RESTART_LABELS = {
+    "web": "safe",
+    "worker": "safe",
+    "celery": "safe",
+    "smtp-relay": "safe",
+    "ocr": "safe",
+    "caddy": "safe",
+    "nginx": "safe",
+    "db": "protected",
+    "database": "protected",
+    "postgres": "protected",
+    "postgresql": "protected",
+    "redis": "protected",
+    "docker-socket-proxy": "protected",
+    "composer-agent": "protected",
+    "composer-executor": "protected",
+    "composer-updater": "protected",
+    "dlux-updater": "protected",
+}
+
+
+def _post_start_blocks(contents: str) -> Dict[str, tuple[str, str]]:
+    """Map service -> (raw post_start block, single command) for native hooks.
+
+    Services whose hook holds anything other than exactly one ``- command:``
+    entry are left out; those are not the generated shape and are not safe to
+    fold into a single label.
+    """
+    match = re.search(r"(?ms)^services:\s*\n(.*?)(?=^volumes:\s*$|^networks:\s*$|\Z)", contents)
+    if not match:
+        return {}
+    found: Dict[str, tuple[str, str]] = {}
+    for service, body in _block_bodies(match.group(1)).items():
+        # MULTILINE only: DOTALL here would let `.*` run past the end of the
+        # hook and swallow the rest of the service body.
+        block = re.search(r"(?m)^    post_start:[ \t]*\n(?:^(?:      .*)?\n)*", body)
+        if not block:
+            continue
+        entries = re.findall(r"(?m)^      -\s+command:\s+(.+?)\s*$", block.group(0))
+        if len(entries) != 1:
+            continue
+        found[service] = (block.group(0), entries[0])
+    return found
+
+
+def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
+    """Replace native Compose ``post_start`` hooks with the composer label.
+
+    Compose runs a native hook itself, on container start, without composer's
+    flags — while composer separately execs the same command after health with
+    them. Two migrators overlap, one clearing staticfiles under the other. The
+    label removes Compose as a runner and leaves composer the only one.
+    """
+    blocks = _post_start_blocks(contents)
+    if not blocks:
+        # Existing DLUX updater projects can have neither declaration: the
+        # updater was enabled before the label contract existed, and its
+        # surgical upgrade path never revisited the web service. This topology
+        # is specific enough to install the standard DLUX migrator safely.
+        if (
+            "  dlux-updater:\n" not in contents
+            or "  web:\n" not in contents
+            or POST_START_LABEL in contents
+        ):
+            return contents
+        body_match = re.search(
+            r"(?ms)^  web:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:[ \t]*$|^volumes:[ \t]*$|^networks:[ \t]*$|\Z)",
+            contents,
+        )
+        if not body_match:
+            return contents
+        body = body_match.group(0)
+        command = DEFAULT_MIGRATOR_COMMAND
+        updater_module = re.search(
+            r"\b(?:tools\.dlux_runtime_supervisor|dlux\.updater\.supervisor)\b",
+            contents,
+        )
+        if updater_module:
+            command = command.replace("dlux.updater.supervisor", updater_module.group(0))
+        label_line = f'      {POST_START_LABEL}: "{command}"\n'
+        if "    labels:\n" in body:
+            updated_body = body.replace("    labels:\n", "    labels:\n" + label_line, 1)
+        else:
+            updated_body = body.replace("  web:\n", "  web:\n    labels:\n" + label_line, 1)
+        return contents[: body_match.start()] + updated_body + contents[body_match.end() :]
+    updated = contents
+    for service, (block, command) in blocks.items():
+        if f"{POST_START_LABEL}:" in block:
+            continue
+        label_line = f'      {POST_START_LABEL}: "{command}"\n'
+        body_match = re.search(
+            rf"(?ms)^  {re.escape(service)}:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:[ \t]*$|\Z)", updated
+        )
+        if not body_match:
+            continue
+        body = body_match.group(0)
+        if POST_START_LABEL in body:
+            continue
+        stripped = body.replace(block, "", 1)
+        if "    labels:\n" in stripped:
+            stripped = stripped.replace("    labels:\n", "    labels:\n" + label_line, 1)
+        else:
+            stripped = stripped.replace(
+                f"  {service}:\n", f"  {service}:\n    labels:\n" + label_line, 1
+            )
+        updated = updated[: body_match.start()] + stripped + updated[body_match.end() :]
+    return updated
+
+
+def _ensure_restart_labels(contents: str, project_slug: str) -> str:
+    updated = contents
+    spans = []
+    for service in _service_names(contents):
+        if service not in RESTART_LABELS:
+            continue
+        span = _service_block_span(contents, service)
+        if span is not None:
+            spans.append((span[0], span[1], service))
+    for start, end, service in sorted(spans, reverse=True):
+        block = updated[start:end]
+        if "org.dlux.restart" in block:
+            continue
+        label_line = f'      org.dlux.restart: "{RESTART_LABELS[service]}"\n'
+        if "    labels:\n" in block:
+            rewritten = block.replace("    labels:\n", "    labels:\n" + label_line, 1)
+        else:
+            rewritten = block.replace(
+                f"  {service}:\n",
+                f"  {service}:\n    labels:\n{label_line}",
+                1,
+            )
+        updated = updated[:start] + rewritten + updated[end:]
+    return updated

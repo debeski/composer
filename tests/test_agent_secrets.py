@@ -19,7 +19,7 @@ class HiddenSecretsTests(unittest.TestCase):
         (self.root / "compose.yml").write_text(COMPOSE, encoding="utf-8")
 
     def diff(self):
-        with patch.object(installer, "_dlux_readiness_warning", return_value=("", False)):
+        with patch.object(installer.guarded_apply, "_dlux_readiness_warning", return_value=("", False)):
             return installer.enable_executor(str(self.root), include_diff=True)
 
     def test_the_agent_stops_seeing_the_folder_and_the_executor_keeps_it(self):

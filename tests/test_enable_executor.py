@@ -241,7 +241,7 @@ class EnableExecutorTests(unittest.TestCase):
                 root = Path(tmp)
                 text = "name: demo_project\nservices:\n  web:\n    image: demo:latest\n"
                 self._project(root, text)
-                with patch("composer.agent_installer.shutil.which", return_value="docker"), \
+                with patch("composer.agent_installer.dev_override.shutil.which", return_value="docker"), \
                         self.assertRaisesRegex(AgentInstallError, name + ".*nothing was written"):
                     _apply_stack_migration(
                         str(root), compose_file="", transform=lambda contents, _slug: contents.replace(old, new),

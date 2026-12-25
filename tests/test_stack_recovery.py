@@ -29,6 +29,11 @@ def _args(**over):
     return SimpleNamespace(**base)
 
 
+def _source_of(module):
+    """The text of a package: every module in it, not only its ``__init__``."""
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(Path(module.__file__).parent.glob("*.py")))
+
+
 def _model(**services):
     return {"name": "demo", "services": services}
 
@@ -669,7 +674,7 @@ class StartShHintTests(unittest.TestCase):
                 outcome = getattr(agent_installer, helper)(root)
                 if outcome["command"]:
                     self.assertTrue(outcome["command"].startswith("./start.sh"), (helper, outcome["command"]))
-        source = Path(agent_installer.__file__).read_text(encoding="utf-8")
+        source = _source_of(agent_installer)
         self.assertNotIn('redeploy_command="docker compose', source)
         self.assertNotIn('"docker compose up -d', source)
         self.assertNotIn('"docker compose -f compose.yml -f compose.dev.yml up -d"', source)
@@ -695,7 +700,7 @@ class DroppedServiceRemovalTests(unittest.TestCase):
         root = Path(holder.name)
         (root / "compose.yml").write_text(DEPLOYED, encoding="utf-8")
         self.root = root
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
             return migrate_dlux_init_containers(str(root), apply=True, command_runner=runner)
 
     def test_retiring_dlux_updater_removes_its_container_first(self):
