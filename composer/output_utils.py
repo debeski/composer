@@ -7,7 +7,8 @@ from typing import Dict, List, Optional
 from . import request_files
 from .agent_protocol import redact_text
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
-from .failure_hints import hook_output, public_text, start_reason
+from .failure_hints import hook_output, start_reason
+from .public_text import PublicLines
 from .session import plain_output
 
 #: Terminal control sequences: OSC (titles, links), CSI (colours, ``ESC[2K``
@@ -141,8 +142,9 @@ class OutputUtilsMixin:
         if not path:
             return
         lines = str(text).splitlines() or [""]
-        # The proxy serves this file to anyone while the app is down.
-        request_files.append_log(path, "".join(public_text(redact_text(line.rstrip())) + "\n" for line in lines))
+        # The proxy serves this file to anyone while the app is down. A streamed value can go on in the next call.
+        self._console_lines = getattr(self, "_console_lines", None) or PublicLines()
+        request_files.append_log(path, "".join(self._console_lines.line(redact_text(line.rstrip())) + "\n" for line in lines))
 
     def emit_progress(self, label: str, raw_line: str):
         message = self.extract_progress_message(raw_line)

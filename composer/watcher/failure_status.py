@@ -6,7 +6,7 @@ from typing import Optional
 
 from .. import request_files, safe_files
 from ..agent_protocol import redact_text
-from ..failure_hints import public_text
+from ..public_text import public_text
 from .trigger_files import _now_iso
 
 #: How far ahead of this clock a status file's mtime may be and still count as "written since".

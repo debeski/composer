@@ -23,7 +23,8 @@ from typing import List
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
-from .failure_hints import one_line, public_text
+from .failure_hints import one_line
+from .public_text import public_text
 from .version import read_composer_version
 
 RESULT_FILENAME = "package-update-result.json"

@@ -17,6 +17,7 @@ from composer import dlux_package_cli, executor_ops, failure_hints, package_repo
 from composer.dlux_package_update import PackageUpdateResult, apply_package_update, quarantine_message, rollback_package_update
 from composer.dlux_runtime import DluxRuntime
 from composer.launcher import DockerComposeLauncher
+from composer.public_text import public_text
 from composer.watcher import WatchRuntime
 from tests.test_deploy_safety import _deploy
 from tests.test_dlux_package_update import _FakeSource, _Ops
@@ -123,7 +124,28 @@ class ReasonTests(unittest.TestCase):
             ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
             (W201, W201),
         ):
-            self.assertEqual(failure_hints.public_text(line), public)
+            self.assertEqual(public_text(line), public)
+
+    def test_a_value_with_line_breaks_is_left_out_whole(self):
+        for said, public in (
+            ("UniqueViolation: x\nDETAIL:  Key (note)=(first\nsecond) line\nthird) already exists.\nnext",
+             "UniqueViolation: x\nDETAIL: […]\n[…]\n[…]\nnext"),
+            ('DataError: invalid input: "first\nsecond"\nnext', "DataError: invalid input: […]\n[…]\nnext"),
+            ('DataError: invalid input: "cut off…\nnext', "DataError: invalid input: […]\nnext"),
+            ("DETAIL:  Key (a)=(b) is duplicated.\nnext", "DETAIL: […]\nnext"),
+        ):
+            self.assertEqual(public_text(said), public)
+        lines = public_text('DataError: "open\n' + "x\n" * 80).splitlines()
+        self.assertEqual((lines.count("[…]"), lines[-1]), (50, "x"), "one that never ends does not empty the log")
+
+    def test_an_address_of_the_newer_kind_is_masked_and_a_time_is_not(self):
+        for said, public in (
+            ("connect to [fd00:ab::12]:5432 failed", "connect to [[address]]:5432 failed"),
+            ("no route to fe80::1%eth0", "no route to [address]%eth0"), ("at ::1.", "at [address]."),
+            ("2001:db8:0:1:2:3:4:5 refused", "[address] refused"), ("::ffff:10.0.0.7 refused", "::ffff:[address] refused"),
+            ("at 12:34:56 on a:b:c", "at 12:34:56 on a:b:c"), ("std::string and x :: y", "std::string and x :: y"),
+        ):
+            self.assertEqual(public_text(said), public)
 
     def test_the_card_gets_the_first_line(self):
         self.assertEqual(
@@ -235,6 +257,23 @@ class LauncherTests(unittest.TestCase):
             self.launcher.write_status("ready")
             self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["warnings"],
                              ["Not recorded: psycopg.OperationalError: no user […] at [address]"])
+
+    def test_an_image_from_a_registry_without_a_name_shows_no_address(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.status_file = f"{tmp}/status.json"
+            self.launcher.gate_images = ["10.1.2.3:5000/shop:1", "debeski/shop:latest"]
+            self.launcher.write_status("ready")
+            self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["target_images"],
+                             ["[address]:5000/shop:1", "debeski/shop:latest"])
+
+    def test_a_streamed_value_with_line_breaks_ends_with_its_phase(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.log_file = f"{tmp}/log.txt"
+            with patch("sys.stdout"):
+                for line in ("DETAIL:  Key (a)=(first", "Test Person", "third"):
+                    self.launcher.emit_status("Post-start", line)
+            self.launcher.write_status("failed")
+            self.assertEqual(Path(tmp, "log.txt").read_text(), "[Post-start] DETAIL: […]\n[…]\n[…]\n— failed —\n")
 
     def test_a_streamed_line_is_masked_in_the_console_log(self):
         with TemporaryDirectory() as tmp:

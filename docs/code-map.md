@@ -37,7 +37,7 @@ file says what it is for; this page says which file to open.
 | `downgrade_guard/`, `version_gate/` | Refusing an image older than the data, or one the stack files are too old for |
 | `secrets_manager`, `config`, `env_file` | The secrets file and the variables the Compose files need |
 | `health_monitor`, `post_start_hooks`, `failure_hints` | After `up`: waiting for health, the post-start command, naming the cause of a failure |
-| `rendering`, `progress`, `output_utils`, `status_writer`, `package_report` | The screen, the console log and the status file, with the steps and the result of a DjangoLux update |
+| `rendering`, `progress`, `output_utils`, `status_writer`, `public_text`, `package_report` | The screen, the console log and the status file, what either may say to anyone, with the steps and the result of a DjangoLux update |
 | `check_lock`, `session`, `subprocess_runner`, `constants` | One operation at a time, surviving a closed terminal, running commands, the words they share |
 
 ## `check` and `check --fix`
