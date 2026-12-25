@@ -157,6 +157,12 @@ class OpsResponderTests(unittest.TestCase):
             self.assertTrue(diff.startswith(repair["diff"]))
             self.assertEqual("Diff shortened" in repair["note"], repair["diff"] != diff)
 
+    def test_many_long_findings_are_shortened_until_djangolux_can_read_the_result(self):
+        findings = [{"level": "warn", "name": f"finding-{i}", "message": "é" * 2000, "fix": "do it " * 300} for i in range(200)]
+        shown = self._answer_with(findings=findings)["findings"]
+        self.assertEqual([entry["name"] for entry in shown], [entry["name"] for entry in findings])
+        self.assertTrue(all(entry["message"].endswith("…") for entry in shown))
+
     def test_a_result_that_fits_is_not_changed(self):
         logs = "line\n" * 100
         self.assertEqual(self._answer_with(logs=logs)["logs"], logs)

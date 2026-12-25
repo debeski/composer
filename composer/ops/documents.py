@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import request_files, safe_files
 from ..agent_protocol import redact_text
 from ..output_utils import strip_terminal_controls
-from ..result_size import shorten_diffs, shorten_logs
+from ..result_size import shorten_diffs, shorten_findings, shorten_logs
 
 REQUEST_FILENAME = "ops-request.json"
 ACK_FILENAME = f"{REQUEST_FILENAME}.ack"
@@ -34,13 +34,14 @@ def _atomic_json(path: Path, payload: dict) -> None:
 
 
 def _fit_result(payload: dict) -> dict:
-    """``payload`` with its longest diffs and oldest log lines given up until the written file can be read."""
+    """``payload`` with its longest diffs, oldest log lines and longest findings cut until the written file can be read."""
     def excess():
         return len(json.dumps(payload, sort_keys=True)) + 1 - MAX_RESULT_BYTES
 
     shorten_diffs(payload.get("repairs"), excess)
     if isinstance(payload.get("logs"), str):
         shorten_logs(payload, excess)
+    shorten_findings(payload.get("findings"), excess)
     return payload
 
 

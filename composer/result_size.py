@@ -1,4 +1,5 @@
-"""Shortening the result of an operation until its reader accepts it: the longest repair diffs and the oldest log lines give way.
+"""Shortening the result of an operation until its reader accepts it: the longest repair diffs, the oldest log lines
+and the ends of long findings give way.
 
 ``excess`` answers how many bytes the document holding them is over its limit now.
 """
@@ -32,6 +33,17 @@ def shorten_diffs(repairs, excess: Callable[[], int]) -> None:
         repair["diff"] = kept[: kept.rfind("\n") + 1]
         if not repair["diff"]:
             repairs.remove(repair)
+
+
+def shorten_findings(findings, excess: Callable[[], int]) -> None:
+    """The ends of the longest texts give way, all to the same length; every finding keeps its name and level."""
+    for length in (1000, 500, 250, 120, 60, 20):
+        if excess() <= 0:
+            return
+        for finding in findings or []:
+            for key in ("message", "fix"):
+                if len(finding.get(key) or "") > length:
+                    finding[key] = finding[key][:length].rstrip("…") + "…"
 
 
 def shorten_logs(result: dict, excess: Callable[[], int]) -> None:
