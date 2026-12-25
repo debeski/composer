@@ -817,7 +817,21 @@ class SteppingStoneTests(_Project):
 
     def test_the_newest_release_this_stack_takes_inline(self):
         self.assertEqual(self._find("1.15.1", below="1.16.5"), "1.15.5")
-        self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+        self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
+
+    def test_a_long_index_gets_as_many_reads_as_it_needs(self):
+        """Six were not enough from 64 releases on, and the operator was told that there is none."""
+        releases = {f"1.15.{number}": None if number <= 90 else 5 for number in range(1, 201)}
+        for newest_inline in (1, 2, 63, 90, 127, 199):
+            with self.subTest(newest_inline=newest_inline), patch.dict(RELEASES, clear=True):
+                RELEASES.update({version: None if index < newest_inline else 5 for index, version in enumerate(releases)})
+                self.probed = []
+                self.assertEqual(self._find("1.15.0"), f"1.15.{newest_inline}")
+                self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
+
+    def test_reads_that_ran_out_are_not_told_as_none(self):
+        with self._index(), self.assertRaises(release_source.ReleaseSourceError):
+            dlux_upgrade_path.stone_search.stepping_stone("1.15.1", limit=1)
 
     def test_a_yanked_release_is_never_the_stone(self):
         found = self._find("1.15.1", below="1.16.5", yanked=["1.15.5"])
@@ -905,7 +919,7 @@ class SteppingStoneTests(_Project):
             found = dlux_upgrade_path.find_stone((1, 11, 0), baked="1.11.0")
         self.assertIsNone(found.stone)
         self.assertEqual((found.held, found.baked), ("1.15.0b1", "1.11.0"))
-        self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+        self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
         advice = dlux_upgrade_path.media_way_out(running=(1, 11, 0), stamp=None, **found._asdict())
         self.assertNotIn("dlux update --version", advice)
         self.assertIn("bakes DjangoLux 1.11.0", advice)

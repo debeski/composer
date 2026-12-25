@@ -23,8 +23,8 @@ so a binary search finds the newest release the stack's schema allows.
 
 from .advice import media_way_out, update_way_out
 from .schema_steps import parse_refusal
-from .stone_search import find_stone, MAX_PROBES, Stone
+from .stone_search import find_stone, SPARE_PROBES, Stone
 
 __all__ = [
-    "find_stone", "MAX_PROBES", "media_way_out", "parse_refusal", "Stone", "update_way_out",
+    "find_stone", "media_way_out", "parse_refusal", "SPARE_PROBES", "Stone", "update_way_out",
 ]

@@ -12,7 +12,8 @@ from .. import dlux_channel, dlux_release_source as release_source
 from ..dlux_package_update import image_floor_problem, manifest_floor
 from ..versions import try_parse
 
-MAX_PROBES = 6
+# Beyond the binary search's own probes: for walking down past releases that are not installed inline.
+SPARE_PROBES = 4
 
 
 class _Prober:
@@ -73,7 +74,7 @@ def stepping_stone(
     baked: str = "",
     report: Optional[dict] = None,
     opener=urllib.request.urlopen,
-    limit: int = MAX_PROBES,
+    limit: Optional[int] = None,
     memory=None,
 ) -> Optional[str]:
     """The newest release above ``running`` this stack takes inline, or None.
@@ -87,8 +88,8 @@ def stepping_stone(
     release is never named.
     ``report``, when given, receives ``held`` (the image floors that held
     releases back) and ``floor`` (the stone's own image floor). Raises
-    ``release_source.ReleaseSourceError`` when the index cannot be read, and
-    returns None when the probe budget runs out first.
+    ``release_source.ReleaseSourceError`` when the index cannot be read, or when
+    ``limit`` releases (by default as many as the index needs) did not decide it.
     """
     report = {} if report is None else report
     report.setdefault("held", [])
@@ -122,7 +123,7 @@ def stepping_stone(
     candidates = [candidate for _parsed, candidate in pool]
     if not candidates:
         return None
-    probe = _Prober(opener, limit, memory)
+    probe = _Prober(opener, limit or len(candidates).bit_length() + SPARE_PROBES, memory)
     try:
         # Floors only rise with the version: find the newest release whose floor
         # this stack meets, then walk down past any the manifest refuses inline.
@@ -143,8 +144,8 @@ def stepping_stone(
                 report["floor"] = _floor_text(manifest_floor(manifest))
                 return candidates[index].version
         return None
-    except LookupError:
-        return None
+    except LookupError as exc:
+        raise release_source.ReleaseSourceError(f"{probe.limit} releases read without an answer") from exc
     finally:
         probe.close()
 
