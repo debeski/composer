@@ -433,7 +433,7 @@ class CeleryRemovalTests(_Project):
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"services": {s: {} for s in services}}), stderr="")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
             outcome = wm.retire_celery(str(self.root), ["compose.yml"], command_runner=runner)
         self.assertTrue(outcome["applied"])
         self.assertEqual(outcome["files"], ["compose.dev.yml", "compose.yml"])

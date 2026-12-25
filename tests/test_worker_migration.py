@@ -262,7 +262,7 @@ class MigrateTests(unittest.TestCase):
 
     def test_it_validates_writes_and_archives(self):
         compose = _FakeCompose()
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
             outcome = wm.migrate(str(self.root), ["compose.yml"], command_runner=compose)
 
         self.assertTrue(outcome["applied"])
@@ -274,15 +274,15 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob(".*.tmp")), [], "staged candidates must be removed")
 
     def test_a_failed_validation_changes_nothing(self):
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
-            with self.assertRaises(wm.StackCleanupError):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
+            with self.assertRaises(wm.service_entries.StackCleanupError):
                 wm.migrate(str(self.root), ["compose.yml"], command_runner=_FakeCompose(returncode=1))
 
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), self.original)
         self.assertFalse((self.root / ".xclude").exists())
 
     def test_it_needs_docker_to_validate(self):
-        with patch("composer.worker_migration.shutil.which", return_value=None):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value=None):
             with self.assertRaises(wm.WorkerMigrationError):
                 wm.migrate(str(self.root), ["compose.yml"], command_runner=_FakeCompose())
 
@@ -294,7 +294,7 @@ class MigrateTests(unittest.TestCase):
             result.stdout = json.dumps(model)
             return result
 
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
             with self.assertRaises(wm.WorkerMigrationError):
                 wm.migrate(str(self.root), ["compose.yml"], command_runner=keeps_pre_start)
 
@@ -315,7 +315,7 @@ class SecretsRestampTests(unittest.TestCase):
         self.env.chmod(0o600)
 
     def _migrate(self):
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
             return wm.migrate(str(self.root), ["compose.yml"], command_runner=_FakeCompose())
 
     def _assert_no_secrets(self, value):
@@ -550,8 +550,8 @@ class CheckFixTests(unittest.TestCase):
             patch.object(launcher, "_dlux_runtime_version", return_value=init[0]),
             patch.object(launcher, "run_command", side_effect=answer),
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.worker_migration.subprocess.run", compose),
-            patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"),
+            patch("composer.worker_migration.celery_removal.subprocess.run", compose),
+            patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
             patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),

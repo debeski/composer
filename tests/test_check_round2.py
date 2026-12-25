@@ -619,8 +619,8 @@ class CeleryRemovalRestampTests(_Project):
             model = {"services": {"web": {}, "worker": {"command": ["python", "manage.py", "dlux_worker"]}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(model), stderr="")
 
-        with _in(self.root), patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.worker_migration.subprocess.run", side_effect=runner):
+        with _in(self.root), patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.worker_migration.celery_removal.subprocess.run", side_effect=runner):
             entries = self.launcher._finish_schema_after_celery()
         self.assertEqual([entry["level"] for entry in entries], [OK])
         self.assertIn("compose.dev.yml", entries[0]["message"])
