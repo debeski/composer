@@ -186,9 +186,9 @@ class StackTests(unittest.TestCase):
         def runner(args, **_kwargs):
             return SimpleNamespace(returncode=0, stdout='{"services": {"web": {}, "caddy": {}}}', stderr="")
 
-        with patch("composer.media_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.media_migration._active_proxy_mounts", return_value={}), \
-                patch("composer.media_migration._running_services", return_value={"caddy"}):
+        with patch("composer.media_migration.proxy_update.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.media_migration.proxy_update._active_proxy_mounts", return_value={}), \
+                patch("composer.media_migration.proxy_update._running_services", return_value={"caddy"}):
             return send_files.migrate(str(self.root), ["compose.yml"], command_runner=runner)
 
     def test_the_whole_step(self):

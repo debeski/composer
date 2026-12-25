@@ -83,7 +83,7 @@ class OpenRouteTests(unittest.TestCase):
     def test_the_private_route_asks_the_app_and_no_other_service(self):
         text = LEGACY_CADDY + "b.example.com {\n\treverse_proxy tool:9000\n}\n"
         self.assertIn("forward_auth web:8000 {", media_migration.migrate_caddyfile(text))
-        with self.assertRaises(media_migration.StackCleanupError):
+        with self.assertRaises(media_migration.access_rules.StackCleanupError):
             media_migration.migrate_caddyfile(text.replace("web:8000", "app:8000"))
 
 
@@ -148,7 +148,7 @@ class EncodingTests(_Folder):
     def test_no_repair_writes_such_a_file(self):
         self.write(".proxy/Caddyfile", self.LETTER + LEGACY_CADDY, latin=True)
         before = (self.root / ".proxy/Caddyfile").read_bytes()
-        with patch("composer.media_migration.shutil.which", return_value="/usr/bin/docker"), \
+        with patch("composer.media_migration.proxy_update.shutil.which", return_value="/usr/bin/docker"), \
                 self.assertRaises(safe_files.NotUtf8Error) as caught:
             media_migration.migrate(".", ["compose.yml"], command_runner=None)
         self.assertIn("line 1", str(caught.exception))

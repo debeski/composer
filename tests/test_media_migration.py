@@ -95,7 +95,7 @@ class TransformTests(unittest.TestCase):
         self.assertIn("proxy_set_header X-Forwarded-Uri $request_uri;", text)
 
     def test_an_nginx_template_without_forwarded_proto_is_left_for_a_human(self):
-        with self.assertRaises(media.StackCleanupError):
+        with self.assertRaises(media.access_rules.StackCleanupError):
             media.migrate_nginx("server {" + LEGACY_NGINX.split("server {")[1])
 
 
@@ -132,12 +132,12 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("test-secret-value-9f3c", preview["diff"] + preview["note"])
 
         staged = {}
-        with patch("composer.media_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.media_migration._compose_model", return_value={"services": {}}), \
-                patch("composer.media_migration._active_proxy_mounts", return_value={}), \
-                patch("composer.media_migration._validate_proxy_candidates",
+        with patch("composer.media_migration.proxy_update.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.media_migration.proxy_update._compose_model", return_value={"services": {}}), \
+                patch("composer.media_migration.proxy_update._active_proxy_mounts", return_value={}), \
+                patch("composer.media_migration.proxy_update._validate_proxy_candidates",
                       side_effect=lambda *args: staged.update(args[-1])), \
-                patch("composer.media_migration._running_services", return_value=set()):
+                patch("composer.media_migration.proxy_update._running_services", return_value=set()):
             outcome = media.migrate(str(self.root), ["compose.yml"])
 
         self.assertEqual(env.read_bytes(), data.replace(b"schema 3", b"schema 4", 1))
@@ -207,7 +207,7 @@ class CheckTests(unittest.TestCase):
 
     def test_only_the_maintenance_csp_missing_is_a_warning(self):
         hardened = media.harden(SCHEMA_4_CADDY, "caddy")
-        self.write(hardened.replace(f'\t\t\theader Content-Security-Policy "{media.MAINTENANCE_CSP}"\n', "", 1))
+        self.write(hardened.replace(f'\t\t\theader Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"\n', "", 1))
         result = DockerComposeLauncher()._check_media_privacy()
         self.assertEqual(result["level"], WARN)
         self.assertIn("maintenance page", result["message"])
@@ -417,7 +417,7 @@ class ServingHeaderTests(unittest.TestCase):
         self.assertLess(snippet, hardened.index("{$CADDY_SITE_ADDRESS::80} {"))
         self.assertGreater(snippet, hardened.index("trusted_proxies"))
         self.assertEqual(hardened.count(f"import {media.CADDY_SNIPPET}\n"), 2)
-        self.assertEqual(hardened.count(f'header Content-Security-Policy "{media.MAINTENANCE_CSP}"'), 2)
+        self.assertEqual(hardened.count(f'header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"'), 2)
         self.assertIn(f'\t\t\t\theader Cache-Control "private, no-cache"\n\t\t\t\timport {media.CADDY_SNIPPET}\n'
                       "\t\t\t\tfile_server\n", hardened)
 
@@ -430,8 +430,8 @@ class ServingHeaderTests(unittest.TestCase):
             hardened,
         )
         self.assertEqual(hardened.count('add_header X-Content-Type-Options "nosniff";'), 5)
-        self.assertIn(f'add_header Content-Security-Policy "{media.MAINTENANCE_CSP}" always;', hardened)
-        self.assertIn(f'add_header Content-Security-Policy "{media.MAINTENANCE_CSP}";', hardened)
+        self.assertIn(f'add_header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}" always;', hardened)
+        self.assertIn(f'add_header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}";', hardened)
         self.assertNotIn("dlux_media_csp", hardened.split("location ^~ /media/dlux_backups/ {", 1)[1].split("}", 1)[0])
 
     def test_a_legacy_proxy_is_migrated_straight_to_the_hardened_blocks(self):
@@ -448,12 +448,12 @@ class ServingHeaderTests(unittest.TestCase):
         )
         self.assertNotEqual(custom, SCHEMA_4_CADDY)
         self.assertIn(media.MEDIA_CSP_HEADER, media.serving_gaps(custom, "caddy"))
-        with self.assertRaises(media.StackCleanupError):
+        with self.assertRaises(media.access_rules.StackCleanupError):
             media.harden(custom, "caddy")
 
     def test_a_maintenance_gap_alone_is_reported_on_its_own(self):
         hardened = media.harden(SCHEMA_4_CADDY, "caddy")
-        without = hardened.replace(f'\t\t\theader Content-Security-Policy "{media.MAINTENANCE_CSP}"\n', "", 1)
+        without = hardened.replace(f'\t\t\theader Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"\n', "", 1)
         self.assertEqual(media.serving_gaps(without, "caddy"), [media.MAINTENANCE_GAP])
 
 
