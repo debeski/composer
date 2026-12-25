@@ -207,7 +207,7 @@ class ComposerAgent:
             return
         try:
             request = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (ValueError, RecursionError):
             return
         if not isinstance(request, dict) or request.get("schema_version") != 1:
             return
@@ -366,7 +366,7 @@ class ComposerAgent:
             try:
                 raw = safe_files.read_bounded(path)
                 value = json.loads(raw.decode("utf-8"))
-            except (OSError, UnicodeDecodeError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 continue
             if not isinstance(value, dict) or str(value.get("operation_id")) != operation_id:
                 continue
@@ -389,7 +389,7 @@ class ComposerAgent:
         try:
             raw = safe_files.read_bounded(path, MAX_SNAPSHOT_BYTES)
             snapshot = json.loads(raw.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return
         if not isinstance(snapshot, dict):
             return
