@@ -15,7 +15,7 @@ command that lacks it, and leaves an explicit value alone.
 
 ``check`` reads the resolved ``redis`` command (``classify``); ``check --fix``
 rewrites it in the Compose file that sets it (``--appendonly no``, ``--save 60 1``
-unless the command already has a ``--save``, and ``KEEP_WRITING``, every other flag kept), validated
+unless the command already has a ``--save`` with a value, and ``KEEP_WRITING``, every other flag kept), validated
 and archived, and the lifecycle step recreates ``redis``. A Redis already
 crash-looping on a damaged file has its append-only files moved aside, on its own
 volume, by a one-off container with no network (``move_aside_argv``).

@@ -77,8 +77,23 @@ def _keep_writing(tokens: Sequence[str]) -> List[str]:
     return tokens[:end] + list(KEEP_WRITING) + tokens[end:]
 
 
+def _without_save(tokens: Sequence[str]) -> List[str]:
+    """``tokens`` without any ``--save`` and its values."""
+    result: List[str] = []
+    dropping = False
+    for token in tokens:
+        dropping = token == "--save" or (dropping and not token.startswith("--"))
+        if not dropping:
+            result.append(token)
+    return result
+
+
 def rdb_tokens(tokens: Sequence[str]) -> List[str]:
     """``tokens`` with the append-only file off and a snapshot every minute, every other flag kept."""
+    saves = _option(tokens, "--save")
+    if classify(tokens) == AOF and saves is not None and not saves.strip():
+        # Snapshots off beside the append-only file: without that file nothing would be kept.
+        tokens = _without_save(tokens)
     result: List[str] = []
     skip = 0
     has_save = "--save" in tokens

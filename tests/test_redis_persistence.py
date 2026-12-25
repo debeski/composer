@@ -94,6 +94,20 @@ class ClassifyTests(unittest.TestCase):
         )
 
 
+    def test_rdb_tokens_never_leave_redis_without_any_persistence(self):
+        from composer.redis_persistence import rdb_tokens
+
+        snapshots = ["--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no"]
+        self.assertEqual(rdb_tokens(["redis-server", "--appendonly", "yes", "--save", "", "--maxclients", "50"]),
+                         ["redis-server", *snapshots, "--maxclients", "50"])
+        self.assertEqual(rdb_tokens(["redis-server", "--save", "", "--appendonly", "yes"]), ["redis-server", *snapshots])
+        chosen = ["redis-server", "--appendonly", "no", "--save", ""]
+        self.assertEqual(rdb_tokens(chosen), chosen)
+        self.assertEqual(rdb_tokens(["redis-server", "--save", "", "--save", "900", "1", "--appendonly", "yes"]),
+                         ["redis-server", "--save", "", "--save", "900", "1", "--stop-writes-on-bgsave-error", "no",
+                          "--appendonly", "no"])
+
+
 class RewriteTests(unittest.TestCase):
     def _plan(self, text):
         from composer.redis_persistence import plan

@@ -901,7 +901,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **`--fix`:** rewrites the `redis` command in the Compose file that sets it, in that
   file's own style (flow list, block list or string; one written over several lines
   comes back on one): `--appendonly no`, then
-  `--save 60 1` unless the command already has a `--save`, then
+  `--save 60 1` unless the command already has a `--save` (`--save ""`, which turns
+  snapshots off, is replaced: Redis would keep nothing), then
   `--stop-writes-on-bgsave-error no` unless it says otherwise, `--appendfsync` dropped and
   every other flag kept, so the previous scaffold's line becomes
   `["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
