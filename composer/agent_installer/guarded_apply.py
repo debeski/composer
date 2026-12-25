@@ -10,6 +10,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from .. import safe_files
 from ..safe_files import read_stack_text
+from ..stack_schema import ensure_writable
 from .agent_secrets import _with_agent_secrets_hidden
 from .compose_blocks import _service_names, AgentInstallError
 from .dlux_version import _dlux_readiness_warning
@@ -162,6 +163,8 @@ def _apply_stack_migration(
     if warning and blocking and not allow_unverified_dlux:
         raise AgentInstallError(f"{warning} Upgrade DjangoLux first or pass --allow-unverified-dlux.")
     safe_files.ensure_utf8([compose_path])
+    if changed:
+        ensure_writable(project_root, [compose_path])
     if not shutil.which("docker"):
         raise AgentInstallError("Docker is required to validate the generated Compose configuration.")
     probe = command_runner(

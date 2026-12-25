@@ -193,7 +193,7 @@ def run_enable_agent(args) -> int:
             allow_unverified_dlux=args.allow_unverified_dlux,
             include_diff=not args.json and not args.apply,
         )
-    except AgentInstallError as exc:
+    except (AgentInstallError, OSError) as exc:
         if args.json:
             print(json.dumps({"error": str(exc)}, sort_keys=True))
         else:
@@ -227,7 +227,7 @@ def run_enable_executor(args) -> int:
             allow_unverified_dlux=args.allow_unverified_dlux,
             include_diff=not args.json and not args.apply,
         )
-    except AgentInstallError as exc:
+    except (AgentInstallError, OSError) as exc:
         if args.json:
             print(json.dumps({"error": str(exc)}, sort_keys=True))
         else:

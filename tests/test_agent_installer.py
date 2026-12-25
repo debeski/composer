@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,8 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests.compose_model import docker_ok
-from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent
-from composer.cli import parse_enable_agent_args
+from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent, run_enable_executor
+from composer.cli import parse_enable_agent_args, parse_enable_executor_args
 
 
 COMPOSE = """name: demo_project
@@ -213,6 +214,34 @@ class AgentInstallerTests(unittest.TestCase):
 
             self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
             self.assertFalse((root / ".xclude").exists())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes read-only files")
+    def test_a_read_only_file_stops_apply_before_a_container_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            create_project(root)
+            (root / "compose.yml").chmod(0o444)
+            runner = Mock(side_effect=docker_ok)
+
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
+                with self.assertRaisesRegex(PermissionError, "compose.yml"):
+                    enable_agent(str(root), apply=True, command_runner=runner)
+
+            self.assertEqual([call.args[0] for call in runner.call_args_list if "rm" in call.args[0]], [])
+            self.assertFalse((root / ".xclude").exists())
+
+    def test_a_file_that_cannot_be_written_is_a_message_and_exit_2(self):
+        for run, parse, name in (
+            (run_enable_agent, parse_enable_agent_args, "enable_agent"),
+            (run_enable_executor, parse_enable_executor_args, "enable_executor"),
+        ):
+            with self.subTest(command=name), patch(
+                f"composer.agent_installer.migrations.{name}", side_effect=PermissionError("compose.yml is read-only")
+            ), patch("builtins.print") as output:
+                self.assertEqual(run(parse(["--apply"])), 2)
+                self.assertIn("compose.yml is read-only", output.call_args.args[0])
+                self.assertEqual(run(parse(["--apply", "--json"])), 2)
+                self.assertEqual(json.loads(output.call_args.args[0]), {"error": "compose.yml is read-only"})
 
     def test_apply_refuses_an_old_or_unverified_dlux_bridge(self):
         with tempfile.TemporaryDirectory() as temp_dir:

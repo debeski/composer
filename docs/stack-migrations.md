@@ -281,7 +281,8 @@ to it.
 Both commands use the same guardrails:
 
 - the default is a dry run that prints the exact Compose diff;
-- apply accepts only a recognized DLUX-generated block, validates the candidate with
+- apply accepts only a recognized DLUX-generated block, stops with exit code 2 when it
+  may not write the file, validates the candidate with
   `docker compose config` before writing, stops and removes the containers of the
   services it drops (`composer-updater`, `docker-socket-proxy`) while the file still
   names them, preserves the original under
