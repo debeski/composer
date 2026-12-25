@@ -7,6 +7,22 @@ from ..failure_hints import likely_cause, next_steps, uninformative
 from ..service_selection import scoped_service_list
 
 
+# A service is as well as its worst container: with replicas, `ps` lists several.
+_WORST_FIRST = (SERVICE_FAILED, SERVICE_NOT_SEEN, SERVICE_STARTING, SERVICE_HEALTHY)
+
+
+def _container_state(state: str, health: str, exit_code: str) -> str:
+    if state == "running":
+        if not health or health == "healthy":
+            return SERVICE_HEALTHY
+        return SERVICE_STARTING if health == "starting" else SERVICE_FAILED
+    if state in {"created", "restarting", "starting"}:
+        return SERVICE_STARTING
+    if state in {"exited", "dead"} or (exit_code and exit_code != "0"):
+        return SERVICE_FAILED
+    return SERVICE_NOT_SEEN
+
+
 class ServiceStateMixin:
     """Reads service state and explains a failed one."""
 
@@ -115,6 +131,7 @@ class ServiceStateMixin:
             return False
 
         seen = set()
+        states: Dict[str, str] = {}
         excluded = set(getattr(self, "exclude_services", []) or [])
         self.service_container_ids = {}
         self.restarting_services = []
@@ -134,22 +151,12 @@ class ServiceStateMixin:
                 if state == "restarting" and name in self.services:
                     self.restarting_services.append(name)
 
-                if state == "running":
-                    if not health or health == "healthy":
-                        self.service_state[name] = SERVICE_HEALTHY
-                    elif health == "starting":
-                        self.service_state[name] = SERVICE_STARTING
-                    else:
-                        self.service_state[name] = SERVICE_FAILED
-                elif state in {"created", "restarting", "starting"}:
-                    self.service_state[name] = SERVICE_STARTING
-                elif state in {"exited", "dead"} or (exit_code and exit_code != "0"):
-                    self.service_state[name] = SERVICE_FAILED
-                else:
-                    self.service_state[name] = SERVICE_NOT_SEEN
+                found = _container_state(state, health, exit_code)
+                states[name] = min(states.get(name, found), found, key=_WORST_FIRST.index)
             except Exception:
                 continue
 
+        self.service_state.update(states)
         for s in self.services:
             if s not in seen:
                 self.service_state[s] = SERVICE_NOT_SEEN

@@ -432,7 +432,7 @@ descriptor.
 ### Health check
 
 After `up`, every monitored service must reach healthy (running, and `healthy` when
-it has a healthcheck) and its newest container must have been up for the settle
+it has a healthcheck; with replicas, each of its containers) and its newest container must have been up for the settle
 window, 10 s by default. `COMPOSER_HEALTH_SETTLE_SECONDS` sets it in seconds, `0`
 turns it off: in the shell for one run (`COMPOSER_HEALTH_SETTLE_SECONDS=0 ./start.sh`,
 which both wrappers pass to Composer), or in the secrets file for every run.

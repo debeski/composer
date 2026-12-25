@@ -20,6 +20,13 @@ def _stack_launcher(runtime):
     return launcher
 
 
+def _row_rank(row: dict) -> tuple:
+    """Of a service's containers the table shows the worst one that runs; a stopped one only when none does."""
+    states, healths = ("restarting", "running", "paused"), ("unhealthy", "starting")
+    return (states.index(row["state"]) if row["state"] in states else len(states),
+            healths.index(row["health"]) if row["health"] in healths else len(healths))
+
+
 def _parse_ps(text: str) -> dict:
     """`docker compose ps --format json`: one object per line, or one array."""
     rows = []
@@ -38,11 +45,12 @@ def _parse_ps(text: str) -> dict:
     states = {}
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("Service"):
-            states[row["Service"]] = {
+            found = {
                 "state": str(row.get("State") or ""),
                 "health": str(row.get("Health") or ""),
                 "status": str(row.get("Status") or "")[:120],
             }
+            states[row["Service"]] = min(states.get(row["Service"], found), found, key=_row_rank)
     return states
 
 

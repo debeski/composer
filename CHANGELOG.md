@@ -30,6 +30,7 @@
 - **A Channel Switch Beside A Deploy**: `check --beta` and `check --stable` take the project's operation lock, as `--fix` and deploys do. A switch during a deploy, or the other way round, is refused and names what is running; a plain `check` runs beside anything.
 - **`secrets` No Longer Goes In Circles**: after the `setfacl` it advises, `check` asked for `chmod 600`, which took the executor's access away again. It reads the access list now, gives a command that keeps the executor in, and a repair that rewrites the secrets file keeps the users the list names.
 - **Warnings A Run Kept To Itself**: `pull`, `restart` and a failed deploy print their warnings at the end, as a successful one does, and every warning is in the console log. The note about a killed run says what this run does about it; `stop` leaves it out.
+- **A Service With Replicas**: one unhealthy container fails the deploy and shows in the Services table, whichever it is. Only the last one listed counted.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2

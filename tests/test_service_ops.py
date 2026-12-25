@@ -182,6 +182,17 @@ class ServiceOpsTests(unittest.TestCase):
         self.assertEqual(_parse_ps(array)["web"]["state"], "running")
         self.assertEqual(_parse_ps(PS)["db"]["health"], "healthy")
 
+    def test_of_several_containers_the_worst_one_that_runs_is_shown(self):
+        def shown(*rows):
+            text = "\n".join(json.dumps({"Service": "web", "State": state, "Health": health}) for state, health in rows)
+            return _parse_ps(text)["web"]["state"], _parse_ps(text)["web"]["health"]
+
+        self.assertEqual(shown(("running", "unhealthy"), ("running", "healthy")), ("running", "unhealthy"))
+        self.assertEqual(shown(("running", "healthy"), ("restarting", ""), ("running", "healthy")), ("restarting", ""))
+        # A stopped one beside a running one would take the stop button away.
+        self.assertEqual(shown(("exited", ""), ("running", "healthy")), ("running", "healthy"))
+        self.assertEqual(shown(("exited", "")), ("exited", ""))
+
 
 class ExecutorLifecycleTests(unittest.TestCase):
     def test_protocol_rejects_missing_or_injected_service_names(self):
