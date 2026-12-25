@@ -259,7 +259,7 @@ class PreCheckMixin:
             pending = self.safe_repairs()
             if pending:
                 self.warn_operator(
-                    f"The repository owns the stack files and lacks {stack_files.describe(pending)}. "
+                    f"The repository owns the stack files and lacks {stack_files.describe(pending, repository=True)}. "
                     f"{stack_files.IN_THE_REPOSITORY}"
                 )
         stops, warnings = self.certain_failures()
@@ -313,7 +313,7 @@ class PreCheckMixin:
             stops, warnings = self.certain_failures()
         repository = stack_files.in_repository(".")
         if pending and repository:
-            print(f"⚠ The repository lacks {stack_files.describe(pending)}. {stack_files.IN_THE_REPOSITORY}")
+            print(f"⚠ The repository lacks {stack_files.describe(pending, repository=True)}. {stack_files.IN_THE_REPOSITORY}")
         elif pending and mode != ON:
             print(f"⚠ Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
                   "'./start.sh check --fix' does it.")

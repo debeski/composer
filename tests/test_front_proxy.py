@@ -20,6 +20,7 @@ from unittest.mock import patch
 import yaml
 
 from composer import front_proxy as fp
+from composer import stack_files
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
 
@@ -390,6 +391,18 @@ class CheckTests(unittest.TestCase):
         launcher.active_compose_files = ["compose.yml"]
         with patch.object(launcher, "build_compose_env", return_value=dict(environ or {})):
             return launcher._check_front_proxy()
+
+    def test_where_a_pipeline_owns_the_files_the_value_goes_into_its_settings(self):
+        Path(stack_files.FILENAME).write_text("repository\n", encoding="utf-8")
+        lines = self._check("")
+        stack_files.redirect([lines])
+        self.assertEqual(lines["fix"], stack_files.IN_THE_REPOSITORY)
+        self._managed()
+        for value in ("", "DLUX_FRONT_PROXY='10.0.0.5'\n", "DLUX_FRONT_PROXY=10.0.0.5,10.0.0.6\n"):
+            with self.subTest(value):
+                result = self._check(value)
+                self.assertIn(stack_files.SETTINGS, result["fix"])
+                self.assertNotIn("./start.sh", result["fix"])
 
     def _managed(self):
         for path, text in fp._plan(self.root.resolve(), ["compose.yml"])[1].items():

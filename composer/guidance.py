@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import env_file
+from . import env_file, stack_files
 from .confirmation import assume_yes_from_env
 from .stack_schema import secrets_file, write_updates
 
@@ -473,6 +473,8 @@ def next_step(entry: Mapping[str, Any], *, ran: bool, manual: str = "") -> str:
     command = next_command(entry)
     own = str(entry.get("manual") or "")
     manual = own or manual or ""
+    if own and str(entry.get("fix") or "").startswith(stack_files.NOT_HERE):
+        return own
     if manual and (command == "./start.sh check" or (own and command in own)):
         return manual
     if not ran or command != _REPAIR:

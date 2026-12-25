@@ -6,6 +6,7 @@
 - **`.nginx/default.conf.template` Is A Stack File**: the check of the proxy file, the pgAdmin route cleanup and the repair of files owned by root cover it, as they did `.nginx/nginx.conf`. A left-over one that nothing mounts no longer stops the repairs.
 - **`image-floor` Without A Known Layout**: a `worker` service on a DjangoLux older than 1.16.0 is named whatever proxy file the stack has.
 - **By-hand Proxy Steps With `.composer-files = repository`**: `check` keeps a step that is done by hand in a proxy file, and says that the repository's copy needs the same change.
+- **A Missing Value Is Never "Change It In The Repository"**: with `.composer-files` = `repository`, `dlux-key` told the reader to commit what `check --fix` changes when only the value of `DLUX_KEY` was empty. The finding, the closing list and the Operations preview now say to add the key to the settings the pipeline writes to the server, keep a copy outside it, and deploy. Lines missing from the Compose file are still a change in the repository, and both are named when both are missing. The same correction covers wrong or missing values in `https`, `signin-env` (Apple's key file too), `front-proxy`, `update-policy`, `admin-pass`, `postgres-password`, `secret-quotes` and `registry-login`. With `server`, nothing changes.
 
 ## v1.13.0
 

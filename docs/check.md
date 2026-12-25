@@ -679,7 +679,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   file: the server owns them.
 - **OK** it says `repository` or `server` (any case). **WARN** it says something else or
   cannot be read: until it is corrected no stack file is changed here; or, with `--fix`, the repairs left for the repository.
-- **`--fix`:** with `repository`, every repair that writes a stack file is held and named.
+- **`--fix`:** with `repository`, every repair that writes a stack file is held and named. Advice about
+  a value names the pipeline's settings instead of the secrets file.
   Details: [who owns the stack files](stack-migrations.md#who-owns-the-stack-files).
 
 #### `fetch-metadata`
@@ -797,6 +798,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   the same key and only the quotes around it are new, the message says to remove them.
 - **Fix:** after a FAIL, put the key this stack had back in the secrets file and run
   `./start.sh`. A new key does not open them, so Composer creates none.
+- **Where the repository owns the stack files:** a missing value is added to the settings the
+  pipeline writes to the server, with a copy kept outside the server, and never committed;
+  only the lines that pass it to the services are a change in the repository. When both are
+  missing, the finding names both. `--fix` asks for no key and writes none there.
 - **`--fix`:** adds `DLUX_KEY: ${DLUX_KEY:-}` beside `DJANGO_SECRET_KEY` in the services
   that lack it (where their `environment:` is one entry per line; otherwise the WARN names
   the line to add by hand), archives the original under `.xclude/composer-check/<UTC>/dlux-key/` and

@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer import edge, front_proxy
+from composer import edge, front_proxy, stack_files
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
 
@@ -174,6 +174,16 @@ class StackTests(unittest.TestCase):
                 patch.object(launcher, "_maintenance_compose_files", return_value=["compose.yml"]), \
                 patch.object(launcher, "build_compose_env", return_value=environment):
             return launcher._check_https(), launcher._check_front_proxy()
+
+    def test_where_a_pipeline_owns_the_files_a_wrong_value_is_corrected_in_its_settings(self):
+        wrong = {**ON, "CADDY_HTTPS": "maybe"}
+        self.assertIn("check --fix", self.finding(wrong)[0]["fix"])
+        (self.root / stack_files.FILENAME).write_text("repository\n", encoding="utf-8")
+        value, lines = self.finding(wrong)[0], self.finding(ON)[0]
+        stack_files.redirect([value, lines])
+        self.assertIn(f"Correct CADDY_HTTPS in {stack_files.SETTINGS}", value["fix"])
+        self.assertNotIn("check --fix", value["fix"])
+        self.assertEqual(lines["fix"], stack_files.IN_THE_REPOSITORY)
 
     def test_switching_https_on(self):
         self.assertEqual(self.finding(ON)[0]["level"], WARN)

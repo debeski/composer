@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer import dlux_key_env, signin_env
+from composer import dlux_key_env, signin_env, stack_files
 from composer import worker_migration as wm
 from composer.checkup import OK, WARN
 from composer.launcher import DockerComposeLauncher
@@ -143,6 +143,26 @@ class StackTests(_Project):
         (self.root / ".secrets/signin-apple.p8").rename(self.root / "moved.p8")
         (self.root / ".secrets/signin-apple.p8").mkdir()
         self.assertIn("no such file", self.check_with(APPLE)["message"])
+
+    def test_where_a_pipeline_owns_the_files_a_value_or_key_file_is_never_for_the_repository(self):
+        self.write(stack_files.FILENAME, "repository\n")
+
+        def advice(values):
+            result = self.check_with(values)
+            stack_files.redirect([result])
+            return result
+
+        self.assertEqual(advice(GOOGLE)["fix"], stack_files.IN_THE_REPOSITORY)
+        old = advice({"DLUX_SIGNIN_GOOGLE_CLIENT_SECRET": "made-up"})
+        self.passed = set(APPLE)
+        for result in (old, advice(APPLE), advice({signin_env.KEY_FILE: "/app/key.p8"})):
+            with self.subTest(result["message"]):
+                self.assertIn(stack_files.SETTINGS, result["fix"])
+                self.assertIn(stack_files.SETTINGS, result["manual"])
+                self.assertIn("Never commit", result["fix"])
+                self.assertNotIn("check --fix", result["fix"])
+        self.write(".secrets/signin-apple.p8", "key")
+        self.assertEqual(advice(APPLE)["fix"], stack_files.IN_THE_REPOSITORY)
 
     def test_the_repair_archives_the_original_and_copies_no_value(self):
         self.write(".secrets/signin-apple.p8", "key")

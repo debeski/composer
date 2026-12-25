@@ -234,7 +234,12 @@ def _dry_run_repairs(launcher, args, results=None):
     from . import stack_files
 
     if stack_files.in_repository("."):
-        repairs = [stack_files.for_the_repository(repair) for repair in repairs]
+        repairs = [
+            stack_files.for_the_repository(
+                repair, stack_files.set_dlux_key()["fix"]
+                if repair["name"] == "dlux-key" and repair["files"] and not launcher._dlux_key_value() else "")
+            for repair in repairs
+        ]
     repairs.extend(_stack_owner_repair(launcher))
     repairs.extend(_lifecycle_repairs(launcher, args, results))
     return repairs, compose_digest(launcher)
