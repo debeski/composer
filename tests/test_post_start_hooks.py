@@ -297,6 +297,35 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         label = next(line for line in _transform_post_start_to_label(quoted, "demo").splitlines() if "org.dlux.post-start" in line)
         self.assertEqual(shlex.split(yaml.safe_load(label)["org.dlux.post-start"]), ["echo", 'it\'s "so"'])
 
+    def test_a_hook_with_more_than_a_plain_command_keeps_it(self):
+        """A label holds no user or environment, and nothing but one line is read."""
+        for written in ("command: python x\n        user: root",
+                        'command: ["sh", "-c", "id"]\n        environment:\n          STEP: collect',
+                        "command:\n          - sh\n          - -c\n          - id", "command: >-\n          python x",
+                        "command: python x\n          --flag", "user: root\n        command: python x", "command: &same python x"):
+            with self.subTest(written):
+                hook = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", written)
+                self.assertNotEqual(hook, LEGACY_COMPOSE)
+                self.assertEqual(_transform_post_start_to_label(hook, "demo"), hook)
+                updater = hook.replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+                self.assertEqual(_transform_post_start_to_label(updater, "demo"), updater, "no second runner")
+
+    def test_a_quoted_command_becomes_the_same_words(self):
+        for written, words in (('"python x --name \\"a b\\""', ["python", "x", "--name", "a b"]),
+                               ("'python x ''a b'' y'", ["python", "x", "a b", "y"]),
+                               ('sh -c "echo $$HOME"  # why', ["sh", "-c", "echo $$HOME"])):
+            with self.subTest(written):
+                updated = _transform_post_start_to_label(
+                    LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {written}"), "demo")
+                label = next(line for line in updated.splitlines() if "org.dlux.post-start" in line)
+                self.assertEqual(shlex.split(yaml.safe_load(label)["org.dlux.post-start"]), words)
+
+    def test_the_escape_of_a_dollar_sign_in_a_label_is_undone(self):
+        from composer.launcher import DockerComposeLauncher
+
+        config = {"services": {"web": {"labels": {"org.dlux.post-start": "sh -c 'echo $${X:-none}'"}}}}
+        self.assertEqual(DockerComposeLauncher().parse_post_start_labels(config), [("web", "sh -c 'echo ${X:-none}'")])
+
     def test_a_list_that_cannot_be_read_here_keeps_its_hook(self):
         for command in ("[python, manage.py]", '["python",  # why'):
             with self.subTest(command):

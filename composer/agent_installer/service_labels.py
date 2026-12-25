@@ -46,8 +46,10 @@ def _post_start_blocks(contents: str) -> Dict[str, tuple[str, str]]:
         block = re.search(r"(?m)^    post_start:[ \t]*\n(?:^(?:      .*)?\n)*", body)
         if not block:
             continue
-        entries = re.findall(r"(?m)^      -\s+command:\s+(.+?)\s*$", block.group(0))
-        command = _label_command(entries[0]) if len(entries) == 1 else None
+        lines = [line for line in block.group(0).splitlines()[1:] if line.strip() and not line.strip().startswith("#")]
+        # One line is one hook with a command and nothing else: a label cannot hold its user or environment.
+        entry = re.fullmatch(r"      -[ \t]+command:[ \t]+(\S.*?)[ \t]*", lines[0]) if len(lines) == 1 else None
+        command = _label_command(entry.group(1)) if entry else None
         if command is None:
             continue
         found[service] = (block.group(0), command)
@@ -55,16 +57,26 @@ def _post_start_blocks(contents: str) -> Dict[str, tuple[str, str]]:
 
 
 def _label_command(written: str) -> Optional[str]:
-    """A hook's command as the text of a double-quoted label. None for a list that is not read here."""
-    if not written.startswith("["):
-        return written
+    """A hook's command as the text of a double-quoted label, or None when it is written in a way not read here."""
     try:
-        words = json.loads(written)
+        if written.startswith("["):
+            words = json.loads(written)
+            if not words or not all(isinstance(word, str) for word in words):
+                return None
+            command = shlex.join(words)
+        elif written.startswith('"'):
+            command = json.loads(written)
+        elif written.startswith("'"):
+            if not re.fullmatch(r"'(?:[^']|'')*'", written):
+                return None
+            command = written[1:-1].replace("''", "'")
+        elif written[0] in "|>&*!#{%@`":
+            return None
+        else:
+            command = re.split(r"[ \t]#", written)[0].rstrip()
     except ValueError:
         return None
-    if not words or not all(isinstance(word, str) for word in words):
-        return None
-    return shlex.join(words).replace("\\", "\\\\").replace('"', '\\"')
+    return command.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _label_line(block: str, name: str, value: str) -> str:
@@ -91,8 +103,6 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
             "  dlux-updater:\n" not in contents
             or "  web:\n" not in contents
             or POST_START_LABEL in contents
-            # A hook written as a list that is not read here still runs: a label beside it would be a second runner.
-            or re.search(r"(?m)^    post_start:[ \t]*\n(?:[ \t]*#.*\n)*      -\s+command:\s+\[", contents)
         ):
             return contents
         body_match = re.search(
@@ -102,6 +112,9 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
         if not body_match:
             return contents
         body = body_match.group(0)
+        if re.search(r"(?m)^    post_start:", body):
+            # A hook that is not read here still runs: a label beside it would be a second runner.
+            return contents
         command = DEFAULT_MIGRATOR_COMMAND
         updater_module = re.search(
             r"\b(?:tools\.dlux_runtime_supervisor|dlux\.updater\.supervisor)\b",

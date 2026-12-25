@@ -79,13 +79,14 @@ class PostStartHooksMixin:
                 continue
             command = labels.get(POST_START_LABEL)
             if isinstance(command, str) and command.strip():
-                commands.append((name, command.strip()))
+                # `config` keeps Compose's escape of a dollar sign.
+                commands.append((name, command.strip().replace("$$", "$")))
         return commands
 
     def parse_legacy_post_start_blocks(self, config=None) -> List[Tuple[str, str]]:
         """Scrape native ``post_start:`` blocks out of the raw compose files.
 
-        A command written as a list is taken from ``config``, at the hook's place
+        A command written as anything but plain text is taken from ``config``, at the hook's place
         among the service's hooks. When the two do not hold the same number of
         hooks (an override that replaces them), that one is left to Compose.
         """
@@ -137,7 +138,7 @@ class PostStartHooksMixin:
                     m_cmd = re.search(r"-\s+command:\s+(.+)$", line)
                     if m_cmd:
                         cmd = m_cmd.group(1).strip()
-                        if not cmd.startswith("["):
+                        if cmd[0] not in "[|>&*!'\"":
                             found.append((current_service, cmd, None))
                         elif in_hooks and is_item:
                             found.append((current_service, cmd, in_file[current_service][-1]))
@@ -153,7 +154,10 @@ class PostStartHooksMixin:
                 resolved = (services.get(service) or {}).get("post_start") or []
                 if len(resolved) != len(hooks[service]):
                     continue
-                argv = resolved[hooks[service].index(hook)]["command"]
+                resolved_hook = resolved[hooks[service].index(hook)]
+                if any(value for key, value in resolved_hook.items() if key != "command"):
+                    continue  # its user or environment: only Compose can run it so
+                argv = resolved_hook["command"]
                 # `config` keeps Compose's escape of a dollar sign.
                 cmd = shlex.join(item.replace("$$", "$") for item in argv)
             # An override file repeating the block would otherwise
