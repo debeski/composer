@@ -77,10 +77,12 @@ class ReasonTests(unittest.TestCase):
                          "web did not start: its post_start step ended with exit code 7")
 
     def test_a_step_without_an_error_names_how_it_ended(self):
-        self.assertEqual(
-            failure_hints.start_reason('service "worker" pre_start[1] exited with code 137:   Applying dlux.0042_index...'),
-            "worker did not start: its pre_start step was killed (exit code 137), usually for running out of memory, "
-            "after: Applying dlux.0042_index...")
+        for code in (137, 247):  # 247: killed under DjangoLux's supervisor, which returns -9.
+            self.assertEqual(
+                failure_hints.start_reason(f'service "worker" pre_start[1] exited with code {code}:   Applying dlux.0042_index...'),
+                f"worker did not start: its pre_start step was killed (exit code {code}), usually for running out of memory, "
+                "after: Applying dlux.0042_index...")
+        self.assertIn("exit 247", failure_hints.likely_cause("web", "", "247"))
         self.assertEqual(failure_hints.start_reason('service "worker" pre_start[0] exited with code 1: db is not ready'),
                          "worker did not start: its pre_start step ended with exit code 1, after: db is not ready")
 
@@ -105,7 +107,7 @@ class ReasonTests(unittest.TestCase):
             ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
             (W201, W201),
         ):
-            self.assertEqual(failure_hints.public_line(line), public)
+            self.assertEqual(failure_hints.public_text(line), public)
 
     def test_the_card_gets_the_first_line(self):
         self.assertEqual(
@@ -181,7 +183,7 @@ class LauncherTests(unittest.TestCase):
             {"Service": "celery", "State": "exited", "ExitCode": 1}, {"Service": "web", "State": "running", "Health": "unhealthy"}], "")
         for service, reason in (
             ("web", "ImportError: cannot import name 'old_helper' from 'dlux.utils'"), ("killed", "it ran out of memory."),
-            ("arch", "its image was built for another CPU architecture than this host."), ("quiet", "listening"),
+            ("arch", "its image was built for another CPU architecture than this host."), ("quiet", "its log ends with: listening"),
             ("check", W201.split("start: ")[1]),
         ):
             self.assertEqual(self.launcher.service_failure([service]), f" {service}: {reason}")
@@ -191,6 +193,24 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(failure_hints.failure_reason(detail),
                          "Services did not stay healthy: web restarted once during the health check: it is crash-looping. "
                          "web: ImportError: cannot import name 'old_helper' from 'dlux.utils'")
+
+    def test_an_old_crash_never_hides_the_failed_services_log(self):
+        self.launcher.get_compose_ps_entries = lambda include_all=False: (True, [
+            *({"Service": name, "State": "exited", "ExitCode": 1} for name in ("a", "b", "c")),
+            {"Service": "web", "State": "running", "Health": "unhealthy"}], "")
+        self.launcher.run_docker_compose = lambda args, timeout=None: (True, f"log of {args[-1]}", "")
+        self.assertIn("log of web", self.launcher.collect_service_diagnostics(log_services=["web"]))
+        self.assertIn("log of a", self.launcher.collect_service_diagnostics())
+
+    def test_an_image_updates_public_files_are_masked_too(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.status_file, self.launcher.log_file = f"{tmp}/status.json", f"{tmp}/log.txt"
+            self.launcher.write_status("failed", error='django.db.utils.DataError: invalid input: "Test Person 0912345678"\n' + "x\n" * 3000)
+            for name in ("status.json", "log.txt"):
+                text = Path(tmp, name).read_text()
+                self.assertIn("DataError", text)
+                self.assertNotIn("Test Person", text)
+                self.assertLess(len(text), 7000)
 
     def test_any_other_failure_keeps_the_summary(self):
         detail = self.launcher.start_failure("Container x Starting\nError response from daemon: port is already allocated", "")
@@ -475,6 +495,10 @@ class TwoContainersTests(_Volume):
 
         self.assertEqual(run("print('✖ Cannot do it.'); raise SystemExit(1)"), (1, "Cannot do it."))
         self.assertEqual(run("print('✖ ERROR:'); print('  port is taken'); raise SystemExit(2)"), (2, "port is taken"))
+        self.assertEqual(run(f"print('✖ ERROR:'); print('  Failed to restart containers'); print(); print({W201!r}); raise SystemExit(1)"),
+                         (1, W201))
+        self.assertEqual(run("print('docker: Error response from daemon: no space left.'); raise SystemExit(125)"),
+                         (125, "docker: Error response from daemon: no space left."))
         self.assertEqual(run("raise ValueError('odd')"), (1, "ValueError: odd"))
         self.assertEqual(run("raise SystemExit(4)"), (4, "The Composer process ended with exit code 4."))
         self.assertEqual(run("import os; os.kill(os.getpid(), 9)"), (-9, "The Composer process was ended by signal 9."))

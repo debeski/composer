@@ -3,7 +3,7 @@
 Two files on the runtime volume, both replaced whole at every step:
 
 - ``state/deploy-status.json``: the step, the versions and, at a failure, one line
-  on why (``failure_hints.public_line``). The proxy serves it to anyone, so the
+  on why (``failure_hints.public_text``). The proxy serves it to anyone, so the
   maintenance page and an open Updates card can follow while ``web`` is down.
 - ``state/package-update-result.json``: the outcome with the whole failure (the
   services' state and their last log lines). No proxy serves it; DjangoLux's worker
@@ -23,7 +23,7 @@ from typing import List
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
-from .failure_hints import public_line
+from .failure_hints import public_text
 from .version import read_composer_version
 
 RESULT_FILENAME = "package-update-result.json"
@@ -128,8 +128,8 @@ class PackageReport:
         payload = {"log": self.lines, **payload}
         if public:
             payload = {
-                **payload, "log": [public_line(line) for line in payload["log"]],
-                **{key: public_line(payload[key]) for key in ("message", "error") if payload.get(key)},
+                **payload, "log": [public_text(line) for line in payload["log"]],
+                **{key: public_text(payload[key]) for key in ("message", "error") if payload.get(key)},
             }
         try:
             safe_files.atomic_write_json(path, {

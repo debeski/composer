@@ -11,6 +11,7 @@ sent the digest it must hash to (see composer/dlux_package_stage.py).
 """
 
 import os
+import re
 import subprocess
 import sys
 from collections import deque
@@ -47,6 +48,9 @@ def _op_env(operation_id: str) -> dict:
     return env
 
 
+#: What stands above the reason on Composer's error screen, and Docker's own refusal.
+_HEADING = re.compile(r"^Failed to (restart|start) containers$")
+_DOCKER_SAID = re.compile(r"^(docker: |Error response from daemon: )")
 #: Where the resident block puts the shared deploy status when it does not say so itself.
 DEPLOY_STATUS_FILE = "/opt/dlux-runtime/state/deploy-status.json"
 #: The start of the operation lock's refusal (``check_lock``), forwarded to the panel.
@@ -89,9 +93,15 @@ def _said(output: str, code: int, env) -> str:
     if marked:
         said = lines[marked[-1]].lstrip("✖ ")
         if said in {"", "ERROR:"}:
-            said = next((line for line in lines[marked[-1] + 1:] if line), "")
+            below = [line for line in lines[marked[-1] + 1:] if line]
+            if len(below) > 1 and _HEADING.match(below[0]):
+                below = below[1:]
+            said = (below or [""])[0]
         if said:
             return failure_reason(said)
+    refused = [line for line in lines if _DOCKER_SAID.match(line)]
+    if refused:
+        return failure_reason(refused[-1])
     if code < 0:
         return f"The Composer process was ended by signal {-code}."
     return failure_reason(error_line(output)) or f"The Composer process ended with exit code {code}."
