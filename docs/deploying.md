@@ -272,9 +272,10 @@ then reads wrongly. The guard is always on; it does not need the opt-in
   DjangoLux release manifest. The release being left is the newest DjangoLux the
   records and containers name for this database, or the oldest readable release that
   knows every migration the target does not, whichever is newer. It must be readable
-  (a release on the runtime volume, or a local image this deployment ran: the
-  records' images and the app containers' images), and it and every readable
-  release between the target and it must declare `rollback_compatible: true`. Then
+  (a release on the runtime volume, a failed one in `failed/` included, or a local
+  image this deployment ran: the records' images and the app containers' images),
+  and it and every readable release between the target and it must declare
+  `rollback_compatible: true`. Then
   the deploy goes ahead with a warning: migrations are never reversed, so the
   database keeps the newer release's migrations and a backup taken before that
   release no longer matches it. To restore that backup later, update back to its
