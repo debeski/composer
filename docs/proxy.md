@@ -37,6 +37,42 @@ private file; the finding and the refusal both name the way to 1.15.3 on this st
 (product photos, for example) in DjangoLux's `DLUX_PUBLIC_MEDIA`, or move them
 under `media/public/`.
 
+### A proxy file in `.nginx/`
+
+DjangoLux before 1.4.9 generated the nginx file as `.nginx/nginx.conf` or
+`.nginx/default.conf.template`. `stored-files` judges the one the active Compose files
+mount, with the files they `include:` or `extends:`. Without such a mount the folder is
+left over and nothing reads it, except in two cases, where every file in it is judged: a
+mount of nginx's configuration cannot be read there (a variable without a default, a
+missing file), or an
+nginx service or image shows no configuration while nothing is mounted from `.proxy/`. A
+proxy image that copies the file in is not seen unless its service or image is named
+nginx. If nothing uses the folder any more, move it out of the project: that ends the
+finding. The finding is a **FAIL** while the file serves `/media/` to everyone, and `check --fix`
+does not rewrite it:
+
+1. Close the folder now. In `location /media/`, put `return 404;` in place of
+   `alias /app/media/;` and run `./start.sh restart nginx`. Nobody can open a stored
+   file then, logos included, and the finding becomes a WARN.
+2. Put DjangoLux on 1.15.3 or later
+   ([the way out of an old stack](stack-migrations.md#the-way-out-of-an-old-stack)).
+3. Take the `caddy` service and the `.proxy/` folder of a fresh
+   `python -m dlux startproject` in place of the `nginx` service and `.nginx/`, and
+   carry over your own routes. In `compose.yml`:
+   - give `caddy` the networks the `nginx` service had;
+   - add `caddy_data:` and `caddy_config:` to the top-level `volumes:`, and
+     `dlux_runtime:` where it is missing;
+   - name `caddy` in place of `nginx` wherever a service depends on it.
+
+   In `compose.dev.yml`, which only `./start.sh -d` reads, rename the `nginx` entry to
+   `caddy`.
+4. Run `./start.sh check --fix`: it removes the old nginx container, which still holds
+   the port. Then run `./start.sh`. From then on `check --fix` maintains the file.
+
+Until step 3 is done the stack stays below schema 4: `dlux update` refuses a release
+that needs schema 5, and names this file as the reason. The same goes for a `.proxy/`
+file with its own `/media/` rules.
+
 ### How stored files are served
 
 **Security.** Who may fetch a file is half of it; the other half is how it is
