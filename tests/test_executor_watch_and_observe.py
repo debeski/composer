@@ -88,7 +88,7 @@ class ExecutorWatchLoopTests(unittest.TestCase):
 
             # The update child is Docker work; stub it so the loop is testable.
             with patch(
-                "composer.watcher.subprocess.run",
+                "composer.watcher.availability.subprocess.run",
                 return_value=SimpleNamespace(returncode=0),
             ) as child:
                 t = threading.Thread(target=_run_watch_loop, args=(watch, lease, stop), daemon=True)

@@ -237,7 +237,7 @@ class ReplayTests(StateDirTestCase):
 
     def test_image_trigger_tokens_a_b_a_run_a_once(self):
         runtime = self.runtime()
-        with patch("composer.watcher.subprocess.run", return_value=SimpleNamespace(returncode=0)) as child, _quiet():
+        with patch("composer.watcher.availability.subprocess.run", return_value=SimpleNamespace(returncode=0)) as child, _quiet():
             for token in ("A", "B", "A"):
                 self.write(self.trigger.name, {"token": token})
                 request = runtime.pending_request()

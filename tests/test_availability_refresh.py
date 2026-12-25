@@ -48,9 +48,9 @@ class StaleAvailabilityTests(unittest.TestCase):
 
             # Scheduled check: an update is genuinely available.
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:new", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:old"),
-                patch("composer.watcher.remote_image_labels", return_value={}),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old"),
+                patch("composer.watcher.availability.remote_image_labels", return_value={}),
             ):
                 watch.maybe_check_availability()
             self.assertTrue(_read(watch.availability_file)["available"])
@@ -60,8 +60,8 @@ class StaleAvailabilityTests(unittest.TestCase):
             # next scheduled check is still an hour out.
             watch.next_local_probe = 0.0
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:new", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:new"),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:new"),
             ):
                 watch.maybe_check_availability()
 
@@ -76,8 +76,8 @@ class StaleAvailabilityTests(unittest.TestCase):
             root = Path(tmp)
             watch = WatchRuntime(_watch_args(root))
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:same", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:same"),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:same", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:same"),
             ):
                 watch.maybe_check_availability()
                 first = _read(watch.availability_file)["checked_at"]
@@ -92,7 +92,7 @@ class StaleAvailabilityTests(unittest.TestCase):
             watch = WatchRuntime(_watch_args(Path(tmp)))
             watch.local_digests[IMAGE] = "sha256:old"
             watch.next_local_probe = 0.0
-            with patch("composer.watcher._local_repo_digest", return_value=None):
+            with patch("composer.watcher.availability._local_repo_digest", return_value=None):
                 self.assertFalse(watch.local_image_changed())
 
     def test_probe_is_rate_limited_between_scheduled_checks(self):
@@ -102,7 +102,7 @@ class StaleAvailabilityTests(unittest.TestCase):
             self.assertEqual(watch.local_probe_interval, LOCAL_DIGEST_PROBE_SECONDS)
 
             with patch(
-                "composer.watcher._local_repo_digest", return_value="sha256:new"
+                "composer.watcher.availability._local_repo_digest", return_value="sha256:new"
             ) as probe:
                 watch.next_local_probe = 0.0
                 self.assertTrue(watch.local_image_changed())
@@ -118,14 +118,14 @@ class StaleAvailabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             watch = WatchRuntime(_watch_args(Path(tmp)))
             watch.next_local_probe = 0.0
-            with patch("composer.watcher._local_repo_digest") as probe:
+            with patch("composer.watcher.availability._local_repo_digest") as probe:
                 self.assertFalse(watch.local_image_changed())
             probe.assert_not_called()
 
     def test_disabled_availability_never_probes(self):
         with tempfile.TemporaryDirectory() as tmp:
             watch = WatchRuntime(_watch_args(Path(tmp), availability_file=None))
-            with patch("composer.watcher._local_repo_digest") as probe:
+            with patch("composer.watcher.availability._local_repo_digest") as probe:
                 watch.maybe_check_availability(force=True)
             probe.assert_not_called()
 

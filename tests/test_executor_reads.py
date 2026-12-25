@@ -253,23 +253,23 @@ class AgentReadsTests(unittest.TestCase):
 
     def test_the_digest_probe_asks_the_executor_not_docker(self):
         digest = "sha256:" + "b" * 64
-        with patch("composer.watcher.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
+        with patch("composer.watcher.availability.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
                 patch("composer.executor_client.read",
                       return_value={"state": "succeeded", "repo_digests": [f"acme/app@{digest}"]}) as read:
-            self.assertEqual(watcher._local_repo_digest("acme/app:latest"), digest)
+            self.assertEqual(watcher.availability._local_repo_digest("acme/app:latest"), digest)
         read.assert_called_once_with("image_digests", {"image": "acme/app:latest"})
 
     def test_an_unanswered_digest_probe_is_unknown_not_a_change(self):
-        with patch("composer.watcher.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
+        with patch("composer.watcher.availability.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
                 patch("composer.executor_client.read", side_effect=ValueError("busy")):
-            self.assertIsNone(watcher._local_repo_digest("acme/app:latest"))
+            self.assertIsNone(watcher.availability._local_repo_digest("acme/app:latest"))
 
     def test_the_executor_itself_reads_docker_directly(self):
         with patch.dict(os.environ, {"COMPOSER_IN_EXECUTOR": "1"}), \
                 patch("composer.executor_client.read", side_effect=AssertionError("asked itself")), \
-                patch("composer.watcher.subprocess.run",
+                patch("composer.watcher.availability.subprocess.run",
                       return_value=SimpleNamespace(returncode=0, stdout='["acme/app@sha256:' + "c" * 64 + '"]')):
-            self.assertEqual(watcher._local_repo_digest("acme/app:latest"), "sha256:" + "c" * 64)
+            self.assertEqual(watcher.availability._local_repo_digest("acme/app:latest"), "sha256:" + "c" * 64)
 
     def test_an_executor_without_the_read_says_to_update_the_pair(self):
         rejected = proto.build_result(str(uuid.uuid4()), "rejected", exit_code=2,
