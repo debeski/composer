@@ -104,11 +104,14 @@ class AgentRelayTests(unittest.TestCase):
                     requests.mkdir(parents=True, exist_ok=True)
                     oid = str(uuid.uuid4())
                     created = datetime.now(timezone.utc)
-                    (requests / f"{oid}.json").write_text(json.dumps({
+                    # Renamed into place, as DjangoLux does: the agent is already reading this folder.
+                    arriving = requests / f".{oid}.tmp"
+                    arriving.write_text(json.dumps({
                         "schema_version": 1, "operation_id": oid, "op": PAGE["name"], "params": {},
                         "sealed": None, "created_at": created.isoformat(),
                         "expires_at": (created + timedelta(seconds=30)).isoformat(),
                     }))
+                    arriving.rename(requests / f"{oid}.json")
                     result = root / "relay" / "results" / f"{oid}.json"
                     deadline = time.monotonic() + 10
                     while not result.exists() and time.monotonic() < deadline:
