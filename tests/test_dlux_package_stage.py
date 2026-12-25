@@ -159,6 +159,17 @@ class StageReleaseTests(unittest.TestCase):
         self.assertIn(staged["filename"], remaining)
         self.assertEqual(len(remaining), 2, "one spare is kept, the rest are dropped")
 
+    def test_an_unpinned_request_says_what_is_installed(self):
+        """So a stack on a release that was yanked since is not sent an older one."""
+        self.runtime.write_active("1.8.7", source="image")
+        source = self._source()
+        with patch.object(source, "describe", wraps=source.describe) as describe:
+            stage_release(self.runtime.root, source=source)
+            self.assertEqual(describe.call_args.kwargs["installed"], "1.8.7")
+            self.runtime.active_file.write_text("damaged", encoding="utf-8")
+            stage_release(self.runtime.root, source=source)
+            self.assertNotIn("installed", describe.call_args.kwargs)
+
     def test_a_missing_runtime_volume_is_a_staging_error(self):
         with self.assertRaises(StagingError):
             stage_release(Path(self._tmp.name) / "absent", source=self._source())

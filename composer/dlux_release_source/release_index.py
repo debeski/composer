@@ -23,13 +23,15 @@ PYPI_RELEASE_URL = "https://pypi.org/pypi/django-lux/{version}/json"
 MAX_INDEX_BYTES = 4 * 1024 * 1024
 PROBE_TIMEOUT = 10
 
-_HREF_RE = re.compile(r'<a\s[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', re.IGNORECASE)
+_LINK_RE = re.compile(r'(<a\s[^>]*href="([^"]+)"[^>]*>)([^<]+)</a>', re.IGNORECASE)
+_YANKED_RE = re.compile(r"\sdata-yanked(?=[\s=>])", re.IGNORECASE)
 _WHEEL_RE = re.compile(r"^django_lux-([0-9][^-]*)-py3-none-any\.whl$", re.IGNORECASE)
 
 
 def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=None) -> list:
     """Every published wheel, newest last. Digest comes from the index fragment.
 
+    A yanked wheel is listed and marked: a pin may still name it.
     A read that fails is tried again after `RETRY_DELAYS`, as the download is.
     """
     request = urllib.request.Request(
@@ -44,7 +46,7 @@ def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=Non
     payload = _retrying(read, "Could not read the DjangoLux release index", sleep=sleep, attempts=attempts)
 
     candidates = []
-    for href, text in _HREF_RE.findall(payload):
+    for tag, href, text in _LINK_RE.findall(payload):
         filename = text.strip()
         match = _WHEEL_RE.match(filename)
         if not match:
@@ -63,7 +65,9 @@ def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=Non
             url = _validated_https_url(url)
         except ReleaseSourceError:
             continue
-        candidates.append(ReleaseCandidate(version=version, filename=filename, url=url, sha256=digest))
+        candidates.append(ReleaseCandidate(
+            version=version, filename=filename, url=url, sha256=digest, yanked=bool(_YANKED_RE.search(tag)),
+        ))
     return candidates
 
 

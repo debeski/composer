@@ -83,7 +83,8 @@ def stepping_stone(
     Composer floor), as `dlux update` would judge it, and its image floor
     against ``baked``, the DjangoLux the project image bakes (unknown when
     empty: no release is held back for it). ``below`` bounds the search (the
-    release that was refused); ``exclude`` drops quarantined releases.
+    release that was refused); ``exclude`` drops quarantined releases. A yanked
+    release is never named.
     ``report``, when given, receives ``held`` (the image floors that held
     releases back) and ``floor`` (the stone's own image floor). Raises
     ``release_source.ReleaseSourceError`` when the index cannot be read, and
@@ -108,7 +109,7 @@ def stepping_stone(
     # Advice inside `check`: one read, so a host without PyPI is not held 40 s.
     for candidate in release_source.fetch_index(opener=opener, attempts=1):
         parsed = try_parse(candidate.version)
-        if parsed is None or parsed.is_devrelease or parsed in skipped:
+        if parsed is None or parsed.is_devrelease or parsed in skipped or candidate.yanked:
             continue
         if parsed.is_prerelease and not prereleases:
             continue

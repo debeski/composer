@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -857,6 +858,39 @@ class CdnLagTests(unittest.TestCase):
             raise OSError("connection reset")
         found = source.resolve_candidate(channel="stable", opener=opener, sleep=lambda _d: None)
         self.assertEqual(found.version, "1.16.5")
+
+
+class YankedReleaseTests(unittest.TestCase):
+    """PyPI keeps a yanked release in the index and marks it `data-yanked` (PEP 592)."""
+
+    def _resolve(self, *args, yanked="1.8.1", **kwargs):
+        index = _index([(c.filename, c.sha256) for c in SelectionTests._candidates("1.8.0", "1.8.1")]).decode()
+        link = f'<a href="https://files.pythonhosted.org/django_lux-{yanked}-py3-none-any.whl'
+        self.assertIn(link, index)
+        for mark in ('data-yanked="corrupted migration"', 'data-yanked=""', "data-yanked"):
+            page = index.replace(link, link.replace("<a ", f'<a {mark} data-requires-python="&gt;=3.12" ')).encode()
+
+            def opener(request, timeout=None):
+                if request.full_url != source.PYPI_SIMPLE_URL:
+                    raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+                return _Response(page, request.full_url)
+
+            yield mark, source.resolve_candidate(*args, opener=opener, sleep=lambda _d: None, **kwargs).version
+
+    def test_the_newest_release_choice_skips_it(self):
+        for mark, version in self._resolve():
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.0")
+
+    def test_a_pin_still_finds_it(self):
+        for mark, version in self._resolve("1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.1")
+
+    def test_a_stack_that_runs_it_is_not_moved_to_an_older_release(self):
+        for mark, version in self._resolve(installed="1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.1")
 
 
 class ReleasePageTests(unittest.TestCase):

@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import dlux_channel
 from . import dlux_release_source as release_source
-from .dlux_runtime import DluxRuntime
+from .dlux_runtime import DluxRuntime, DluxRuntimeError
 
 # Wheels kept in downloads/ besides the one just staged. One spare is enough to
 # make a repeat request cheap without the volume growing for ever.
@@ -76,8 +76,16 @@ def stage_release(runtime_root, target_version="", *, source=release_source) -> 
     # the deployment's own channel here — rather than trusting the caller — is
     # what stops a beta reaching a stable deployment through the staging path.
     channel, _policy_error = dlux_channel.read_policy(runtime.state_dir)
+    extra = {}
+    if not target_version:
+        try:
+            running = runtime.read_active().get("version")
+        except DluxRuntimeError:
+            running = ""
+        if running:
+            extra["installed"] = running
     try:
-        described = source.describe(target_version, channel=channel, workdir=runtime.downloads)
+        described = source.describe(target_version, channel=channel, workdir=runtime.downloads, **extra)
     except Exception as exc:
         raise StagingError(str(exc)) from exc
     if not described.get("inline_safe"):

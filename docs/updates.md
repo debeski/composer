@@ -361,7 +361,8 @@ The newest-release choice skips releases quarantined on this deployment (below) 
 offers the next newest eligible one, or reports none available; the report lists
 them as `quarantined`, and a check pinned to one with `--version` publishes it with
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
-card does not offer a release that already failed here.
+card does not offer a release that already failed here. A release yanked on PyPI is
+not offered either.
 
 A check that fails publishes `available: false` with the reason in `error`. When the
 offered release needs a newer Composer than the one running, `error` reads
@@ -390,9 +391,12 @@ index and tops it up from release pages:
   settling for what it found.
 
 A release page gets the same trust as the index: an approved HTTPS host, a SHA-256
-digest, and then the same attestation and digest checks on the download. A yanked
-release is ignored. Finding a release this way does not choose it: the channel and
-the quarantine still decide.
+digest, and then the same attestation and digest checks on the download. Finding a
+release this way does not choose it: the channel and the quarantine still decide.
+
+A release yanked on PyPI is never chosen for an unpinned check or update, nor named as
+a step on the way to a newer one. `--version` still installs it, and a deployment that
+already runs it stays on it until a newer release is out.
 
 ### Applying a release: `dlux update`
 

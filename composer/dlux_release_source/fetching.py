@@ -60,7 +60,7 @@ def _wheel_folder(workdir, prefix):
 
 def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
              opener=urllib.request.urlopen, runner=subprocess.run, exclude=(),
-             sleep=time.sleep, memory: Optional[WheelMemory] = None) -> dict:
+             installed="", sleep=time.sleep, memory: Optional[WheelMemory] = None) -> dict:
     """Resolve and inspect the newest (or pinned) release without installing it.
 
     Downloads and verifies the wheel — the manifest inside it is the only
@@ -73,7 +73,7 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
     ``workdir`` wants the wheel itself, so it always gets a verified download.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
-                                  opener=opener, sleep=sleep)
+                                  installed=installed, opener=opener, sleep=sleep)
     key = WheelMemory.key(candidate)
     raw = memory.verified.get(key) if memory is not None and not workdir else None
     if raw is None:
@@ -99,21 +99,21 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
 
 def obtain(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
            opener=urllib.request.urlopen, runner=subprocess.run,
-           expected="", sleep=time.sleep, exclude=()) -> tuple:
+           expected="", sleep=time.sleep, exclude=(), installed="") -> tuple:
     """Resolve, verify and unpack a release. Returns ``(candidate, unpacked_dir)``.
 
     Order matters: attestation and digest are checked before the archive is
     opened, and `inline_safe` before anything is unpacked into place.
 
     ``expected`` is the newest release a recent check saw; see
-    `resolve_candidate` for how a lagging index is handled. ``exclude`` is
-    passed to `select_candidate`.
+    `resolve_candidate` for how a lagging index is handled. ``exclude`` and
+    ``installed`` are passed to `select_candidate`.
 
     Without a ``workdir`` only the unpacked folder is left, for the caller to
     stage or discard.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
-                                  expected=expected, opener=opener, sleep=sleep)
+                                  expected=expected, installed=installed, opener=opener, sleep=sleep)
     with _wheel_folder(workdir, "composer-dlux-wheel-") as folder:
         wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
         verify_attestation(candidate, wheel, runner=runner, sleep=sleep)

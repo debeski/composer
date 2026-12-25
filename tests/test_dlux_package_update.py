@@ -1058,6 +1058,18 @@ class QuarantineTests(_Base):
         self.assertEqual(seen["exclude"], ["1.8.0"])
         self.assertNotIn("expected", seen, "no stale-index wait for a release it will skip")
 
+    def test_an_unpinned_update_says_what_is_installed(self):
+        """So a stack on a release that was yanked since is not moved to an older one."""
+        from composer import dlux_release_source
+
+        self._stage("1.7.1")
+        self.runtime.activate("1.7.1")
+        with unittest.mock.patch.object(
+            dlux_release_source, "obtain", side_effect=lambda *_a, **_k: self.source.obtain("1.7.1"),
+        ) as obtain:
+            apply_package_update(self.runtime, restart=_Ops().restart, health_check=_Ops().health)
+        self.assertEqual(obtain.call_args.kwargs["installed"], "1.7.1")
+
 
 class RetryQuarantinedFlagTests(unittest.TestCase):
     def test_only_update_takes_the_flag(self):

@@ -154,6 +154,8 @@ def apply_package_update(
             channel, _policy_error = dlux_channel.read_policy(runtime.state_dir)
         extra = {}
         if source is release_source and not target_version:
+            if current.get("version"):
+                extra["installed"] = current["version"]
             quarantined = runtime.quarantined_versions()
             if quarantined:
                 extra["exclude"] = quarantined

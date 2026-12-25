@@ -745,10 +745,11 @@ class SteppingStoneTests(_Project):
         return Path(destination)
 
     @contextmanager
-    def _index(self, image=None):
+    def _index(self, image=None, yanked=()):
         """The PyPI index of RELEASES; ``image`` gives every release that ``baked_image`` floor."""
         index = [
-            release_source.ReleaseCandidate(version, f"django_lux-{version}-py3-none-any.whl", "https://x", "0" * 64)
+            release_source.ReleaseCandidate(version, f"django_lux-{version}-py3-none-any.whl", "https://x", "0" * 64,
+                                            yanked=version in yanked)
             for version in RELEASES
         ]
 
@@ -764,13 +765,18 @@ class SteppingStoneTests(_Project):
         ):
             yield
 
-    def _find(self, running, image=None, **kwargs):
-        with self._index(image):
+    def _find(self, running, image=None, yanked=(), **kwargs):
+        with self._index(image, yanked):
             return dlux_upgrade_path.stone_search.stepping_stone(running, **kwargs)
 
     def test_the_newest_release_this_stack_takes_inline(self):
         self.assertEqual(self._find("1.15.1", below="1.16.5"), "1.15.5")
         self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+
+    def test_a_yanked_release_is_never_the_stone(self):
+        found = self._find("1.15.1", below="1.16.5", yanked=["1.15.5"])
+        self.assertNotIn(found, (None, "1.15.5"))
+        self.assertNotIn("1.15.5", self.probed)
 
     def test_a_second_check_downloads_no_release_again(self):
         memory = release_source.WheelMemory()

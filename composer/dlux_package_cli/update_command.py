@@ -61,6 +61,7 @@ def _dry_run(args, runtime, staged) -> int:
     extra = {}
     if source is dlux_release_source and not args.version:
         extra["exclude"] = runtime.quarantined_versions()
+        extra["installed"] = availability._installed_or_problem(runtime)[0]
     try:
         with runtime.package_operation_lock():
             candidate, unpacked = source.obtain(

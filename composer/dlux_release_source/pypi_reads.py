@@ -21,6 +21,7 @@ class ReleaseCandidate:
     filename: str
     url: str
     sha256: str
+    yanked: bool = False
 
     def as_dict(self) -> dict:
         return asdict(self)

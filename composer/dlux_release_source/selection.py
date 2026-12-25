@@ -15,7 +15,7 @@ from .release_index import published_candidates
 INDEX_RETRY_DELAYS = (3, 6, 12)
 
 
-def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude=(), expected="",
+def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude=(), expected="", installed="",
                       opener=urllib.request.urlopen, sleep=time.sleep) -> ReleaseCandidate:
     """`select_candidate` over `published_candidates`, re-reading while it lags.
 
@@ -30,7 +30,8 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
             channel=channel, sleep=sleep,
         )
         try:
-            candidate = select_candidate(candidates, target_version, channel=channel, exclude=exclude)
+            candidate = select_candidate(candidates, target_version, channel=channel, exclude=exclude,
+                                         installed=installed)
         except ReleaseSourceError:
             if not target_version or delay is None:
                 raise
@@ -44,7 +45,7 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
 
 
 def select_candidate(candidates, target_version="", *, channel=dlux_channel.STABLE,
-                     exclude=()) -> ReleaseCandidate:
+                     exclude=(), installed="") -> ReleaseCandidate:
     """Pin to ``target_version`` when given, otherwise the newest eligible release.
 
     ``channel`` decides only whether prereleases are eligible. On stable there is
@@ -58,6 +59,10 @@ def select_candidate(candidates, target_version="", *, channel=dlux_channel.STAB
     ``exclude`` lists releases the newest-release choice skips: the ones this
     deployment quarantined after a failed update. A pin ignores it; the update
     decides whether a quarantined release may be retried.
+
+    The newest-release choice skips a yanked release too, unless it is the
+    ``installed`` one: a deployment that already runs it must not be moved to an
+    older release.
     """
     if not candidates:
         raise ReleaseSourceError("No DjangoLux release is available to install.")
@@ -73,6 +78,7 @@ def select_candidate(candidates, target_version="", *, channel=dlux_channel.STAB
 
     allow_prereleases = dlux_channel.prereleases_allowed(channel)
     excluded = {parsed for parsed in map(try_parse, exclude) if parsed is not None}
+    running = try_parse(installed)
     pool = []
     skipped = []
     for candidate in candidates:
@@ -80,6 +86,8 @@ def select_candidate(candidates, target_version="", *, channel=dlux_channel.STAB
         if parsed is None or parsed.is_devrelease:
             continue
         if parsed.is_prerelease and not allow_prereleases:
+            continue
+        if candidate.yanked and parsed != running:
             continue
         if parsed in excluded:
             skipped.append(candidate.version)
