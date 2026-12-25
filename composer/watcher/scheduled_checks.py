@@ -1,5 +1,6 @@
 """The recurring checks: the interval DjangoLux publishes, its check-now request, and the image and package availability refresh."""
 
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -28,7 +29,7 @@ def _read_check_policy_seconds(path: Path) -> Optional[float]:
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         return None
     seconds = data.get("interval_seconds")
-    if type(seconds) is not int or seconds <= 0:
+    if type(seconds) is not int or not 0 < seconds <= threading.TIMEOUT_MAX:
         return None
     return float(seconds)
 
@@ -53,7 +54,7 @@ class ScheduledChecksMixin:
 
     def maybe_answer_check_request(self):
         """Re-check images and packages now when DjangoLux asks, then acknowledge."""
-        token = str(request_files.read_object(self.check_request).get("token") or "").strip()
+        token = request_files.document_token(request_files.read_object(self.check_request))
         if not token or token in self.seen_check_tokens:
             return
         self.maybe_check_availability(force=True)

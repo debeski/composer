@@ -28,6 +28,8 @@ MAX_REQUEST_BYTES = 65536
 REFUSED_SUFFIX = ".refused"
 #: The same refusal is logged again only after this many seconds.
 LOG_REPEAT_SECONDS = 300.0
+#: ``RecentTokens`` keeps this much of one; DjangoLux writes a UUID.
+MAX_TOKEN = 128
 
 _OPEN_FLAGS = (
     os.O_RDONLY
@@ -163,13 +165,20 @@ def read_object(path: PathLike, limit: int = MAX_REQUEST_BYTES, *, aside: bool =
 
 
 def document_token(document: dict) -> str:
-    """The ``token`` of a request or ack, or "" when it has none that can be written as text."""
+    """The ``token`` of a request or ack, or "" when it has none that can be written as text and kept in an ack."""
     token = str(document.get("token") or "").strip()
+    if len(token) > MAX_TOKEN:
+        return ""
     try:
         token.encode("utf-8")
     except UnicodeEncodeError:
         return ""
     return token
+
+
+def writable(text) -> str:
+    """``text`` as it can be printed and written: half a character, which JSON can hold, becomes ``?``."""
+    return str(text or "").encode("utf-8", "replace").decode("utf-8")
 
 
 def is_device(path: PathLike) -> bool:
@@ -263,7 +272,7 @@ class RecentTokens:
         return cls(tokens)
 
     def add(self, token: Optional[str]) -> None:
-        token = str(token or "").strip()[:128]
+        token = str(token or "").strip()[:MAX_TOKEN]
         if not token:
             return
         self._tokens[token] = None

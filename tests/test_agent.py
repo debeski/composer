@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import socket
@@ -873,3 +874,42 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
 
             self.assertEqual(agent.store.get_meta("last_reported_ack_token"), "img-0")
             self.assertEqual(agent.store.pending_outbox(), [])
+
+    def test_a_reason_that_cannot_be_written_as_text_is_acked_all_the_same(self):
+        for status_file in ("deploy-status.json", None):
+            with self.subTest(status_file), tempfile.TemporaryDirectory() as temp_dir:
+                agent = self._agent(Path(temp_dir))
+                state = agent.watch.package_trigger.parent
+                agent.watch.args.status_file = str(state / status_file) if status_file else None
+                agent.watch.log_file = str(state / "log.txt")
+                (state / "deploy-status.json").write_text(
+                    json.dumps({"status": "failed", "request_token": "req-1", "error": "a\ud800b"}), encoding="utf-8")
+                agent.watch.package_trigger.write_text(json.dumps({"token": "req-1"}), encoding="utf-8")
+                agent.watch.run_package_child = lambda *a, said="" if status_file else "a\ud800b": (1, said)
+                with patch("composer.executor_client.executor_configured", return_value=False), \
+                     patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                    agent.process_local_update()
+                self.assertEqual(agent.watch.read_package_ack()["token"], "req-1")
+                self.assertIn("a?b", (state / "log.txt").read_text())
+
+    def test_an_endless_exit_code_and_interval_stop_nothing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text('{"token": "img-1", "exit_code": Infinity}', encoding="utf-8")
+            agent.watch.check_policy_file.write_text(
+                '{"schema_version": 1, "interval_seconds": 1' + "0" * 400 + "}", encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+            interval = agent.watch.check_interval
+            agent.watch.apply_check_policy()
+            self.assertEqual(agent.watch.check_interval, interval)
+            [item] = agent.store.pending_outbox()
+            self.assertEqual(item["body"]["state"], "failed")
+
+    def test_a_very_long_token_counts_as_none(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            trigger = agent.watch.package_trigger
+            trigger.write_text(json.dumps({"token": "é" * 30000}, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(agent.watch.pending_package_request()["token"], f"mtime:{trigger.stat().st_mtime_ns}")

@@ -62,9 +62,9 @@ def _publish_terminal_failure(
     if current and not _describes_request(current, token, operation_id, written, since):
         current = {}
 
-    detail = str(error or "").strip()
+    detail = request_files.writable(error).strip()
     if not detail and current.get("status") in ("failed", "rolled_back"):
-        detail = str(current.get("error") or "").strip()
+        detail = request_files.writable(current.get("error")).strip()
     if not detail:
         detail = f"Composer update process exited with status {exit_code}."
 

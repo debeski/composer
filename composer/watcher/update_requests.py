@@ -84,6 +84,7 @@ class UpdateRequestsMixin:
                 exit_code, launch_error = run(mode, version, token, operation_id)
         except Exception as exc:  # noqa: BLE001 - whatever the run does, the request is acknowledged
             exit_code, launch_error = 1, f"Composer dlux {mode} could not run: {exc}"
+        launch_error = request_files.writable(launch_error)
         if exit_code != 0:
             fallback = launch_error or (
                 f"Composer dlux {mode} exited with status {exit_code}."

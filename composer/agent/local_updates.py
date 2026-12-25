@@ -64,7 +64,7 @@ class LocalUpdatesMixin:
         operation_id = str(ack.get("operation_id") or "").strip()
         try:
             exit_code = int(ack.get("exit_code", 0) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             exit_code = 1
         self._report_local_update(token, operation_id, exit_code)
         self.store.set_meta("last_reported_ack_token", token)
