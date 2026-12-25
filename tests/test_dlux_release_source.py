@@ -875,12 +875,18 @@ class YankedReleaseTests(unittest.TestCase):
                     raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
                 return _Response(page, request.full_url)
 
-            yield mark, source.resolve_candidate(*args, opener=opener, sleep=lambda _d: None, **kwargs).version
+            self.slept = []
+            yield mark, source.resolve_candidate(*args, opener=opener, sleep=self.slept.append, **kwargs).version
 
     def test_the_newest_release_choice_skips_it(self):
         for mark, version in self._resolve():
             with self.subTest(mark=mark):
                 self.assertEqual(version, "1.8.0")
+
+    def test_the_last_check_named_it_and_nobody_waits_for_it(self):
+        for mark, version in self._resolve(expected="1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual((version, self.slept), ("1.8.0", []))
 
     def test_a_pin_still_finds_it(self):
         for mark, version in self._resolve("1.8.1"):

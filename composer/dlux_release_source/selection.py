@@ -38,6 +38,8 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
             sleep(delay)
             continue
         current = try_parse(candidate.version)
+        if any(entry.yanked and try_parse(entry.version) == wanted for entry in candidates):
+            return candidate  # the index has it, withdrawn: there is nothing to wait for
         if wanted is None or delay is None or current is None or current >= wanted:
             return candidate
         sleep(delay)
