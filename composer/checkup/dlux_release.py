@@ -81,6 +81,16 @@ class DluxReleaseMixin:
             return self._dlux_runtime_version("web")
         return self._dlux_runtime_version()
 
+    def _dlux_after_start(self, baked):
+        """The DjangoLux ``web`` starts on: the runtime volume's active release when the image's supervisor serves
+        it (``effective_target``), else ``baked``. ``_running_dlux_version`` asks ``web`` itself, so with ``web``
+        stopped it only knows the image."""
+        from ..agent_installer import parse_dlux_version
+        from ..downgrade_guard import effective_target
+
+        state = self.runtime_state(self.runtime_volume())
+        return parse_dlux_version(effective_target({"dlux": version_text(baked)}, state)["dlux"]) or baked
+
     def _check_image_floor(self) -> Optional[Dict[str, Any]]:
         """Is the stack's DjangoLux new enough for the layout its files declare?
 
@@ -104,8 +114,11 @@ class DluxReleaseMixin:
         running = self._running_dlux_version()
         if running is None or not needs:
             return None
-        version = version_text(running)
         unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
+        if unmet:
+            running = self._dlux_after_start(running)
+            unmet = [(floor, what) for floor, what in needs if tuple(running) < floor]
+        version = version_text(running)
         if not unmet:
             return _result(
                 OK, "image-floor", f"DjangoLux {version} has what the stack files need (stack schema {schema}).",

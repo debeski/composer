@@ -255,6 +255,36 @@ class ImageFloorTests(_Project):
         self.assertEqual(self._check((1, 17, 0))["level"], OK)
         self.assertIsNone(self._check(None))
 
+    def _check_stopped(self, state, *, schema_4=False):
+        """``web`` is down, so only the image's 1.15.1 answers; ``state`` is what the runtime volume holds."""
+        if schema_4:
+            shutil.copytree(SCHEMA_4, self.root, dirs_exist_ok=True)
+        else:
+            self.schema_5_project()
+        with _in(self.root), patch.object(self.launcher, "_running_dlux_version", return_value=(1, 15, 1)), \
+                patch.object(self.launcher, "runtime_volume", return_value="volume"), \
+                patch.object(self.launcher, "runtime_state", return_value=state) as read:
+            return self.launcher._check_image_floor(), read
+
+    def test_with_web_stopped_the_release_on_the_volume_counts(self):
+        result, _read = self._check_stopped({"active": "1.15.5", "floor": "1.15.0b1"}, schema_4=True)
+        self.assertEqual(result["level"], OK)
+        self.assertIn("DjangoLux 1.15.5 has", result["message"])
+
+    def test_with_web_stopped_nothing_better_on_the_volume_still_fails(self):
+        for state in ({}, {"active": "1.19.3", "floor": "1.16.0"}):
+            with self.subTest(state=state):
+                result, _read = self._check_stopped(state)
+                self.assertEqual(result["level"], FAIL)
+                self.assertIn("runs DjangoLux 1.15.1", result["message"])
+
+    def test_the_volume_is_read_only_when_the_image_is_too_old(self):
+        self.schema_5_project()
+        with _in(self.root), patch.object(self.launcher, "_running_dlux_version", return_value=(1, 17, 0)), \
+                patch.object(self.launcher, "runtime_state") as read:
+            self.assertEqual(self.launcher._check_image_floor()["level"], OK)
+        read.assert_not_called()
+
     def test_an_inline_prerelease_is_named_as_it_runs(self):
         self.launcher.services = ["web"]
         self.schema_5_project()

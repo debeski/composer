@@ -72,7 +72,8 @@ exits `3` when the check exits non-zero. Off unless asked for (the flags, or
 Without `--fix`, `--beta` or `--stable`, `check` changes nothing, in the project or in
 Docker: it creates no volume, bind folder or network. The findings that need an
 image's DjangoLux version run `python -m dlux --version` in a throwaway container that
-mounts nothing and has no network, and [`proxy-config`](#proxy-config) validates the
+mounts nothing and has no network ([`image-floor`](#image-floor) may also read the
+runtime volume, read-only), and [`proxy-config`](#proxy-config) validates the
 proxy file in the proxy's own image the same way (`--pull never`, no network, the
 proxy's existing bind mounts). So a stack that has never started gets nothing from a
 check, and an image that would have to be built is not built (the version then reads
@@ -962,7 +963,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   image's) has what the layout of its files needs: the private `/media/` route
   (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. A stack
   before schema 4 or with custom `/media/` rules is judged by its `worker` service
-  alone. No finding when the version cannot be read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
+  alone. With `web` stopped, the active release is read from the runtime volume before
+  the finding fails. No finding when the version cannot be read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
   every finding that names a DjangoLux; the floors compare its release number.
 - **OK** it has. **FAIL** the files are newer than the image (an image rolled back
   under files `check --fix` moved on): `worker` crash-loops on a DjangoLux without

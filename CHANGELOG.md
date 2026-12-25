@@ -24,6 +24,7 @@
 - **Files Composer Cannot Write Or Read**: `agent enable --apply` and `executor enable --apply` stop at a Compose file they cannot write before a container is removed; a Caddyfile that is not UTF-8 is named in the report; a channel policy that is not UTF-8 reads as stable; `relay approve` keeps the owner of `relay/operations.lock`.
 - **Folders The Agent Cannot Use**: `state/agent/`, `state/relay/` or `proxy/` on the runtime volume without access for Composer is renamed to `<name>.refused` and made anew, where the agent used to stop at every start. For `state/` itself it says what to do.
 - **The Resident Pair**: an Operations result stays within the 64 KiB DjangoLux reads (the oldest log lines go, the longest diffs are shortened with a note, then the longest findings), where a longer one arrived empty; a broken answer from the control plane no longer ends `composer-agent`.
+- **`image-floor` With The Stack Stopped**: a stack updated from its Updates card and then stopped was judged by its image alone, failed, and was told to put its old files back. The active release on the runtime volume counts now.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
 ## v1.13.2b2
