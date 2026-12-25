@@ -57,6 +57,10 @@ def _volume_item_is_local_tools_mount(lines: list[str]) -> bool:
     return bool(source and target and kind in {"", "bind"} and _is_local_tools_mount(source, target))
 
 
+#: The first line past a service's list: a key of the service, with or without a value on its line.
+_AFTER_LIST = re.compile(r"^ {0,4}[^\s#-]")
+
+
 def _drop_local_tools_mounts_from_service(block: str) -> str:
     lines = block.splitlines(keepends=True)
     output = []
@@ -71,14 +75,15 @@ def _drop_local_tools_mounts_from_service(block: str) -> str:
         index += 1
         kept = []
         removed = False
-        while index < len(lines) and not re.match(r"^    [A-Za-z0-9_-]+:[ \t]*$", lines[index]):
+        while index < len(lines) and not _AFTER_LIST.match(lines[index]):
             if re.match(r"^      -", lines[index]):
                 item = [lines[index]]
                 index += 1
                 while (
                     index < len(lines)
                     and not re.match(r"^      -", lines[index])
-                    and not re.match(r"^    [A-Za-z0-9_-]+:[ \t]*$", lines[index])
+                    # A comment at the depth of a key belongs to what follows, not to the mount.
+                    and not re.match(r"^ {0,4}[^\s-]", lines[index])
                 ):
                     item.append(lines[index])
                     index += 1
@@ -93,6 +98,9 @@ def _drop_local_tools_mounts_from_service(block: str) -> str:
         if not removed or any(re.match(r"^      -", line) for line in kept):
             output.append(header)
             output.extend(kept)
+        else:
+            # A deeper comment could end up inside a block text above.
+            output.extend(line for line in kept if re.match(r"^ {0,4}#", line))
     return "".join(output)
 
 

@@ -416,6 +416,60 @@ class DluxUpdaterMigrationTests(unittest.TestCase):
         self.assertEqual(_migrate_dlux_updater_command(migrated, "demo_project"), migrated)
         self.assertEqual(migrated.count("dlux_reconcile"), 1)
 
+    def test_dropping_a_mount_keeps_the_keys_after_it(self):
+        from composer.agent_installer import _migrate_dlux_updater_command
+
+        after = """    command: ["python", "-m", "dlux.smtp_relay"]
+    restart: unless-stopped
+    x-note.local: kept
+"""
+        source = """name: demo
+
+services:
+  smtp-relay:
+    image: demo:latest
+    volumes:
+      - ./tools:/app/tools:ro
+""" + after
+        self.assertEqual(
+            _migrate_dlux_updater_command(source, "demo"),
+            source.replace("    volumes:\n      - ./tools:/app/tools:ro\n", ""),
+        )
+        kept = source.replace("    volumes:\n", "    volumes:\n      - data:/data\n")
+        self.assertEqual(
+            _migrate_dlux_updater_command(kept, "demo"), kept.replace("      - ./tools:/app/tools:ro\n", "")
+        )
+
+    def test_dropping_a_mount_keeps_the_comments_after_it(self):
+        from composer.agent_installer import _migrate_dlux_updater_command
+
+        source = """name: demo
+
+services:
+  web:
+    image: demo:latest
+    command: |
+      serve
+    volumes:
+      # the old package
+      - ./tools:/app/tools:ro
+    # why it restarts
+    restart: always
+  smtp-relay:
+    image: demo:latest
+    volumes:
+      - ./tools:/app/tools:ro
+  # DjangoLux Composer agent start
+  composer-agent:
+    image: composer:latest
+  # DjangoLux Composer agent end
+"""
+        dropped = "    volumes:\n      - ./tools:/app/tools:ro\n"
+        self.assertEqual(
+            _migrate_dlux_updater_command(source, "demo"),
+            source.replace("      # the old package\n", "").replace(dropped, ""),
+        )
+
     def test_floor_tracks_the_highest_retired_module(self):
         from composer.agent_installer import (
             DLUX_PACKAGED_RUNTIME_MIN,
