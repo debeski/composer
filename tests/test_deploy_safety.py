@@ -801,6 +801,37 @@ class RuntimeFloorTests(unittest.TestCase):
         self.assertEqual(written.stat().st_mode & 0o777, 0o664)
         self.assertEqual(self._script({"source": "image"})["record"], {"app": "2.2.1", "dlux": "1.16.3"})
 
+    def test_the_volume_record_is_written_through_a_file_of_its_own(self):
+        import subprocess
+        import sys
+
+        state = Path(self.tmp.name) / "runtime" / "state"
+        state.mkdir(parents=True)
+        leftover = state / ".composer-deployed.json.tmp"
+        leftover.write_text("another run's\n")
+        subprocess.run(
+            [sys.executable, "-I", "-c", downgrade_guard.RUNTIME_WRITE_SCRIPT, str(state.parent), '{"app": "2.2.1"}'],
+            check=True,
+        )
+        self.assertEqual(json.loads((state / "composer-deployed.json").read_text()), {"app": "2.2.1"})
+        self.assertTrue(leftover.exists())
+        self.assertEqual(leftover.read_text(), "another run's\n")
+        self.assertEqual(sorted(path.name for path in state.iterdir()), [leftover.name, "composer-deployed.json"])
+
+    def test_a_volume_record_that_cannot_be_put_in_place_leaves_no_temporary_file(self):
+        import subprocess
+        import sys
+
+        state = Path(self.tmp.name) / "runtime" / "state"
+        (state / "composer-deployed.json").mkdir(parents=True)
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", downgrade_guard.RUNTIME_WRITE_SCRIPT, str(state.parent), "{}"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Error", done.stderr.strip().splitlines()[-1], "the last line says why")
+        self.assertEqual([path.name for path in state.iterdir()], ["composer-deployed.json"])
+
     def test_the_volume_record_keeps_its_database(self):
         import subprocess
         import sys
