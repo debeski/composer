@@ -6,6 +6,8 @@ deployment must end up back on the previous one, with the bad release out of
 reach — and when even that fails, it must say so loudly instead of pretending.
 """
 
+import contextlib
+import errno
 import json
 import shutil
 import os
@@ -22,7 +24,7 @@ from composer.dlux_package_update import (
     prune_releases,
     rollback_package_update,
 )
-from composer.dlux_runtime import DluxRuntime
+from composer.dlux_runtime import activation, DluxRuntime, releases
 
 
 class _FakeSource:
@@ -70,6 +72,22 @@ class _Ops:
     def health(self):
         self.health_calls += 1
         return self.healths.pop(0) if self.healths else (True, "")
+
+
+@contextlib.contextmanager
+def _full_volume(*names):
+    """Once the yielded function is called, writing a file with one of these names fails."""
+    full = []
+    write = activation._atomic_write
+
+    def write_or_fail(path, text):
+        if full and path.name in names:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, text)
+
+    with (unittest.mock.patch.object(activation, "_atomic_write", write_or_fail),
+          unittest.mock.patch.object(releases, "_atomic_write", write_or_fail)):
+        yield lambda: full.append(True)
 
 
 class _Base(unittest.TestCase):
@@ -260,6 +278,39 @@ class ApplyFailureTests(_Base):
         self.assertTrue(result.critical)
         self.assertIn("new release broke", result.message)
         self.assertIn("old release broke too", result.message)
+
+    def _fail_with_a_full_volume(self, *full):
+        """An unhealthy update; from the rollback on, these files cannot be written."""
+        self._stage("1.7.1")
+        self.runtime.activate("1.7.1")
+        ops = _Ops(healths=[(False, "web unhealthy"), (True, "")])
+        with _full_volume(*full) as fill:
+            def health():
+                fill()
+                return ops.health()
+
+            result = apply_package_update(
+                self.runtime, restart=ops.restart, health_check=health,
+                target_version="1.8.0", source=self.source, workdir=self.root / "work",
+            )
+        return result, ops
+
+    def test_a_pointer_that_cannot_be_restored_is_critical(self):
+        result, ops = self._fail_with_a_full_volume("generation")
+        self.assertTrue(result.critical)
+        self.assertFalse(result.rolled_back)
+        self.assertIn("web unhealthy", result.message)
+        self.assertIn("No space left", result.message)
+        self.assertEqual(ops.restart_calls, 1, "the pointer still names the new release")
+
+    def test_a_quarantine_that_cannot_be_recorded_does_not_stop_the_rollback(self):
+        result, ops = self._fail_with_a_full_volume("quarantine-reason.txt")
+        self.assertFalse(result.ok)
+        self.assertFalse(result.critical)
+        self.assertTrue(result.rolled_back)
+        self.assertIn("No space left", result.message)
+        self.assertEqual(ops.restart_calls, 2)
+        self.assertEqual(self.runtime.read_active()["version"], "1.7.1")
 
     def test_a_fetch_failure_never_touches_the_running_deployment(self):
         self._stage("1.7.1")
@@ -454,6 +505,22 @@ class RollbackTests(_Base):
 
         self.assertTrue(result.ok)
         self.assertEqual(self.runtime.read_active(), {}, "back to the image, not up to 1.8.10")
+
+    def test_a_rollback_that_cannot_write_the_pointer_changes_nothing(self):
+        for staged in (["1.7.1", "1.8.0"], ["1.8.0"]):
+            with self.subTest(staged=staged), TemporaryDirectory() as root:
+                self.runtime = DluxRuntime(Path(root) / "dlux-runtime")
+                for version in staged:
+                    self._stage(version)
+                self.runtime.activate("1.8.0")
+                ops = _Ops()
+                with _full_volume("generation") as fill:
+                    fill()
+                    result = rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health)
+                self.assertFalse(result.ok)
+                self.assertIn("No space left", result.message)
+                self.assertEqual(ops.restart_calls, 0)
+                self.assertEqual(self.runtime.read_active()["version"], "1.8.0")
 
     def test_an_unhealthy_rollback_is_critical(self):
         self._stage("1.7.1")

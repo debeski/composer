@@ -242,13 +242,18 @@ def apply_package_update(
     step("rolling-back", f"Rolling back to {previous_version or 'the image release'}")
     try:
         runtime.restore(previous)
-        runtime.quarantine(candidate.version, reason=reason)
-    except DluxRuntimeError as exc:
+    except (DluxRuntimeError, OSError) as exc:
         return PackageUpdateResult(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=False, critical=True,
             message=f"{reason} Rollback also failed: {exc}", steps=steps,
         )
+    try:
+        runtime.quarantine(candidate.version, reason=reason)
+        not_quarantined = ""
+    except (DluxRuntimeError, OSError) as exc:
+        # The stack still has to come back on the restored release.
+        not_quarantined = f" (The quarantine of {candidate.version} could not be recorded: {exc}.)"
 
     recovered, recover_detail = restart()
     if recovered:
@@ -261,7 +266,7 @@ def apply_package_update(
             ok=False, version=candidate.version, previous_version=previous_version,
             rolled_back=True, critical=True,
             message=(f"{reason} The previous release was restored but did not become "
-                     f"healthy either: {recover_detail}"),
+                     f"healthy either: {recover_detail}{not_quarantined}"),
             steps=steps,
         )
 
@@ -269,6 +274,6 @@ def apply_package_update(
     return PackageUpdateResult(
         ok=False, version=candidate.version, previous_version=previous_version,
         rolled_back=True,
-        message=f"{reason} Rolled back to {previous_version or 'the image release'}.",
+        message=f"{reason} Rolled back to {previous_version or 'the image release'}.{not_quarantined}",
         steps=steps,
     )

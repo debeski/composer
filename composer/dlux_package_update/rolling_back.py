@@ -223,20 +223,25 @@ def rollback_package_update(
                                        steps=steps)
         say(backup_detail)
 
-    if not chosen:
-        # No staged release that would run below the active one: fall back to
-        # the image copy.
-        steps.append("restore-image")
-        say("Returning to the DjangoLux release baked into the image"
-            + (f" ({baked})" if baked else ""))
-        runtime.restore({})
-    else:
-        steps.append("activating")
-        say(f"Activating DjangoLux {chosen}")
-        try:
+    try:
+        if not chosen:
+            # No staged release that would run below the active one: fall back to
+            # the image copy.
+            steps.append("restore-image")
+            say("Returning to the DjangoLux release baked into the image"
+                + (f" ({baked})" if baked else ""))
+            runtime.restore({})
+        else:
+            steps.append("activating")
+            say(f"Activating DjangoLux {chosen}")
             runtime.activate(chosen)
-        except DluxRuntimeError as exc:
-            return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
+    except DluxRuntimeError as exc:
+        return PackageUpdateResult(ok=False, message=str(exc), steps=steps)
+    except OSError as exc:
+        return PackageUpdateResult(
+            ok=False, previous_version=current, steps=steps,
+            message=f"The runtime volume could not be written, so DjangoLux {current} stays active: {exc}",
+        )
 
     steps.append("restarting")
     ok, detail = restart()

@@ -462,8 +462,9 @@ anyway: a healthy retry renames its record to `failed/<version>.retried-<UTC tim
 which is kept and no longer counts as a quarantine, and a retry that fails again
 sets the earlier record aside the same way before recording the new failure.
 
-Exit `3` means the rollback was also unhealthy: a deployment that needs a human, and
-one a caller must not retry.
+Exit `3` means the rollback was also unhealthy, or could not be written to the runtime
+volume: a deployment that needs a human, and one a caller must not retry. A quarantine
+that could not be recorded does not stop the rollback; the message says so.
 
 ### Rolling back: `dlux rollback`
 
