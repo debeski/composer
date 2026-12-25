@@ -80,7 +80,7 @@ class ContainerStatesMixin:
         from datetime import datetime, timezone
 
         try:
-            started = datetime.fromisoformat(entry["started_at"].replace("Z", "+00:00")[:32])
+            started = datetime.fromisoformat(entry["started_at"].replace("Z", "+00:00"))
         except ValueError:
             return False
         if started.tzinfo is None:

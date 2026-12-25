@@ -305,6 +305,15 @@ class ServiceStateTests(unittest.TestCase):
         self.assertTrue(DockerComposeLauncher._crash_looping(looping))
         self.assertFalse(DockerComposeLauncher._crash_looping(settled))
 
+    def test_a_loop_is_seen_whatever_digits_docker_prints(self):
+        # Docker drops the trailing zeros of StartedAt.
+        now = datetime(2026, 12, 25, 12, 0, 30, tzinfo=timezone.utc)
+        for digits in range(10):
+            started = "2026-12-25T12:00:00" + ("." + "123456789"[:digits] if digits else "") + "Z"
+            entry = {"state": "running", "restarts": 9, "started_at": started}
+            with self.subTest(started):
+                self.assertTrue(DockerComposeLauncher._crash_looping(entry, now=now))
+
     def test_a_healthy_stack_passes(self):
         now = datetime.now(timezone.utc).isoformat()
         result = self._states(
