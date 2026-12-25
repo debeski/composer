@@ -42,7 +42,7 @@ fetched.
 | --- | --- | --- |
 | `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
 | `proxy-config` | a proxy file the Compose file mounts is not in the folder (`.proxy/sites/` may be missing) | |
-| `stored-files` | `/media/` is served to everyone | a protective header is missing |
+| `stored-files` | `/media/` is served to everyone | a protective header is missing, also on a route of the project's own |
 | `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
 | `compose-config` | the Compose file has a fault visible in its text (a tab in the indentation, a key given twice) | a brace that is not closed on its line cannot be judged |
 | `file-encoding` | the Compose file has a letter that is not UTF-8 | a proxy file has one |
@@ -649,7 +649,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   `Content-Disposition: attachment` on the `/media/` routes, and the maintenance
   page's `Content-Security-Policy`.
 - **OK** no `/media/` route, or private with every header. **WARN** custom `/media/`
-  rules, or only the maintenance page's CSP missing. **FAIL** (security) a route that
+  rules, a private route of the project's own that does not show every header (the
+  message names the file, the line and the headers), or only the maintenance page's CSP
+  missing. **FAIL** (security) a route that
   hands out the whole media folder without asking the app, in `.proxy/Caddyfile`, the
   nginx template, a file in `.proxy/sites/` or the
   [old `.nginx/` file](proxy.md#a-proxy-file-in-nginx) (the message names the file and line), or a

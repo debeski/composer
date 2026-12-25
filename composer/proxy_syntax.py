@@ -193,8 +193,13 @@ def caddy_snippets(*texts: str) -> Dict[str, List[Directive]]:
     return snippets
 
 
-def _expanded(directives: Sequence[Directive], snippets: Mapping[str, Sequence[Directive]]) -> List[Directive]:
-    """``directives`` with each ``import`` of a snippet replaced by the snippet, and the snippets left out."""
+def _expanded(
+    directives: Sequence[Directive], snippets: Mapping[str, Sequence[Directive]], *, own_lines: bool = False,
+) -> List[Directive]:
+    """``directives`` with each ``import`` of a snippet replaced by the snippet, and the snippets left out.
+
+    What a snippet brings has the line of the ``import``, or with ``own_lines`` its own: for snippets of the same file.
+    """
     result: List[Directive] = []
     blocks = 0
 
@@ -205,7 +210,7 @@ def _expanded(directives: Sequence[Directive], snippets: Mapping[str, Sequence[D
         moved = Directive(
             entry.words, outer.blocks + entry.blocks[1:],
             outer.parents + tuple(base + number for number in entry.parents[1:]),
-            base + entry.opens if entry.opens else 0, outer.line)
+            base + entry.opens if entry.opens else 0, entry.line if own_lines else outer.line)
         place(moved, depth)
 
     def place(entry: Directive, depth: int) -> None:

@@ -215,6 +215,11 @@ def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
                 *([f"Add them to {by_hand} by hand from a fresh 'python -m dlux startproject' (docs/check.md, stored-files)."] if by_hand else []),
             ]),
         ))
+    if not exposed and not state["open"] and state["own"]:
+        results.append(_result(
+            WARN, "stored-files", f"Stored files are handed out on a route Composer did not generate: {media_migration.describe_own(state)}.",
+            "Copy the headers of a fresh project's /media/ routes into it (docs/proxy.md, how stored files are served).",
+        ))
     if not results:
         results.append(_result(OK, "proxy-config", "The proxy files are there, and stored files are asked for."))
     return results

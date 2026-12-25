@@ -10,6 +10,7 @@ from ..proxy_cleanup import OLD_NGINX_FILES, old_proxy_files
 from ..safe_files import read_stack_text
 from .access_rules import classify, CUSTOM, LEGACY, open_routes, PRIVATE
 from .generated_routes import MEDIA_ACCESS_FLOOR
+from .own_routes import own_routes, OwnRoute
 from .serving_headers import _hardenable, serving_gaps
 
 CADDYFILE = Path(".proxy") / "Caddyfile"
@@ -63,14 +64,20 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
 
     ``gaps`` maps each private file to what it does not send (`serving_gaps`);
     ``hardenable`` lists those `harden` can complete, the rest need a human.
+
+    ``own`` maps a private file, or a file in ``.proxy/sites/``, to the project's own routes that do not send every
+    header (`own_routes`). They count for no repair and no schema.
     """
-    files, gaps, hardenable, opened = {}, {}, [], {}
+    files, gaps, hardenable, opened, own = {}, {}, [], {}, {}
     caddyfile = project_root / CADDYFILE
     snippets = proxy_syntax.caddy_snippets(read_stack_text(caddyfile)) if caddyfile.is_file() else {}
     for path in sorted((project_root / SITES).glob("*.caddy")):
         text = read_stack_text(path) if path.is_file() else ""
-        if routes := open_routes(text, "caddy", {**snippets, **proxy_syntax.caddy_snippets(text)}):
+        known = {**snippets, **proxy_syntax.caddy_snippets(text)}
+        if routes := open_routes(text, "caddy", known):
             opened[str(SITES / path.name)] = routes
+        elif lacking := own_routes(text, "caddy", known, site=True):
+            own[str(SITES / path.name)] = lacking
     old = [(relative, project_root / relative, "nginx") for relative in old_proxy_files(project_root, compose_files)]
     for relative, path, kind in (*_proxy_files(project_root), *old):
         contents = read_stack_text(path)
@@ -84,6 +91,8 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
             gaps[str(relative)] = missing
             if relative not in OLD_NGINX_FILES and _hardenable(contents, kind):
                 hardenable.append(str(relative))
+        if state == PRIVATE and (lacking := own_routes(contents, kind)):
+            own[str(relative)] = lacking
     outdated = sorted(str(relative) for relative, _path, _kind in old if str(relative) in files)
     return {
         "exposed": LEGACY in files.values(),
@@ -94,6 +103,7 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
         "open": dict(sorted(opened.items())),
         "gaps": gaps,
         "hardenable": sorted(hardenable),
+        "own": dict(sorted(own.items())),
     }
 
 
@@ -102,3 +112,14 @@ def describe_open(state: Mapping[str, Any]) -> str:
     return ", ".join(
         f"{name} line {line} ({where})" for name, routes in state["open"].items() for where, line in routes
     )
+
+
+def describe_own(state: Mapping[str, Any]) -> str:
+    """What each of the project's own routes in ``inspect``'s ``state`` lacks, by file and line."""
+
+    def one(name: str, route: OwnRoute) -> str:
+        if not route.where:
+            return f"{name} asks the app about stored files, but shows no route that sends them"
+        return f"{name} line {route.line} ({route.where}) does not show {', '.join(route.missing)}"
+
+    return "; ".join(one(name, route) for name, routes in state["own"].items() for route in routes)

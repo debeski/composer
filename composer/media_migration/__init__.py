@@ -34,8 +34,9 @@ from .generated_routes import (
     _NGINX_HEADER_LINES, ACCESS_URI, caddy_media_blocks, caddy_media_snippet, CADDY_SNIPPET, DISPOSITION,
     MAINTENANCE_GAP, MEDIA_ACCESS_FLOOR, MEDIA_CSP_HEADER, nginx_media_blocks, nginx_media_maps, NOSNIFF,
 )
+from .own_routes import own_routes
 from .project_state import (
-    _proxy_files, by_hand_reason, CADDYFILE, describe_open, inspect, NGINX_TEMPLATE, old_proxy_way_out,
+    _proxy_files, by_hand_reason, CADDYFILE, describe_open, describe_own, inspect, NGINX_TEMPLATE, old_proxy_way_out,
 )
 from .proxy_blocks import _block
 from .proxy_update import apply_proxy_updates
@@ -45,7 +46,7 @@ from .serving_headers import harden, serving_gaps
 __all__ = [
     "_block", "_NGINX_HEADER_LINES", "_plan", "_proxy_files", "ACCESS_URI", "apply_proxy_updates", "by_hand_reason",
     "caddy_media_blocks", "caddy_media_snippet", "CADDY_SNIPPET", "CADDYFILE", "classify", "CUSTOM", "describe_open",
-    "DISPOSITION", "harden", "inspect", "LEGACY", "MAINTENANCE_GAP", "MEDIA_ACCESS_FLOOR", "MEDIA_CSP_HEADER",
-    "migrate", "migrate_caddyfile", "migrate_nginx", "nginx_media_blocks", "nginx_media_maps", "NGINX_TEMPLATE",
-    "NOSNIFF", "old_proxy_way_out", "open_routes", "preview", "PRIVATE", "serving_gaps",
+    "describe_own", "DISPOSITION", "harden", "inspect", "LEGACY", "MAINTENANCE_GAP", "MEDIA_ACCESS_FLOOR",
+    "MEDIA_CSP_HEADER", "migrate", "migrate_caddyfile", "migrate_nginx", "nginx_media_blocks", "nginx_media_maps",
+    "NGINX_TEMPLATE", "NOSNIFF", "old_proxy_way_out", "open_routes", "own_routes", "preview", "PRIVATE", "serving_gaps",
 ]

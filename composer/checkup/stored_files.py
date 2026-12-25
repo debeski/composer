@@ -79,10 +79,23 @@ class StoredFilesMixin:
                 "Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
             )
-        if not state["files"]:
-            return _result(OK, "stored-files", "No /media/ route in the proxy config.")
         if state["gaps"]:
             return self._media_serving_gaps(state)
+        if state["own"]:
+            restart = " or ".join(sorted({"caddy" if name.endswith(("Caddyfile", ".caddy")) else "nginx" for name in state["own"]}))
+            return _result(
+                WARN,
+                "stored-files",
+                f"The proxy hands out stored files on a route Composer did not generate: {media_migration.describe_own(state)}. "
+                "Without these headers an uploaded HTML or SVG file can open as a page of this site.",
+                fix="Copy the headers of the /media/ routes in a fresh 'python -m dlux startproject' into that route "
+                "(docs/proxy.md, how stored files are served), or use those routes in its place; Composer does not change "
+                f"it. Then run './start.sh restart {restart}'. Headers that another file brings cannot be seen here.",
+                manual=f"give {', '.join(state['own'])} the stored-files headers by hand (docs/proxy.md, how stored files "
+                f"are served), then ./start.sh restart {restart}",
+            )
+        if not state["files"]:
+            return _result(OK, "stored-files", "No /media/ route in the proxy config.")
         return _result(
             OK,
             "stored-files",
