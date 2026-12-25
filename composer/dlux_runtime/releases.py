@@ -5,21 +5,32 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from .. import request_files
 from ..versions import try_parse
 from .activation import _atomic_write
 from .layout import _VERSION_DIR_RE, DluxRuntimeError, normalize_version, version_sort_key
 
 QUARANTINE_REASON_FILENAME = "quarantine-reason.txt"
+#: A release on its way into ``releases/``, under ``staging/``.
+INCOMING_PREFIX = "incoming-"
 
 
 class ReleasesMixin:
     """Stages, verifies and quarantines releases."""
 
     # -- staging --------------------------------------------------------
+
+    def staging_folder(self) -> Path:
+        """``staging/`` as a folder of this volume; a link or a file at its name is set aside, never followed."""
+        if self.staging.is_symlink() or (self.staging.exists() and not self.staging.is_dir()):
+            request_files.refuse(self.staging, "it is not a folder")
+        self.staging.mkdir(parents=True, exist_ok=True)
+        return self.staging
 
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
@@ -39,19 +50,20 @@ class ReleasesMixin:
         target = self.release_path(version)
         if target.exists() and not overwrite:
             return target
-        incoming = self.staging / "incoming"
-        if incoming.exists():
-            shutil.rmtree(incoming)
-        self.staging.mkdir(parents=True, exist_ok=True)
+        staging = self.staging_folder()
+        for entry in os.scandir(staging):  # A killed run's copy.
+            if entry.name.startswith(INCOMING_PREFIX) and entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+        holder = Path(tempfile.mkdtemp(prefix=INCOMING_PREFIX, dir=staging))
+        incoming = holder / version
         try:
             shutil.move(str(source), str(incoming))
             if target.exists():
                 shutil.rmtree(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             os.rename(incoming, target)
-        except BaseException:
-            shutil.rmtree(incoming, ignore_errors=True)
-            raise
+        finally:
+            shutil.rmtree(holder, ignore_errors=True)
         return target
 
     def verify_release(self, version) -> dict:

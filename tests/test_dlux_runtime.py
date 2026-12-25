@@ -168,6 +168,36 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(self.runtime.staged_versions(), [])
         self.assertIn("health check failed", (moved / "quarantine-reason.txt").read_text())
 
+    def test_what_a_killed_run_left_in_staging_is_cleared(self):
+        src = _stage_source(self.root, "1.8.0")
+        (self.runtime.staging / "incoming-x" / "1.8.0" / "dlux").mkdir(parents=True)
+        (self.runtime.staging / "unpacked").mkdir()
+        target = self.runtime.stage_release("1.8.0", src)
+        self.assertEqual([entry.name for entry in target.iterdir()], ["dlux"])
+        self.assertFalse(src.exists())
+        self.assertEqual([entry.name for entry in self.runtime.staging.iterdir()], ["unpacked"])
+
+    def test_staging_is_always_a_folder_of_the_volume(self):
+        other = self.root / "other"
+        for name in ("incoming", "incoming-x"):
+            (other / name).mkdir(parents=True)
+            (other / name / "keep.txt").touch()
+        staging = self.runtime.staging
+        for number, plant in enumerate((
+            lambda: staging.symlink_to(other), lambda: staging.symlink_to(self.root / "nowhere"), staging.touch,
+            lambda: (staging.mkdir(), (staging / "incoming-x").symlink_to(other)),
+        )):
+            with self.subTest(number), patch("sys.stdout"):
+                if staging.is_dir():
+                    shutil.rmtree(staging)
+                self.runtime.root.mkdir(parents=True, exist_ok=True)
+                plant()
+                self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
+                self.assertTrue((self.runtime.release_path("1.8.0") / "dlux").is_dir())
+                self.assertFalse(staging.is_symlink())
+                self.assertEqual(sorted(str(p.relative_to(other)) for p in other.rglob("*.txt")),
+                                 ["incoming-x/keep.txt", "incoming/keep.txt"])
+
 
 class QuarantineRecordTests(unittest.TestCase):
     def setUp(self):

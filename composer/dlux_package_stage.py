@@ -159,6 +159,6 @@ class StagedRelease:
         # assess() re-reads the manifest *inside* the wheel: it fails unless the
         # release names this version and declares itself inline-safe.
         release_source.assess(candidate, self.wheel)
-        workdir = Path(workdir or self.runtime.staging)
+        workdir = Path(workdir or self.runtime.staging_folder())
         workdir.mkdir(parents=True, exist_ok=True)
         return candidate, release_source.unpack(self.wheel, workdir / "unpacked")
