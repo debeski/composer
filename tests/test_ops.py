@@ -146,6 +146,12 @@ class OpsResponderTests(unittest.TestCase):
         self.assertGreater(len(shown), 40000)
         self.assertTrue(shown.startswith('{"level"'), "cut at a line")
 
+    def test_one_long_last_line_keeps_its_end(self):
+        logs = "short\n" * 10 + "س" * 12000 + "end"
+        shown = self._answer_with(logs=logs)["logs"]
+        self.assertTrue(logs.endswith(shown))
+        self.assertGreater(len(shown), 5000)
+
     def test_long_diffs_are_shortened_until_djangolux_can_read_the_result(self):
         diff = "".join(f'-      OLD_{i}: "value"\n' for i in range(1000))[:20000]
         repairs = [{"name": f"r{i}", "files": ["compose.yml"], "diff": diff, "note": ""} for i in range(4)]

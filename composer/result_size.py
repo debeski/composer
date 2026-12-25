@@ -59,5 +59,6 @@ def shorten_logs(result: dict, excess: Callable[[], int]) -> None:
             break
         text = text[max(1, over // 6 + 1):]
         newline = text.find("\n")
-        text = text[newline + 1:] if newline >= 0 else ""
+        # From the next whole line on; of one long last line, its end.
+        text = text[newline + 1:]
         result["logs"] = text
