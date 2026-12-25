@@ -230,6 +230,24 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in runner.call_args_list if "rm" in call.args[0]], [])
             self.assertFalse((root / ".xclude").exists())
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes read-only folders")
+    def test_an_archive_that_cannot_be_written_stops_apply_before_a_container_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            create_project(root)
+            (root / ".xclude").mkdir()
+            (root / ".xclude").chmod(0o555)
+            before = (root / "compose.yml").read_text(encoding="utf-8")
+            runner = Mock(side_effect=docker_ok)
+            try:
+                with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+                        self.assertRaises(OSError):
+                    enable_agent(str(root), apply=True, command_runner=runner)
+            finally:
+                (root / ".xclude").chmod(0o755)
+            self.assertEqual([call.args[0] for call in runner.call_args_list if "rm" in call.args[0]], [])
+            self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), before)
+
     def test_a_file_that_cannot_be_written_is_a_message_and_exit_2(self):
         for run, parse, name in (
             (run_enable_agent, parse_enable_agent_args, "enable_agent"),

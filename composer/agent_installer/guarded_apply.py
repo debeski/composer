@@ -28,12 +28,18 @@ def _backup_root(project_root: Path) -> Path:
     return destination
 
 
-def _write_compose(project_root: Path, compose_path: Path, contents: str) -> Path:
-    """Archive ``compose_path`` under a new backup root, then rewrite it in place; return the backup root."""
+def _archive_compose(project_root: Path, compose_path: Path) -> Path:
+    """Archive ``compose_path`` under a new backup root, and return that."""
     backup_root = _backup_root(project_root)
     safe_files.archive_stack_file(
         compose_path, backup_root / compose_path.relative_to(project_root), root=project_root
     )
+    return backup_root
+
+
+def _write_compose(project_root: Path, compose_path: Path, contents: str) -> Path:
+    """Archive ``compose_path``, then rewrite it in place; return the backup root."""
+    backup_root = _archive_compose(project_root, compose_path)
     safe_files.rewrite_stack_file(compose_path, contents, root=project_root)
     return backup_root
 
@@ -178,10 +184,13 @@ def _apply_stack_migration(
         raise AgentInstallError("Docker Compose v2 is required to apply the stack migration.")
     _validate_migration(command_runner, project_root, contents, updated)
     dropped = sorted(_service_names(contents) - _service_names(updated)) if changed else []
-    if dropped:
-        _remove_service_containers(project_root, compose_path, name_match.group(1), dropped, command_runner)
     if changed:
-        result["backup_root"] = str(_write_compose(project_root, compose_path, updated))
+        # The archive first: a folder or disk that cannot take it stops the command while everything still runs.
+        backup_root = _archive_compose(project_root, compose_path)
+        if dropped:
+            _remove_service_containers(project_root, compose_path, name_match.group(1), dropped, command_runner)
+        safe_files.rewrite_stack_file(compose_path, updated, root=project_root)
+        result["backup_root"] = str(backup_root)
     result["applied"] = True
     return result
 

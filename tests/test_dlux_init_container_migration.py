@@ -144,6 +144,19 @@ class MigrationTests(unittest.TestCase):
             '      org.dlux.post-start: "', '      - "org.dlux.post-start=', 1)
         self.assertEqual(yaml.safe_load(_migrate(listed))["services"]["web"]["labels"], ["org.dlux.restart=safe"])
 
+    def test_a_label_over_two_lines_is_dropped_whole(self):
+        for listed in (False, True):
+            with self.subTest(listed=listed):
+                source = DEPLOYED
+                if listed:
+                    source = source.replace('      org.dlux.restart: "safe"\n', '      - "org.dlux.restart=safe"\n', 1)
+                start = source.index("      org.dlux.post-start: ")
+                end = source.index("\n", start) + 1
+                written = ("      - org.dlux.post-start=python manage.py\n          migrator\n" if listed
+                           else "      org.dlux.post-start: python manage.py\n        migrator\n")
+                labels = yaml.safe_load(_migrate(source[:start] + written + source[end:]))["services"]["web"]["labels"]
+                self.assertEqual(labels, ["org.dlux.restart=safe"] if listed else {"org.dlux.restart": "safe"})
+
     def test_lists_written_at_the_depth_of_their_key_keep_it(self):
         web = """  web:
     image: demoproj:latest

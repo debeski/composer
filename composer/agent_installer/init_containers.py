@@ -34,6 +34,21 @@ def init_container_host(services) -> str:
     return "worker" if "worker" in services else "celery"
 
 
+def _drop_label(block: str, name: str) -> str:
+    """``block`` without the label, written as a key or as a list item, over one or more lines."""
+    kept = []
+    depth = None
+    for line in block.splitlines(True):
+        indent = len(line) - len(line.lstrip())
+        if depth is not None and line.strip() and indent > depth:
+            continue
+        found = re.match(rf"""(      |[ ]+- )["']?{re.escape(name)}["']?[ ]*[:=]""", line)
+        depth = indent if found else None
+        if not found:
+            kept.append(line)
+    return "".join(kept)
+
+
 def _transform_to_init_containers(contents: str, project_slug: str) -> str:
     """Retire the dlux-updater service in favour of Compose init containers.
 
@@ -87,8 +102,7 @@ def _transform_to_init_containers(contents: str, project_slug: str) -> str:
     web = _service_block_span(updated, "web")
     if web is not None:
         block = updated[web[0]:web[1]]
-        label = re.escape(POST_START_LABEL)
-        stripped = re.sub(rf"""(?m)^(?:      {label}:| +- ["']?{label}=).*\n""", "", block)
+        stripped = _drop_label(block, POST_START_LABEL)
         stripped = re.sub(r"(?m)^    post_start:[ \t]*\n(?:^(?:      .*)?\n)*", "", stripped)
         stripped = _drop_empty_key(stripped, "labels")
         updated = updated[:web[0]] + stripped + updated[web[1]:]
