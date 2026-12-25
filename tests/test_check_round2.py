@@ -473,6 +473,23 @@ class ScaffoldDriftLeftoverTests(_Project):
         self.assertEqual(self._check(["bash", "-c", "echo hi && exec uvicorn shop.asgi:app"])["level"], OK)
         self.assertIn("uvicorn", self._check(["bash", "-c", "echo hi && uvicorn shop.asgi:app"])["message"])
 
+    def test_a_statement_that_starts_with_exec_passes_whatever_launches_the_server(self):
+        self.source()
+        for script in ("python manage.py migrate && exec python -m dlux.updater.supervisor -- gunicorn shop.wsgi",
+                       "WORKERS=2 exec tini -- gunicorn shop.wsgi",
+                       "echo \"Starting gunicorn\"; exec gunicorn shop.wsgi",
+                       "echo 'Starting (gunicorn; 2 workers)' && exec gunicorn shop.wsgi",
+                       "printf '%s\\n' Starting gunicorn\nexec gunicorn shop.wsgi"):
+            with self.subTest(script):
+                self.assertEqual(self._check(["sh", "-c", script])["level"], OK)
+        for script in ("python -m dlux.updater.supervisor -- gunicorn shop.wsgi",
+                       "echo \"Starting gunicorn\"; gunicorn shop.wsgi",
+                       "echo Starting gunicorn && WORKERS=2 gunicorn shop.wsgi",
+                       "exec python worker.py & gunicorn shop.wsgi",
+                       "echo go | gunicorn shop.wsgi"):
+            with self.subTest(script):
+                self.assertIn("starts gunicorn from a shell without 'exec'", self._check(["sh", "-c", script])["message"])
+
     def test_an_entrypoint_running_the_command_as_its_child_is_named(self):
         self.source()
         self.write("entrypoint.sh", "#!/bin/sh\numask 0002\npython -m dlux.mount_access gate\n\"$@\"\n")

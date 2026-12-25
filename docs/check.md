@@ -984,7 +984,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   - a `web` command whose shell (`sh`/`bash … -c '…'`) starts `gunicorn`, `uvicorn`,
     `daphne`, `hypercorn` or `manage.py runserver` without `exec`, so a stop or a
     supervisor restart signals the shell, not the server (the scaffold writes
-    `exec gunicorn …` and `exec python manage.py runserver …`);
+    `exec gunicorn …` and `exec python manage.py runserver …`). A launcher between the two
+    is fine (`exec tini -- gunicorn …`), and a name in an `echo` does not count;
   - `CELERY_*` keys in `x-` blocks or a service's `environment` (every active Compose
     file, `compose.dev.yml` with `-d`) while no service runs Celery (none named
     `celery`, `celery-beat` or `beat`, and no `command`/`entrypoint` naming it). A

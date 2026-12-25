@@ -17,6 +17,11 @@ class ScaffoldDriftMixin:
         r"(?<![\w./-])(?:python[0-9.]*\s+(?:-m\s+)?)?(gunicorn|uvicorn|daphne|hypercorn|manage\.py\s+runserver)(?![\w.-])"
     )
     _SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\||\||\bthen\b|\belse\b|\bdo\b|\(|\{")
+    _EXEC = re.compile(r"\s*(?:\w+=\S*\s+)*exec\s[^&]*")
+    # What a shell prints is not what it runs.
+    _PRINTED = re.compile(
+        r"""(?<![\w./-])(echo|printf)\b(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|<>()"']+))*"""
+    )
     _SHELLS = ("sh", "bash", "dash", "ash", "zsh")
 
     @classmethod
@@ -39,10 +44,11 @@ class ScaffoldDriftMixin:
         ]
         found: List[str] = []
         for script in scripts:
+            script = cls._PRINTED.sub(r"\1", script)
             for match in cls._WEB_SERVER.finditer(script):
                 bounds = list(cls._SHELL_STATEMENT.finditer(script, 0, match.start()))
                 before = script[bounds[-1].end() if bounds else 0:match.start()]
-                if not re.fullmatch(r"\s*exec\s+(?:\w+=\S*\s+)*", before):
+                if not cls._EXEC.fullmatch(before):
                     name = re.sub(r"\s+", " ", match.group(1))
                     if name not in found:
                         found.append(name)
