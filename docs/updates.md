@@ -414,13 +414,16 @@ the quarantine still decide.
    and a check that could not run are each tried three times, 10 and 30 seconds
    apart, before the release is refused. An invalid attestation or a digest
    mismatch is never tried again;
-3. unpacks only the `dlux` package and its `django_lux-*.dist-info` into the
-   runtime volume's `staging/`. Any other top-level entry in the wheel (a
+3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: with
+   `composer-executor`, from the Updates card, into the runtime volume's `staging/`,
+   otherwise into the container's own temporary folder. Any other top-level entry in the wheel (a
    `sitecustomize.py`, a `.pth` file, another package) refuses the release, so
    nothing but DjangoLux reaches the app's interpreter path. So does an archive
-   that unpacks to more than 256 MB, or one the volume has no room for with 16 MB
+   that unpacks to more than 256 MB, or one that folder has no room for with 16 MB
    to spare (the message names the free space). A copy that is not staged, after
-   a refusal or a failure, is removed;
+   a refusal or a failure, is removed. A release appears in `releases/` only when it
+   is whole, so a volume that fills up on the way leaves nothing a rollback could
+   pick. A release staged again needs room for its second copy until then;
 4. refuses a release whose `requires.baked_image` floor the project image is
    below, read the way DjangoLux's supervisor reads it, before the backup: the
    supervisor would keep serving the baked DjangoLux, so activating it would only
