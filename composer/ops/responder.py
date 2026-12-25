@@ -47,11 +47,20 @@ class OpsResponder:
         self.last_token: Optional[str] = str(ack.get("token") or "") or None
         # Once per token: a replay of any recent token is skipped, not only the last.
         self.seen = request_files.RecentTokens.from_ack(ack)
+        #: The answer of an operation that ran and could not be written yet.
+        self.unpublished: Optional[dict] = None
+
+    def _owed(self, token: str) -> Optional[dict]:
+        kept = self.unpublished
+        return kept if kept is not None and kept["token"].strip() == token.strip() else None
 
     def pending(self) -> Optional[dict]:
+        """The request waiting for an answer: not run yet, or its answer not written yet."""
         request = _read_json(self.request)
         token = str(request.get("token") or "").strip()
-        if not token or token == self.last_token or token in self.seen:
+        if not token:
+            return None
+        if (token == self.last_token or token in self.seen) and self._owed(token) is None:
             return None
         return request
 
@@ -60,11 +69,25 @@ class OpsResponder:
         self.last_token = token
 
     def answer(self) -> Optional[str]:
-        """Perform a pending operation and publish its result. Never raises."""
+        """Perform a pending operation and publish its result. Never raises.
+
+        An operation is not run again because its answer could not be written (a
+        full volume): the answer is kept, and written by a later call.
+        """
         request = self.pending()
         if request is None:
             return None
         token = str(request["token"])
+        payload = self._owed(token)
+        if payload is None:
+            self._remember(token)
+            payload = self._perform(request, token)
+            if payload is None:
+                return token
+        return self._publish(payload)
+
+    def _perform(self, request: dict, token: str) -> Optional[dict]:
+        """Run the named operation; its result document, or None when a helper writes the answer itself."""
         operation = str(request.get("operation") or "").strip().lower()
         handler = HANDLERS.get(operation)
         error = ""
@@ -89,12 +112,10 @@ class OpsResponder:
                     error = f"The operation {operation!r} returned no usable result."
 
         if isinstance(result, dict) and result.pop("deferred", False) and not error:
-            # The helper container owns this answer. Remember the token so the
-            # loop does not start it twice while it runs.
-            self._remember(token)
-            return token
+            # The helper container owns this answer.
+            return None
         error = strip_terminal_controls(error)
-        payload = {
+        return {
             "schema_version": 1,
             "token": token,
             "operation": operation,
@@ -102,6 +123,9 @@ class OpsResponder:
             "error": error,
             **_plain(result),
         }
+
+    def _publish(self, payload: dict) -> Optional[str]:
+        token, operation = payload["token"], payload["operation"]
         # Result first, then the ack: DjangoLux reads the result only after it
         # sees the ack, so an ack can never point at a result that is not there.
         try:
@@ -110,12 +134,14 @@ class OpsResponder:
                 "token": token,
                 "operation": operation,
                 "exit_code": payload.get("exit_code", 0),
-                "error": error,
+                "error": payload["error"],
                 "finished_at": payload["finished_at"],
                 "recent_tokens": self.seen.persisted_with(token),
             })
         except OSError as exc:
-            print(f"⚠ operation {operation} could not be published: {redact_text(str(exc))}", flush=True)
+            if self.unpublished is not payload:
+                print(f"⚠ operation {operation} could not be published: {redact_text(str(exc))}", flush=True)
+            self.unpublished = payload
             return None
-        self._remember(token)
+        self.unpublished = None
         return token

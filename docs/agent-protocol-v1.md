@@ -41,7 +41,8 @@ and the agent (or `watch`) publishes `state/ops-result.json` and
 `ops-request.json.ack` under that token, once per token and across restarts. The
 operation runs beside the agent's loop, one at a time: check requests, the relay
 and availability keep answering while it waits on the executor, and an image or
-package update waits for it to finish.
+package update waits for it to finish. An answer that cannot be written (a full
+volume) is kept in memory and written once it can be; the operation is not run again.
 `composer/ops/` owns the table of operations that exist (`HANDLERS`); anything
 else is refused with a message rather than attempted, and the request carries no
 command, path or flag. The operation name is the whole input, except that the

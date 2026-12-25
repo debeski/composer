@@ -6,6 +6,7 @@ from being read as the current one, and the rule that one request is answered
 exactly once — including across a restart of this process.
 """
 
+import errno
 import json
 import uuid
 import os
@@ -110,6 +111,36 @@ class OpsResponderTests(unittest.TestCase):
             self.responder.answer()
         restarted = OpsResponder(WatchRuntime(_args(self.state / "image-update-request.json")))
         self.assertIsNone(restarted.pending())
+
+    def test_an_answer_that_cannot_be_written_is_kept_and_the_operation_not_repeated(self):
+        self._request(operation="service-restart")
+        calls = []
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with patch.dict("composer.ops.responder.HANDLERS", {
+            "service-restart": lambda runtime, request: (calls.append(1), {"exit_code": 0, "findings": []})[1],
+        }), patch("builtins.print"):
+            with patch("composer.safe_files.shared_volume.os.fsync", side_effect=full):
+                for _ in range(3):
+                    self.assertIsNone(self.responder.answer())
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(self.responder.ack.exists())
+            self.assertIsNotNone(self.responder.pending(), "the answer is still owed")
+            self.assertEqual(self.responder.answer(), "run-1")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self._result()["token"], "run-1")
+        self.assertEqual(self._ack()["recent_tokens"], ["run-1"])
+        self.assertIsNone(self.responder.pending())
+
+    def test_a_new_request_replaces_an_answer_that_could_not_be_written(self):
+        self._request(token="run-1")
+        with self._findings([]), patch("builtins.print"):
+            with patch("composer.safe_files.shared_volume.os.fsync", side_effect=OSError("full")):
+                self.responder.answer()
+            self._request(token="run-2")
+            self.assertEqual(self.responder.answer(), "run-2")
+            self.assertEqual(self._result()["token"], "run-2")
+            self._request(token="run-1")
+            self.assertIsNone(self.responder.answer(), "run-1 already ran")
 
     def test_an_unknown_operation_is_refused_not_attempted(self):
         self._request(operation="restart-everything")
