@@ -88,17 +88,20 @@ def readable_secrets(model: Mapping[str, Any], project_root) -> List[str]:
     root = Path(project_root).resolve()
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     mounts = [volume for volume in (services.get("composer-agent") or {}).get("volumes") or () if isinstance(volume, dict)]
+
+    def place_of(volume) -> str:
+        """Where the mount lies: over a link inside the project, on what the link leads to."""
+        target = str(volume.get("target") or "").rstrip("/")
+        return str(Path(target).resolve()) if target.startswith(f"{root}/") else target
+
+    targets = [(place_of(volume), volume) for volume in mounts]
     found = []
     for place in (".env", "secrets/.env", ".secrets/.env"):
         if not (root / place).is_file():
             continue
-        inside = str(root / place)
-        over = [
-            volume for volume in mounts
-            if inside == str(volume.get("target") or "").rstrip("/")
-            or inside.startswith(str(volume.get("target") or "").rstrip("/") + "/")
-        ]
-        nearest = max(over, key=lambda volume: len(str(volume.get("target") or "").rstrip("/")), default=None)
+        inside = str((root / place).resolve())
+        over = [entry for entry in targets if inside == entry[0] or inside.startswith(entry[0] + "/")]
+        nearest = max(over, key=lambda entry: len(entry[0]), default=("", None))[1]
         if nearest and nearest.get("type") == "bind" and nearest.get("source") != "/dev/null":
             found.append(place)
     return found
