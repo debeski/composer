@@ -3,7 +3,9 @@
 import re
 
 from ..constants import POST_START_LABEL
-from .compose_blocks import _drop_depends_on_entry, _service_block_span, _service_names, AgentInstallError
+from .compose_blocks import (
+    _drop_depends_on_entry, _drop_empty_key, _service_block_span, _service_names, AgentInstallError,
+)
 
 # Markers the DjangoLux scaffold wrapped its updater service in, before 1.8.0
 # retired it.
@@ -85,10 +87,10 @@ def _transform_to_init_containers(contents: str, project_slug: str) -> str:
     web = _service_block_span(updated, "web")
     if web is not None:
         block = updated[web[0]:web[1]]
-        stripped = re.sub(rf'(?m)^      {re.escape(POST_START_LABEL)}:.*\n', "", block)
+        label = re.escape(POST_START_LABEL)
+        stripped = re.sub(rf"""(?m)^(?:      {label}:| +- ["']?{label}=).*\n""", "", block)
         stripped = re.sub(r"(?m)^    post_start:[ \t]*\n(?:^(?:      .*)?\n)*", "", stripped)
-        # Drop a `labels:` key left with no children.
-        stripped = re.sub(r"(?m)^    labels:[ \t]*\n(?=(?:^    \S|^  \S|\Z))", "", stripped)
+        stripped = _drop_empty_key(stripped, "labels")
         updated = updated[:web[0]] + stripped + updated[web[1]:]
 
     span = _service_block_span(updated, host)

@@ -69,13 +69,19 @@ def _service_block_span(contents: str, service: str):
     return header.start(), end
 
 
+def _drop_empty_key(block: str, key: str) -> str:
+    """Remove a service's ``key:`` when nothing is left under it, which Compose refuses. A list may start at the depth
+    of its key."""
+    return re.sub(
+        rf"(?m)^    {re.escape(key)}:[ \t]*\n"
+        r"(?=(?: {0,4}#.*\n|[ \t]*\n)*(?: {0,4}[^\s#-]| {0,4}(?:#.*)?\Z))",
+        "", block,
+    )
+
+
 def _drop_depends_on_entry(block: str, service: str) -> str:
     """Remove one `depends_on` entry, and the key itself if it empties."""
     entry = re.compile(
         rf"(?m)^      {re.escape(service)}:[ \t]*\n(?:^        \S.*\n)*"
     )
-    updated = entry.sub("", block)
-    # A `depends_on:` with no children is not valid Compose.
-    return re.sub(
-        r"(?m)^    depends_on:[ \t]*\n(?=(?:^    \S|^  \S|\Z))", "", updated
-    )
+    return _drop_empty_key(entry.sub("", block), "depends_on")

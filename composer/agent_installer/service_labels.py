@@ -51,6 +51,12 @@ def _post_start_blocks(contents: str) -> Dict[str, tuple[str, str]]:
     return found
 
 
+def _label_line(block: str, name: str, value: str) -> str:
+    """The line that adds a label to the service in ``block``, in the form its labels have: a list or a mapping."""
+    item = re.search(r"(?m)^    labels:\n(?:[ \t]*(?:#.*)?\n)*( *)- ", block)
+    return f'{item.group(1)}- "{name}={value}"\n' if item else f'      {name}: "{value}"\n'
+
+
 def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
     """Replace native Compose ``post_start`` hooks with the composer label.
 
@@ -85,7 +91,7 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
         )
         if updater_module:
             command = command.replace("dlux.updater.supervisor", updater_module.group(0))
-        label_line = f'      {POST_START_LABEL}: "{command}"\n'
+        label_line = _label_line(body, POST_START_LABEL, command)
         if "    labels:\n" in body:
             updated_body = body.replace("    labels:\n", "    labels:\n" + label_line, 1)
         else:
@@ -95,7 +101,6 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
     for service, (block, command) in blocks.items():
         if f"{POST_START_LABEL}:" in block:
             continue
-        label_line = f'      {POST_START_LABEL}: "{command}"\n'
         body_match = re.search(
             rf"(?ms)^  {re.escape(service)}:[ \t]*\n.*?(?=^  [A-Za-z0-9_-]+:[ \t]*$|\Z)", updated
         )
@@ -105,6 +110,7 @@ def _transform_post_start_to_label(contents: str, project_slug: str) -> str:
         if POST_START_LABEL in body:
             continue
         stripped = body.replace(block, "", 1)
+        label_line = _label_line(stripped, POST_START_LABEL, command)
         if "    labels:\n" in stripped:
             stripped = stripped.replace("    labels:\n", "    labels:\n" + label_line, 1)
         else:
@@ -128,7 +134,7 @@ def _ensure_restart_labels(contents: str, project_slug: str) -> str:
         block = updated[start:end]
         if "org.dlux.restart" in block:
             continue
-        label_line = f'      org.dlux.restart: "{RESTART_LABELS[service]}"\n'
+        label_line = _label_line(block, "org.dlux.restart", RESTART_LABELS[service])
         if "    labels:\n" in block:
             rewritten = block.replace("    labels:\n", "    labels:\n" + label_line, 1)
         else:

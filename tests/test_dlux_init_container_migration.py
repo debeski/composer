@@ -139,6 +139,31 @@ class MigrationTests(unittest.TestCase):
         """It ran after health; the same work now runs before start."""
         self.assertNotIn("org.dlux.post-start", self.model["services"]["web"]["labels"])
 
+    def test_the_hook_is_dropped_from_labels_written_as_a_list(self):
+        listed = DEPLOYED.replace('      org.dlux.restart: "safe"\n', '      - "org.dlux.restart=safe"\n', 1).replace(
+            '      org.dlux.post-start: "', '      - "org.dlux.post-start=', 1)
+        self.assertEqual(yaml.safe_load(_migrate(listed))["services"]["web"]["labels"], ["org.dlux.restart=safe"])
+
+    def test_lists_written_at_the_depth_of_their_key_keep_it(self):
+        web = """  web:
+    image: demoproj:latest
+    volumes:
+    - static:/app/staticfiles:rw
+    labels:
+    # for Composer
+    - org.dlux.restart=safe
+    - "org.dlux.post-start=python manage.py migrator"
+    depends_on:
+    - db
+
+"""
+        start, end = DEPLOYED.index("  web:\n"), DEPLOYED.index("  # DjangoLux updater start\n")
+        migrated = yaml.safe_load(_migrate(DEPLOYED[:start] + web + DEPLOYED[end:]))["services"]["web"]
+        self.assertEqual(migrated, {
+            "image": "demoproj:latest", "volumes": ["static:/app/staticfiles:rw"],
+            "labels": ["org.dlux.restart=safe"], "depends_on": ["db"],
+        })
+
     def test_native_post_start_hook_is_dropped_too(self):
         source = DEPLOYED.replace(
             '    labels:\n      org.dlux.restart: "safe"\n      org.dlux.post-start: "python -m dlux.updater.supervisor --no-watch -- python manage.py migrator"\n',
@@ -182,6 +207,13 @@ volumes:""")
     def test_the_key_is_removed_when_its_last_entry_goes(self):
         model = yaml.safe_load(_migrate(self.SOURCE))
         self.assertNotIn("depends_on", model["services"]["celery"])
+
+    def test_the_key_is_removed_at_the_end_of_a_service_too(self):
+        source = self.SOURCE.replace(
+            "        condition: service_healthy\n    networks:\n      - internal\n\nvolumes:",
+            "        condition: service_healthy\n\nvolumes:")
+        self.assertNotEqual(source, self.SOURCE)
+        self.assertNotIn("depends_on", yaml.safe_load(_migrate(source))["services"]["celery"])
 
 
 class ComposeValidationTests(unittest.TestCase):

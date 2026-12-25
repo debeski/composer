@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tests.compose_model import docker_ok
+from tests.compose_model import docker_ok, resolve
 from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent, run_enable_executor
 from composer.cli import parse_enable_agent_args, parse_enable_executor_args
 
@@ -309,6 +309,35 @@ volumes:
         self.assertIn('      org.dlux.restart: "safe"\n      existing: "kept"', updated)
         self.assertNotIn("custom:\n    labels:", updated)
         self.assertEqual(_ensure_restart_labels(updated, "demo"), updated)
+
+    def test_labels_written_as_a_list_stay_a_list(self):
+        from composer.agent_installer import normalize_restart_labels
+
+        source = """name: demo
+services:
+  web:
+    image: demo:latest
+    labels:
+      # for the proxy
+      - "traefik.enable=true"
+  worker:
+    image: demo:latest
+    labels:
+    - own=1
+  db:
+    image: postgres:17
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "compose.yml"
+            path.write_text(source, encoding="utf-8")
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
+                normalize_restart_labels(
+                    temp_dir, apply=True, allow_unverified_dlux=True, command_runner=Mock(side_effect=docker_ok))
+            services = resolve([path])["services"]
+            self.assertEqual(normalize_restart_labels(temp_dir)["files"], [])
+        self.assertEqual(services["web"]["labels"], {"org.dlux.restart": "safe", "traefik.enable": "true"})
+        self.assertEqual(services["worker"]["labels"], {"org.dlux.restart": "safe", "own": "1"})
+        self.assertEqual(services["db"]["labels"], {"org.dlux.restart": "protected"})
 
 
 DEV_OVERRIDE_LEGACY = """name: demo

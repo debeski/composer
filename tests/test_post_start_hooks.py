@@ -273,6 +273,20 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         updated = _transform_post_start_to_label(missing, "demo")
         self.assertIn("python -m tools.dlux_runtime_supervisor --no-watch", updated)
 
+    def test_labels_written_as_a_list_stay_a_list(self):
+        hook = LEGACY_COMPOSE.replace('      org.dlux.restart: "safe"\n', '      - "org.dlux.restart=safe"\n')
+        self.assertNotEqual(hook, LEGACY_COMPOSE)
+        none = hook.replace(
+            "    post_start:\n      # keep collectstatic on the runtime-active release\n"
+            f"      - command: {MIGRATOR}\n",
+            "",
+        ).replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+        for source, command in ((hook, MIGRATOR), (none, DEFAULT_MIGRATOR_COMMAND)):
+            updated = _transform_post_start_to_label(source, "demo")
+            self.assertIn(
+                f'    labels:\n      - "org.dlux.post-start={command}"\n      - "org.dlux.restart=safe"\n', updated)
+            self.assertEqual(_transform_post_start_to_label(updated, "demo"), updated)
+
     def test_transform_is_idempotent(self):
         once = _transform_post_start_to_label(LEGACY_COMPOSE, "demo")
         self.assertEqual(_transform_post_start_to_label(once, "demo"), once)
