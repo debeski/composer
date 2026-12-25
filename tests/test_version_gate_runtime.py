@@ -494,7 +494,7 @@ class PlainStartStackGateTests(unittest.TestCase):
         order = []
         with mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
                 mock.patch("sys.argv", ["composer", *argv]), \
-                mock.patch("composer.launcher.install_hangup_guard"), \
+                mock.patch("composer.launcher.pipeline.install_hangup_guard"), \
                 redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
             launcher = DockerComposeLauncher()
             launcher.services = ["web"]

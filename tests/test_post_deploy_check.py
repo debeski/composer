@@ -148,9 +148,9 @@ def _deploy(launcher, argv, *, health=(True, ""), environ=None, check_code=0):
         return check_code
 
     code = 0
-    with patch("sys.argv", ["composer", *argv]), patch("composer.launcher.install_hangup_guard"), \
+    with patch("sys.argv", ["composer", *argv]), patch("composer.launcher.pipeline.install_hangup_guard"), \
             patch.dict(os.environ, environ or {}, clear=False), \
-            patch("composer.launcher.post_check.run", fake_run), \
+            patch("composer.launcher.pipeline.post_check.run", fake_run), \
             redirect_stdout(StringIO()), redirect_stderr(StringIO()):
         try:
             launcher.run()
