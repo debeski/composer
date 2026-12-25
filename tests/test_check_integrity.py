@@ -973,8 +973,8 @@ class OperationsPreviewTests(_Project):
         previous = os.getcwd()
         os.chdir(self.root)
         try:
-            with patch.object(ops, "_PREVIEWABLE", ()), \
-                    patch.multiple(ops, **{name: (lambda _launcher, value=value: value) for name, value in quiet.items()}):
+            with patch.object(ops.deployment_check, "_PREVIEWABLE", ()), \
+                    patch.multiple(ops.deployment_check, **{name: (lambda _launcher, value=value: value) for name, value in quiet.items()}):
                 repairs, _digest = ops._dry_run_repairs(launcher, SimpleNamespace(file=None))
         finally:
             os.chdir(previous)

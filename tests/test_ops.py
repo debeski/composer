@@ -54,7 +54,7 @@ class OpsResponderTests(unittest.TestCase):
 
     def _findings(self, findings, exit_code=0):
         return patch.dict(
-            "composer.ops.HANDLERS",
+            "composer.ops.responder.HANDLERS",
             {"check": lambda runtime, request: {
                 "exit_code": exit_code, "composer_version": "1.5.0", "findings": findings,
             }},
@@ -72,7 +72,7 @@ class OpsResponderTests(unittest.TestCase):
     def test_what_the_panel_shows_as_text_carries_no_terminal_controls(self):
         # O3: composer output read back for the Operations panel kept its ESC[2K and colours.
         self._request()
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: {
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: {
             "exit_code": 0, "findings": [{"level": "warn", "name": "x", "message": "\x1b[33mwarned\x1b[0m"}],
             "repairs": [{"name": "r", "files": [], "diff": "", "note": "\x1b[2Knote"}],
             "logs": "\x1b[2Kline\r\n",
@@ -83,7 +83,7 @@ class OpsResponderTests(unittest.TestCase):
         self.assertEqual(result["repairs"][0]["note"], "note")
         self.assertEqual(result["logs"], "line\n")
         self._request(token="run-2")
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (_ for _ in ()).throw(
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (_ for _ in ()).throw(
                 ValueError("\x1b[31mrefused\x1b[0m"))}):
             self.responder.answer()
         self.assertEqual(self._result()["error"], "refused")
@@ -99,7 +99,7 @@ class OpsResponderTests(unittest.TestCase):
     def test_the_same_request_is_not_answered_twice(self):
         self._request()
         calls = []
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (calls.append(1), {"findings": []})[1]}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (calls.append(1), {"findings": []})[1]}):
             self.responder.answer()
             self.responder.answer()
         self.assertEqual(len(calls), 1)
@@ -123,13 +123,13 @@ class OpsResponderTests(unittest.TestCase):
         def boom(runtime, request):
             raise RuntimeError("docker exploded")
 
-        with patch.dict("composer.ops.HANDLERS", {"check": boom}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": boom}):
             self.assertEqual(self.responder.answer(), "run-1")
         self.assertIn("docker exploded", self._ack()["error"])
 
     def test_a_handler_that_returns_nothing_usable_is_reported(self):
         self._request()
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: None}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: None}):
             self.responder.answer()
         self.assertIn("no usable result", self._ack()["error"])
 
@@ -150,7 +150,7 @@ class OpsResponderTests(unittest.TestCase):
             "command": ["rm", "-rf", "/"], "args": ["--fix"], "service": "db",
         }), encoding="utf-8")
         seen = []
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (seen.append(runtime), {"findings": []})[1]}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (seen.append(runtime), {"findings": []})[1]}):
             self.responder.answer()
         self.assertEqual(len(seen), 1)
         self.assertEqual(self._result()["operation"], "check")
@@ -199,7 +199,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="b" * 64):
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="b" * 64):
             self.responder.answer()
         self.assertIn("changed since the preview", self._ack()["error"])
         self.assertEqual(self._result()["findings"], [], "nothing was applied")
@@ -217,7 +217,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
              patch("composer.executor_client.executor_configured", return_value=False), \
-             patch.object(ops_module, "compose_digest", return_value="c" * 64):
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="c" * 64):
             self.responder.answer()
         self.assertEqual(applied, [True], "the apply must run check --fix, not a dry run")
         self.assertEqual(self._ack()["error"], "")
@@ -236,7 +236,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="d" * 64), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="d" * 64), \
              patch("composer.executor_client.executor_configured", return_value=True), \
              patch("composer.executor_client.send_request", return_value={'state':'succeeded','report':{'findings':[], 'repairs':[]}}), \
              patch("composer.executor_client.run_operation", return_value=(0, "")) as delegated:
@@ -256,7 +256,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="e" * 64), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="e" * 64), \
              patch("composer.executor_client.executor_configured", return_value=True), \
              patch("composer.executor_client.run_operation", return_value=(2, "executor said no")):
             self.responder.answer()

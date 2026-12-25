@@ -131,7 +131,7 @@ class RequestFileTests(StateDirTestCase):
         elsewhere.write_text(json.dumps({"schema_version": 1, "token": "t-link", "operation": "services"}))
         os.symlink(elsewhere, self.state / "ops-request.json")
         runtime = self.runtime()
-        with patch.dict("composer.ops.HANDLERS", {"services": lambda r, q: self.fail("a linked request ran")}), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", {"services": lambda r, q: self.fail("a linked request ran")}), _quiet():
             runtime.maybe_answer_ops_request()
         self.assertFalse((self.state / "ops-request.json.ack").exists())
         self.assertTrue(elsewhere.is_file(), "the link's target is left alone")
@@ -225,7 +225,7 @@ class ReplayTests(StateDirTestCase):
     def test_ops_tokens_a_b_a_run_a_once(self):
         runs = []
         handlers = {"services": lambda runtime, request: runs.append(request["token"]) or {"exit_code": 0, "findings": []}}
-        with patch.dict("composer.ops.HANDLERS", handlers), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", handlers), _quiet():
             responder = OpsResponder(self.runtime())
             for token in ("A", "B", "A"):
                 self._ops(token)
@@ -257,7 +257,7 @@ class OpsOffTheLoopTests(StateDirTestCase):
         runtime = RequestFileTests._offline(self.runtime(once=False))
         self.write("ops-request.json", {"schema_version": 1, "token": "slow", "operation": "services"})
         self.write("check-request.json", {"schema_version": 1, "token": "check-2"})
-        with patch.dict("composer.ops.HANDLERS", handlers), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", handlers), _quiet():
             try:
                 _within(runtime.maybe_answer_ops_request, 2)
                 _within(runtime.maybe_answer_check_request, 2)

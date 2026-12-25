@@ -167,7 +167,7 @@ class PackageTriggerTests(unittest.TestCase):
 
 class ComposerUpdateTests(unittest.TestCase):
     def test_the_agent_refuses_agent_update_before_asking_the_executor(self):
-        with policy("inline"), patch("composer.ops._resident_update_status") as status, \
+        with policy("inline"), patch("composer.ops.resident_composer._resident_update_status") as status, \
                 patch("composer.executor_client.run_operation") as run:
             with self.assertRaisesRegex(ValueError, "DLUX_UPDATE_POLICY=inline"):
                 ops._update_resident_pair(SimpleNamespace(), {"token": "o-1"})
@@ -176,7 +176,7 @@ class ComposerUpdateTests(unittest.TestCase):
 
     def test_the_agent_still_checks(self):
         self.assertIn("agent-check", ops.HANDLERS)
-        with policy("none"), patch("composer.ops._resident_update_status",
+        with policy("none"), patch("composer.ops.resident_composer._resident_update_status",
                                    return_value={"checked": True, "update_available": False,
                                                  "version": "1.11.0", "published_version": "1.11.0",
                                                  "channel": "stable", "detail": ""}):
