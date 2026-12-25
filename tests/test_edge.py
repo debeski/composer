@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from composer import edge, front_proxy, stack_files
 from composer.checkup import FAIL, OK, WARN
@@ -195,6 +195,12 @@ class StackTests(unittest.TestCase):
         self.assertEqual((https["level"], proxy["level"]), (OK, OK))
         self.assertIn("no client address from another proxy", proxy["message"])
         self.assertEqual(self.migrate(ON)["applied"], False)
+
+    def test_the_folder_for_site_files_gets_the_project_folder_s_owner(self):
+        with patch("composer.safe_files.host_files.owner_for", return_value=(1234, 1234)), \
+                patch("composer.safe_files.host_files.keep_owner") as keep_owner:
+            self.migrate(ON)
+        self.assertIn(call(self.root / ".proxy" / "sites", (1234, 1234)), keep_owner.call_args_list)
 
     def test_every_published_port_must_be_on_the_address(self):
         asked = {"CADDY_BIND": "127.0.0.1"}

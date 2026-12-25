@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence
 
 from .. import compose_edit
-from ..safe_files import read_stack_text
+from ..safe_files import make_stack_dirs, read_stack_text
 from ..stack_cleanup import (
     _active_proxy_mounts, _archive_root, _compose_args, _compose_model, _project_file, _run, _running_services,
     _stage_candidate, _validate_proxy_candidates, StackCleanupError,
@@ -105,7 +105,7 @@ def migrate(
         raise EdgeError("Docker is required to validate the updated proxy configuration.")
     if read(environment)["secure"]:
         # Docker would create a missing bind folder as root.
-        (root / SITES).mkdir(exist_ok=True)
+        make_stack_dirs(root / SITES, root)
     caddyfile = (root / CADDYFILE).resolve()
     staged: Dict[Path, Path] = {}
     try:
