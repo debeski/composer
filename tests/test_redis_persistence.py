@@ -172,7 +172,7 @@ class MigrateTests(unittest.TestCase):
 
         original = _compose().replace("\n", "\r\n")
         (self.root / "compose.yml").write_bytes(original.encode("utf-8"))
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
             outcome = migrate(str(self.root), ["compose.yml"], command_runner=self._runner(NEW))
 
         self.assertTrue(outcome["applied"])
@@ -187,7 +187,7 @@ class MigrateTests(unittest.TestCase):
         from composer.redis_persistence import RedisPersistenceError, migrate
 
         (self.root / "compose.yml").write_text(_compose(), encoding="utf-8")
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"), \
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"), \
                 self.assertRaises(RedisPersistenceError):
             migrate(str(self.root), ["compose.yml"], command_runner=self._runner(OLD))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), _compose())
