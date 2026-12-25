@@ -18,6 +18,7 @@ from .docker_authority import DockerAuthorityMixin
 from .findings import FAIL, OK, WARN
 from .fix_plan import FixPlanMixin
 from .launch_wrappers import LaunchWrappersMixin
+from .layout_plan import LayoutPlanMixin
 from .layout_repairs import LayoutRepairsMixin
 from .leftover_services import LeftoverServicesMixin
 from .lifecycle_forecast import LifecycleForecastMixin
@@ -25,6 +26,7 @@ from .mail_relay import MailRelayMixin
 from .operator_answers import OperatorAnswersMixin
 from .passwords import PasswordsMixin
 from .proxy_files import _proxy_complaint, ProxyFilesMixin
+from .proxy_plan import ProxyPlanMixin
 from .proxy_repairs import ProxyRepairsMixin
 from .published_page import PublishedPageMixin
 from .recheck import RecheckMixin
@@ -37,6 +39,7 @@ from .scaffold_drift import ScaffoldDriftMixin
 from .schema_repairs import SchemaRepairsMixin
 from .secrets_access import SecretsAccessMixin
 from .server_repairs import ServerRepairsMixin
+from .setting_plan import SettingPlanMixin
 from .setting_repairs import SettingRepairsMixin
 from .shared_environment import SharedEnvironmentMixin
 from .stack_file_state import StackFileStateMixin
@@ -76,6 +79,9 @@ class CheckupMixin(
     RedisDataMixin,
     RecreationMixin,
     LifecycleForecastMixin,
+    LayoutPlanMixin,
+    ProxyPlanMixin,
+    SettingPlanMixin,
     FixPlanMixin,
     OperatorAnswersMixin,
     ServerRepairsMixin,
