@@ -80,7 +80,8 @@ def _harden_caddyfile(text: str) -> str:
                 f"The Caddyfile's ({CADDY_SNIPPET}) snippet is not DjangoLux's; compare it with a fresh "
                 "'python -m dlux startproject' by hand."
             )
-        site = re.search(r"^(?!\(|\{[ \t]*$)[^\s#][^\n]*\{[ \t]*$", text, re.M)
+        # Its first line: an address may go on after a comma.
+        site = re.search(r"^(?!\(|\{[ \t]*$)(?:[^\s#][^\n]*,[ \t]*\n[ \t]*)*[^\s#][^\n]*\{[ \t]*$", text, re.M)
         if not site:
             raise StackCleanupError("The Caddyfile has no site block to place the media headers before.")
         text = text[: site.start()] + caddy_media_snippet() + "\n" + text[site.start():]
