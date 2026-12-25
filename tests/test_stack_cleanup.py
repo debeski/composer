@@ -169,6 +169,30 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
             self.assertNotIn("up", cleanup)
 
+    def test_a_service_behind_an_inactive_profile_is_left_as_it_is(self):
+        """`config` leaves it out, so nobody was asked about it; it used to stop the whole cleanup."""
+        profiled = COMPOSE.replace("    image: dpage/pgadmin4:latest\n", "    image: dpage/pgadmin4:latest\n    profiles: [tools]\n")
+        model = json.loads(ORIGINAL_MODEL)
+        del model["services"]["pgadmin"], model["services"]["db_backup"]
+        clean = json.loads(CLEAN_MODEL)
+        lifecycle = _successful_lifecycle()
+        lifecycle[1] = _completed(stdout=json.dumps(model))
+        lifecycle[3] = lifecycle[5] = _completed(stdout=json.dumps(clean))
+        with tempfile.TemporaryDirectory() as directory:
+            compose = Path(directory) / "compose.yml"
+            source = profiled.replace("  db_backup:\n    image: example/old-backup:latest\n\n", "")
+            compose.write_text(source, encoding="utf-8")
+            runner = Mock(side_effect=lifecycle)
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
+                result = remove_obsolete_services(directory, ["compose.yml"], command_runner=runner, services=["db-backup"])
+            written = compose.read_text(encoding="utf-8")
+
+        self.assertEqual(result["removed_services"], ["db-backup"])
+        block = source[source.index("  pgadmin:"):source.index("  db-backup:")]
+        self.assertIn(block, written)
+        self.assertNotIn("  db-backup:", written)
+        self.assertEqual(runner.call_args_list[4].args[0][-4:], ["rm", "-s", "-f", "db-backup"])
+
     def test_validation_failure_keeps_source_and_archives_candidate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

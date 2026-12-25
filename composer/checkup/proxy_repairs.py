@@ -209,6 +209,8 @@ class ProxyRepairsMixin:
                     ".",
                     self.active_compose_files,
                     environment=environment,
+                    # Only what the operator confirmed: a service behind an inactive profile is not in the plan.
+                    services=obsolete,
                 )
                 not_found = sorted(set(obsolete) - set(outcome["removed_services"]))
                 if not_found:

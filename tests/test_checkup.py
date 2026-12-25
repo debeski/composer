@@ -1023,7 +1023,7 @@ class CheckupRunTests(unittest.TestCase):
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={})
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=["db_backup", "pgadmin"])
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("db_backup, pgadmin", fixes[0]["message"])
 
@@ -1083,7 +1083,7 @@ class CheckupRunTests(unittest.TestCase):
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={})
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=[])
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("reloaded caddy", fixes[0]["message"])
 
