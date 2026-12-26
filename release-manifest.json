@@ -9,7 +9,7 @@
     "Updates: no update is offered any more only because Docker did not answer.",
     "Relay: large pages in Arabic come through whole.",
     "The beta channel no longer falls back to an older stable release when Docker Hub fails for a moment.",
-    "More failures say their cause in one line.",
+    "docker ps shows clear names for Composer's own containers, such as decrees-composer-check-4f2a1c.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
   "release_url": "https://github.com/debeski/composer/releases/tag/v1.14.0b2"

@@ -1,11 +1,8 @@
 # Changelog
 
-## Unreleased
-
-- **Composer's Own Containers Have Clear Names**: `docker ps` shows `decrees-composer-check-4f2a1c` for a running `./start.sh check`, where Docker made a name up (`priceless_wescoff`): the project, "composer", the command and a random ending, so two commands at once never clash. The short helper containers of `check`, updates and repairs have such names too, and no longer pass for the stack's own when they run an image Compose built (`check --fix` could remove one as a leftover). Wrappers are version 10; `check --fix` updates them. Paired with the same wrappers in DjangoLux's scaffold.
-
 ## v1.14.0b2
 
+- **Composer's Own Containers Have Clear Names**: `docker ps` shows `decrees-composer-check-4f2a1c` for a running `./start.sh check`, where Docker made a name up (`priceless_wescoff`): the project, "composer", the command and a random ending, so two commands at once never clash. The short helper containers of `check`, updates and repairs have such names too, and no longer pass for the stack's own when they run an image Compose built (`check --fix` could remove one as a leftover). Wrappers are version 10; `check --fix` updates them. Paired with the same wrappers in DjangoLux's scaffold.
 - **A Slow Docker Is Not A Missing One**: when Docker or its Compose plugin takes longer than 10 seconds to answer, `check` waits up to 30 more. If there is still no answer it says so; it called Docker "not available" and advised to install it.
 - **The Beta Channel Never Falls Back To Stable By Itself**: when Docker Hub did not answer for `:beta` but did for `:latest`, `check --beta` pinned the stable release, an older one, without a word. The channel's own tag must answer now, and is asked twice; if it does not, nothing changes and Composer says so.
 - **A Purge Leaves No Network**: `--down` and `stop` remove containers no Compose file defines before the rest, not after it. Such a container kept the project's network in use, so it stayed.
