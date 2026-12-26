@@ -33,7 +33,7 @@ class DeploymentCheckTests(unittest.TestCase):
         runtime=SimpleNamespace(args=SimpleNamespace(dev=True,file=None))
         with patch('composer.executor_client.executor_configured',return_value=True), \
              patch('composer.executor_client.send_request',return_value={'state':'succeeded','report':report}) as send, \
-             patch('composer.ops._run_check_local',side_effect=AssertionError('agent must not inspect secrets')):
+             patch('composer.ops.deployment_check._run_check_local',side_effect=AssertionError('agent must not inspect secrets')):
             self.assertEqual(ops._run_check(runtime),report)
         send.assert_called_once_with('deployment_check',{'dev':True,'file':''})
 
