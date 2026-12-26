@@ -5,6 +5,7 @@ happy path: an updater that accepts an unverified, oversized, mis-digested or
 path-traversing artifact is worse than one that does not run at all.
 """
 
+import contextlib
 import hashlib
 import io
 import json
@@ -254,6 +255,74 @@ class DownloadTests(unittest.TestCase):
         found = source.fetch_index(opener=opener, sleep=sleeps.append)
         self.assertEqual([c.version for c in found], ["1.8.0"])
         self.assertEqual(sleeps, [source.RETRY_DELAYS[0]])
+
+
+class WaitingIsToldTests(unittest.TestCase):
+    """Every wait for PyPI says why, and for how long, before it starts."""
+
+    CANDIDATE = ReleaseCandidate("1.8.0", "django_lux-1.8.0-py3-none-any.whl", "https://files.pythonhosted.org/x.whl", "a" * 64)
+
+    def setUp(self):
+        self.told = []
+
+    def waits(self, act, **kwargs):
+        """What ``act`` said and did, in order; the refusal at its end does not matter here."""
+        self.told.clear()
+        with contextlib.suppress(ReleaseSourceError):
+            act(sleep=self.told.append, say=self.told.append, **kwargs)
+        return list(self.told)
+
+    @staticmethod
+    def unanswered(_request, timeout=None):
+        raise OSError("Name or service not known")
+
+    def expected(self, why, delays=source.RETRY_DELAYS):
+        return [entry for delay in delays for entry in (f"{why}. Trying again in {delay} seconds", delay)]
+
+    def test_the_index_and_the_wheel(self):
+        reason = "(OSError: Name or service not known)"
+        self.assertEqual(self.waits(source.fetch_index, opener=self.unanswered),
+                         self.expected(f"Could not read the DjangoLux release index {reason}"))
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(
+                self.waits(lambda **kw: source.download_wheel(self.CANDIDATE, Path(tmp) / "x.whl", **kw), opener=self.unanswered),
+                self.expected(f"Could not download the DjangoLux update wheel {reason}"))
+
+    def test_the_attestation(self):
+        def failed(*_args, **_kwargs):
+            return type("Completed", (), {"returncode": 1, "stdout": "", "stderr": "Error downloading file: Read timed out.\n"})()
+
+        def late(*_args, **_kwargs):
+            raise source.attestation.subprocess.TimeoutExpired("pypi_attestations", 120)
+
+        for runner, why in ((failed, " (Error downloading file: Read timed out.)"), (late, ": the verifier did not finish in time")):
+            with self.subTest(why), patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
+                self.assertEqual(self.waits(lambda **kw: source.verify_attestation(self.CANDIDATE, runner=runner, **kw)),
+                                 self.expected(f"Could not check the wheel's PyPI attestation{why}"))
+
+    def test_a_list_that_lags_behind(self):
+        lagging = _PyPI(["1.16.5"], published=[]).opener
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate("1.16.6", opener=lagging, **kw)),
+                         self.expected("PyPI does not list DjangoLux 1.16.6 yet", source.INDEX_RETRY_DELAYS))
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate(expected="1.16.6", opener=lagging, **kw)),
+                         self.expected("PyPI does not list DjangoLux 1.16.6 yet, which the last check found", source.INDEX_RETRY_DELAYS))
+
+    def test_both_journeys_pass_it_on_to_every_step(self):
+        given = {}
+        steps = {"resolve_candidate": self.CANDIDATE, "download_wheel": "x.whl", "verify_attestation": None}
+        for journey in (source.describe, source.obtain):
+            with contextlib.ExitStack() as patched, contextlib.suppress(ReleaseSourceError):
+                for name, answer in steps.items():
+                    patched.enter_context(patch.object(
+                        source.fetching, name, side_effect=lambda *_a, _n=name, _r=answer, **kw: given.update({_n: kw["say"]}) or _r))
+                journey("1.8.0", say=self.told.append)
+            self.assertEqual(given, dict.fromkeys(steps, self.told.append))
+            given.clear()
+
+    def test_an_answer_at_once_says_nothing(self):
+        index = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
+        self.assertEqual(self.waits(source.fetch_index, opener=lambda *_a, **_k: _Response(index, source.PYPI_SIMPLE_URL)), [])
+
 
 class TemporaryFolderTests(unittest.TestCase):
     """The agent checks every 15 minutes: each check left a 4 MB wheel in /tmp

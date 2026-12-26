@@ -91,7 +91,7 @@ def release_display(manifest) -> dict:
 
 
 def build_availability_payload(target_version="", *, channel=None, runtime=None, state_dir=None,
-                               baked=None, memory=None, compose_files=None) -> dict:
+                               baked=None, memory=None, compose_files=None, say=None) -> dict:
     """Resolve and verify the newest release, as a publishable report.
 
     A failure becomes a report too, never an exception: DjangoLux showing "could
@@ -104,6 +104,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     stack schema advice (``stack_schema_way_out``); it runs only on a refusal.
     ``compose_files`` are for it too.
     ``memory`` (a ``WheelMemory``) spares an unchanged release its download.
+    ``say`` is told before each wait for PyPI.
     """
     from .. import dlux_channel
     from .. import dlux_release_source as source
@@ -126,7 +127,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     try:
         described = source.describe(
             target_version, channel=channel, exclude=() if target_version else quarantined,
-            memory=memory,
+            memory=memory, say=say,
         )
     except Exception as exc:
         payload = {
@@ -217,7 +218,10 @@ def availability_summary(payload: dict, installed: str = "", verified: bool = Tr
 def run_availability_check(args, runtime) -> int:
     """`composer dlux check`: resolve, verify and publish. Never activates anything."""
     baked = _once(image_version._baked_version_probe(args))
-    payload = build_availability_payload(args.version, runtime=runtime, baked=baked, compose_files=_active_files(args))
+    payload = build_availability_payload(
+        args.version, runtime=runtime, baked=baked, compose_files=_active_files(args),
+        say=lambda message: print(f"⟳ {message}", file=sys.stderr, flush=True),
+    )
     path = write_availability(runtime, payload, args.availability_file)
     if not payload.get("available"):
         print(f"✖ {payload['error']}", file=sys.stderr)

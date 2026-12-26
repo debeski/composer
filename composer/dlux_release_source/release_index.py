@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from .. import dlux_channel
 from ..versions import try_parse
-from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError
+from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError, Say
 
 # Mirrored from dlux/updater/manifest.py — keep in step.
 PYPI_SIMPLE_URL = "https://pypi.org/simple/django-lux/"
@@ -28,7 +28,7 @@ _YANKED_RE = re.compile(r"\sdata-yanked(?=[\s=>])", re.IGNORECASE)
 _WHEEL_RE = re.compile(r"^django_lux-([0-9][^-]*)-py3-none-any\.whl$", re.IGNORECASE)
 
 
-def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=None) -> list:
+def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=None, say: Say = None) -> list:
     """Every published wheel, newest last. Digest comes from the index fragment.
 
     A yanked wheel is listed and marked: a pin may still name it.
@@ -43,7 +43,7 @@ def fetch_index(*, opener=urllib.request.urlopen, sleep=time.sleep, attempts=Non
             _validated_https_url(response.geturl())
             return _read_bounded(response, MAX_INDEX_BYTES).decode("utf-8", "replace")
 
-    payload = _retrying(read, "Could not read the DjangoLux release index", sleep=sleep, attempts=attempts)
+    payload = _retrying(read, "Could not read the DjangoLux release index", sleep=sleep, attempts=attempts, say=say)
 
     candidates = []
     for tag, href, text in _LINK_RE.findall(payload):
@@ -158,7 +158,7 @@ def _probe(versions, opener) -> list:
 
 
 def published_candidates(*, opener=urllib.request.urlopen, target_version="", expected="",
-                         channel=dlux_channel.STABLE, sleep=time.sleep) -> list:
+                         channel=dlux_channel.STABLE, sleep=time.sleep, say: Say = None) -> list:
     """The index, topped up from per-release pages the CDN cannot have cached stale.
 
     A pin reads its own release page when the index lacks it; an unpinned read
@@ -166,7 +166,7 @@ def published_candidates(*, opener=urllib.request.urlopen, target_version="", ex
     release a recent check saw. Adding a candidate is not choosing it: channel
     and quarantine filtering still happen in `select_candidate`.
     """
-    candidates = fetch_index(opener=opener, sleep=sleep)
+    candidates = fetch_index(opener=opener, sleep=sleep, say=say)
     versions = {try_parse(c.version) for c in candidates}
     if target_version:
         if try_parse(target_version) in versions:

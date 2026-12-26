@@ -51,13 +51,13 @@ def prune_downloads(runtime: DluxRuntime, keep_filename: str, keep=DEFAULT_KEEP_
     return removed
 
 
-def stage_release(runtime_root, target_version="", *, source=release_source) -> dict:
+def stage_release(runtime_root, target_version="", *, source=release_source, say=None) -> dict:
     """Fetch and verify a release onto the runtime volume. Returns its identity.
 
     The returned dict is exactly what the executor needs and nothing more:
     ``{version, filename, sha256}``. A release that may not be applied inline is
     refused here rather than on the far side of the socket, where the operator
-    reading the error has less context.
+    reading the error has less context. ``say`` is told before each wait for PyPI.
     """
     runtime = DluxRuntime(runtime_root)
     if not runtime.exists():
@@ -81,7 +81,7 @@ def stage_release(runtime_root, target_version="", *, source=release_source) -> 
     # Downloaded and verified in a folder of this process, and only then put on the volume.
     with tempfile.TemporaryDirectory(prefix="composer-dlux-stage-", ignore_cleanup_errors=True) as own:
         try:
-            described = source.describe(target_version, channel=channel, workdir=own, **extra)
+            described = source.describe(target_version, channel=channel, workdir=own, say=say, **extra)
         except Exception as exc:
             raise StagingError(str(exc)) from exc
         verified = Path(own) / str(described.get("filename"))

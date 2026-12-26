@@ -17,14 +17,14 @@ from typing import Optional
 
 from .. import safe_files
 from ..volume_files import make_folders, new_file, open_folder
-from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError
+from .pypi_reads import _read_bounded, _retrying, _validated_https_url, ReleaseCandidate, ReleaseSourceError, Say
 
 MAX_WHEEL_BYTES = 64 * 1024 * 1024
 MANIFEST_PATH = "dlux/release-manifest.json"
 
 
 def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.request.urlopen,
-                   sleep=time.sleep, attempts=None) -> Path:
+                   sleep=time.sleep, attempts=None, say: Say = None) -> Path:
     """Download the wheel once, retrying a failed transfer; the digest decides, never a retry."""
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -37,7 +37,7 @@ def download_wheel(candidate: ReleaseCandidate, destination, *, opener=urllib.re
             _validated_https_url(response.geturl())
             return _read_bounded(response, MAX_WHEEL_BYTES)
 
-    payload = _retrying(read, "Could not download the DjangoLux update wheel", sleep=sleep, attempts=attempts)
+    payload = _retrying(read, "Could not download the DjangoLux update wheel", sleep=sleep, attempts=attempts, say=say)
     actual = hashlib.sha256(payload).hexdigest()
     if actual != candidate.sha256:
         raise ReleaseSourceError("The downloaded wheel does not match PyPI's SHA-256 digest.")

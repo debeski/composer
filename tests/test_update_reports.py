@@ -5,9 +5,11 @@ had happened: the updater kept only the (always empty) error text of a streamed
 Compose command, and in the two-container topology its result was written nowhere.
 """
 import ast
+import io
 import json
 import os
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -444,6 +446,35 @@ class UpdateTests(_Volume):
         self.assertIn("Staging DjangoLux 1.8.0", last["log"])
         self.assertNotIn("done", last["log"])
 
+    def test_a_wait_for_pypi_is_told_while_it_lasts(self):
+        """`dlux update` against a PyPI that does not answer: 40 seconds without a word before."""
+        from composer import dlux_release_source as source
+
+        self.ask()
+        told = []
+
+        def slept(seconds):
+            told.append((seconds, self.read(self.status), stdout.getvalue().splitlines()[-1]))
+
+        def obtain(*args, **kwargs):
+            return real(*args, opener=unanswered, sleep=slept, **kwargs)
+
+        def unanswered(*_args, **_kwargs):
+            raise TimeoutError("timed out")
+
+        real, stdout = source.obtain, io.StringIO()
+        for argv, status in ((["--status-file", str(self.status)], "checking"), (["--dry-run"], None)):
+            args = dlux_package_cli.parse_dlux_update_args(["--runtime-root", str(self.runtime.root), *argv])
+            told.clear()
+            with patch.object(source, "obtain", obtain), redirect_stdout(stdout), patch("sys.stderr"):
+                self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 1)
+            self.assertEqual([seconds for seconds, *_rest in told], list(source.RETRY_DELAYS))
+            for seconds, document, printed in told:
+                line = f"Could not read the DjangoLux release index (TimeoutError: timed out). Trying again in {seconds} seconds"
+                self.assertEqual(printed, f"⟳ {line}")
+                if status:
+                    self.assertEqual((document["status"], document["log"][-1]), (status, line))
+
     def test_going_back_is_a_step_of_its_own(self):
         report = package_report.PackageReport(str(self.status))
         _result, seen = self.update(_Ops(healths=[(False, "web unhealthy"), (True, "")]), report)
@@ -708,11 +739,19 @@ class TwoContainersTests(_Volume):
         agent = SimpleNamespace(args=SimpleNamespace(status_file=str(self.status)),
                                 watch=SimpleNamespace(runtime_root=str(self.runtime.root)))
         told = []
-        with patch("composer.dlux_package_stage.stage_release",
-                   side_effect=lambda *a: told.append(self.read(self.status)) or {"version": "1.8.0"}), \
+
+        def stage(_root, _version, *, say):
+            told.append(self.read(self.status))
+            say("PyPI does not answer. Trying again in 10 seconds")
+            told.append(self.read(self.status))
+            return {"version": "1.8.0"}
+
+        with patch("composer.dlux_package_stage.stage_release", side_effect=stage), patch("sys.stdout"), \
                 patch("composer.executor_client.run_operation", return_value=(0, "")):
             self.assertEqual(ComposerAgent._staged_package_update(agent, "apply", "1.8.0", "run-1", ""), (0, ""))
-        self.assertEqual((told[0]["status"], told[0]["request_token"]), ("downloading", "run-1"))
+        for document in told:
+            self.assertEqual((document["status"], document["request_token"]), ("downloading", "run-1"))
+        self.assertEqual([document["log"][1:] for document in told], [[], ["PyPI does not answer. Trying again in 10 seconds"]])
 
 
 if __name__ == "__main__":

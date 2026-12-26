@@ -36,6 +36,10 @@ def _staged_source(args, runtime):
     )
 
 
+def _say(message) -> None:
+    print(f"⟳ {message}", flush=True)
+
+
 def _dry_run(args, runtime, staged) -> int:
     """Resolve and verify what `dlux update` would apply, activating nothing.
 
@@ -46,7 +50,7 @@ def _dry_run(args, runtime, staged) -> int:
     from ..dlux_package_update import _discard, quarantine_message
 
     source = staged or dlux_release_source
-    extra = {}
+    extra = {"say": _say} if source is dlux_release_source else {}
     if source is dlux_release_source and not args.version:
         extra["exclude"] = runtime.quarantined_versions()
         extra["installed"] = availability._installed_or_problem(runtime)[0]
@@ -93,9 +97,13 @@ def run_dlux_update(args, argv=None) -> int:
     report = PackageReport(args.status_file, mode=args.mode)
 
     def progress(message):
-        print(f"⟳ {message}", flush=True)
+        _say(message)
         if " " in message:  # A step without a message says only its name.
             report.note(message)
+
+    def waiting(message):
+        _say(message)
+        report.waiting(message)
 
     before_swap = _pre_update_backup(args)
     restart_problem = _restart_problem(args, services)
@@ -113,7 +121,7 @@ def run_dlux_update(args, argv=None) -> int:
                 target_version=args.version, progress=progress, before_swap=before_swap,
                 restart_problem=restart_problem,
                 retry_quarantined=args.retry_quarantined, baked_version=image_version._baked_version_probe(args),
-                on_step=report.step,
+                on_step=report.step, on_wait=waiting,
                 **({"source": staged} if staged else {}),
             )
     except Exception as exc:  # Whoever started it from the panel sees no traceback here.

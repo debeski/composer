@@ -416,7 +416,9 @@ already runs it stays on it until a newer release is out.
    not run (PyPI's provenance did not download, the verifier timed out or
    crashed). A slow or dropping link is ridden out: the index read, the download
    and a check that could not run are each tried three times, 10 and 30 seconds
-   apart, before the release is refused. An invalid attestation or a digest
+   apart, before the release is refused. Every wait is told as it begins, with the
+   reason and its length: by `dlux update` and `dlux check` on the console, by an
+   update from the Updates card in its log. An invalid attestation or a digest
    mismatch is never tried again;
 3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: from the Updates
    card into the runtime volume's `staging/`, from the command line into the

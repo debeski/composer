@@ -14,7 +14,7 @@ from typing import Optional
 from .. import dlux_channel
 from ..versions import try_parse
 from .attestation import verify_attestation
-from .pypi_reads import ReleaseCandidate
+from .pypi_reads import ReleaseCandidate, Say
 from .release_manifest import _not_inline_reason, assess, normalize_manifest
 from .selection import resolve_candidate
 from .wheel_file import download_wheel, read_wheel_manifest, unpack
@@ -60,7 +60,7 @@ def _wheel_folder(workdir, prefix):
 
 def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
              opener=urllib.request.urlopen, runner=subprocess.run, exclude=(),
-             installed="", sleep=time.sleep, memory: Optional[WheelMemory] = None) -> dict:
+             installed="", sleep=time.sleep, memory: Optional[WheelMemory] = None, say: Say = None) -> dict:
     """Resolve and inspect the newest (or pinned) release without installing it.
 
     Downloads and verifies the wheel — the manifest inside it is the only
@@ -71,15 +71,17 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
     With a ``memory``, a release it already verified (same version, file and
     sha256) is neither downloaded nor verified again. A caller with a
     ``workdir`` wants the wheel itself, so it always gets a verified download.
+
+    ``say`` is told in one line why nothing happens, before each wait for PyPI.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
-                                  installed=installed, opener=opener, sleep=sleep)
+                                  installed=installed, opener=opener, sleep=sleep, say=say)
     key = WheelMemory.key(candidate)
     raw = memory.verified.get(key) if memory is not None and not workdir else None
     if raw is None:
         with _wheel_folder(workdir, CHECK_FOLDER_PREFIX) as folder:
-            wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
-            verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
+            wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep, say=say)
+            verify_attestation(candidate, wheel, runner=runner, sleep=sleep, say=say)
             raw = read_wheel_manifest(wheel)
         if memory is not None:
             memory.verified = {key: raw}
@@ -99,7 +101,7 @@ def describe(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
 
 def obtain(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
            opener=urllib.request.urlopen, runner=subprocess.run,
-           expected="", sleep=time.sleep, exclude=(), installed="") -> tuple:
+           expected="", sleep=time.sleep, exclude=(), installed="", say: Say = None) -> tuple:
     """Resolve, verify and unpack a release. Returns ``(candidate, unpacked_dir)``.
 
     Order matters: attestation and digest are checked before the archive is
@@ -110,13 +112,13 @@ def obtain(target_version="", *, channel=dlux_channel.STABLE, workdir=None,
     ``installed`` are passed to `select_candidate`.
 
     Without a ``workdir`` only the unpacked folder is left, for the caller to
-    stage or discard.
+    stage or discard. ``say`` as in `describe`.
     """
     candidate = resolve_candidate(target_version, channel=channel, exclude=exclude,
-                                  expected=expected, installed=installed, opener=opener, sleep=sleep)
+                                  expected=expected, installed=installed, opener=opener, sleep=sleep, say=say)
     with _wheel_folder(workdir, "composer-dlux-wheel-") as folder:
-        wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep)
-        verify_attestation(candidate, wheel, runner=runner, sleep=sleep)
+        wheel = download_wheel(candidate, folder / candidate.filename, opener=opener, sleep=sleep, say=say)
+        verify_attestation(candidate, wheel, runner=runner, sleep=sleep, say=say)
         assess(candidate, wheel)
         unpacked = unpack(
             wheel, folder / "unpacked" if workdir else tempfile.mkdtemp(prefix="composer-dlux-")

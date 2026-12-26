@@ -91,10 +91,15 @@ class LocalUpdatesMixin:
             # A rollback restores a release already on the volume: no network,
             # nothing to stage, nothing to hand over but the request itself.
             return executor_client.run_operation("dlux_package_rollback", {}, operation)
-        PackageReport(self.args.status_file, token=token, operation_id=operation).step(
-            "downloading", f"Downloading and verifying DjangoLux {version}".strip())
+        report = PackageReport(self.args.status_file, token=token, operation_id=operation)
+        report.step("downloading", f"Downloading and verifying DjangoLux {version}".strip())
+
+        def waiting(message):
+            print(f"⟳ {message}", flush=True)
+            report.waiting(message)
+
         try:
-            staged = stage_release(self.watch.runtime_root, version)
+            staged = stage_release(self.watch.runtime_root, version, say=waiting)
         except Exception as exc:
             return 1, f"Could not stage the DjangoLux release: {redact_text(exc)}"
         print(

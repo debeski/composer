@@ -79,6 +79,7 @@ def apply_package_update(
     retry_quarantined: bool = False,
     baked_version: Optional[Callable[[], str]] = None,
     on_step: Optional[Callable[[str, str], None]] = None,
+    on_wait: Optional[Callable[[str], None]] = None,
 ) -> PackageUpdateResult:
     """Fetch, stage, activate, restart, health-check — and undo if unhealthy.
 
@@ -91,8 +92,8 @@ def apply_package_update(
 
     `restart` and `health_check` each return ``(ok, detail)``; a failure's
     ``detail`` says why on its first line. ``on_step`` is told every step as it
-    begins, with its message. Without an
-    explicit ``channel`` the deployment's published policy decides which
+    begins, with its message, and ``on_wait`` (by default ``progress``) why nothing
+    happens before each wait for PyPI. Without an explicit ``channel`` the deployment's published policy decides which
     releases an unpinned update may pick, exactly as `dlux check` does; an
     unreadable policy reads as stable.
 
@@ -163,7 +164,7 @@ def apply_package_update(
         step("resolving", "Resolving the DjangoLux release")
         if channel is None:
             channel, _policy_error = dlux_channel.read_policy(runtime.state_dir)
-        extra = {}
+        extra = {"say": on_wait or say} if source is release_source else {}
         if source is release_source and not target_version:
             if current.get("version"):
                 extra["installed"] = current["version"]

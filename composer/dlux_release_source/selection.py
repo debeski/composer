@@ -8,7 +8,7 @@ import urllib.request
 
 from .. import dlux_channel
 from ..versions import try_parse
-from .pypi_reads import ReleaseCandidate, ReleaseSourceError
+from .pypi_reads import pause, ReleaseCandidate, ReleaseSourceError, Say
 from .release_index import published_candidates
 
 # Seconds between re-reads while PyPI's CDN serves a stale view of a new release.
@@ -16,7 +16,7 @@ INDEX_RETRY_DELAYS = (3, 6, 12)
 
 
 def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude=(), expected="", installed="",
-                      opener=urllib.request.urlopen, sleep=time.sleep) -> ReleaseCandidate:
+                      opener=urllib.request.urlopen, sleep=time.sleep, say: Say = None) -> ReleaseCandidate:
     """`select_candidate` over `published_candidates`, re-reading while it lags.
 
     A pin that is not published yet, or an unpinned resolve that lands below
@@ -27,7 +27,7 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
     for delay in INDEX_RETRY_DELAYS + (None,):
         candidates = published_candidates(
             opener=opener, target_version=target_version, expected=expected if wanted else "",
-            channel=channel, sleep=sleep,
+            channel=channel, sleep=sleep, say=say,
         )
         try:
             candidate = select_candidate(candidates, target_version, channel=channel, exclude=exclude,
@@ -35,14 +35,14 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
         except ReleaseSourceError:
             if not target_version or delay is None:
                 raise
-            sleep(delay)
+            pause(delay, f"PyPI does not list DjangoLux {target_version} yet", sleep=sleep, say=say)
             continue
         current = try_parse(candidate.version)
         if any(entry.yanked and try_parse(entry.version) == wanted for entry in candidates):
             return candidate  # the index has it, withdrawn: there is nothing to wait for
         if wanted is None or delay is None or current is None or current >= wanted:
             return candidate
-        sleep(delay)
+        pause(delay, f"PyPI does not list DjangoLux {expected} yet, which the last check found", sleep=sleep, say=say)
     raise AssertionError("unreachable")
 
 

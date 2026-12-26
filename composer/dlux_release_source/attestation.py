@@ -8,13 +8,13 @@ import sys
 import time
 
 from ..agent_protocol import redact_text
-from .pypi_reads import ReleaseCandidate, ReleaseSourceError, RETRY_DELAYS
+from .pypi_reads import GAVE_UP, pause, ReleaseCandidate, ReleaseSourceError, RETRY_DELAYS, Say
 
 PYPI_PROJECT_REPOSITORY = "https://github.com/debeski/django-lux"
 
 
 def verify_attestation(candidate: ReleaseCandidate, wheel=None, *, runner=subprocess.run,
-                       sleep=time.sleep, attempts=len(RETRY_DELAYS) + 1) -> None:
+                       sleep=time.sleep, attempts=len(RETRY_DELAYS) + 1, say: Say = None) -> None:
     """Refuse the artifact unless PyPI's Trusted Publisher attestation checks out.
 
     ``wheel`` is the downloaded file, already matched to PyPI's SHA-256: the
@@ -33,7 +33,7 @@ def verify_attestation(candidate: ReleaseCandidate, wheel=None, *, runner=subpro
     message = ""
     for attempt in range(max(1, attempts)):
         if attempt:
-            sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
+            pause(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1], message.removesuffix(GAVE_UP).rstrip("."), sleep=sleep, say=say)
         try:
             completed = runner(
                 [
@@ -78,7 +78,7 @@ def attestation_failure(stderr) -> str:
     suffix = f" ({reason})" if reason else ""
     if attestation_rejected(stderr):
         return f"The wheel's PyPI Trusted Publisher attestation is invalid{suffix}."
-    return f"Could not check the wheel's PyPI attestation{suffix}; nothing was installed. Try again."
+    return f"Could not check the wheel's PyPI attestation{suffix}{GAVE_UP}"
 
 
 def _last_line(text) -> str:
