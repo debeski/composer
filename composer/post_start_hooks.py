@@ -135,7 +135,7 @@ class PostStartHooksMixin:
                         elif in_hooks and in_file.get(current_service):
                             in_file[current_service][-1].append(text)
 
-                    m_cmd = re.search(r"-\s+command:\s+(.+)$", line)
+                    m_cmd = re.search(r"-\s+command:\s+(\S.*)$", line)
                     if m_cmd:
                         cmd = m_cmd.group(1).strip()
                         if cmd[0] not in "[|>&*!'\"":

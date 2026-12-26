@@ -181,6 +181,13 @@ class PostStartDiscoveryTests(unittest.TestCase):
                 text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {value}")
                 self.assertEqual(self._run_native([argv], text), [[item.replace("$$", "$") for item in argv]])
 
+    def test_spaces_after_command_change_nothing(self):
+        # Two of them, and the list on the lines below, ended a healthy deploy in a traceback.
+        for spaces in ("", " ", "  ", "     "):
+            with self.subTest(len(spaces)):
+                text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command:{spaces}\n          - echo\n          - one")
+                self.assertEqual(self._run_native([["echo", "one"]], text), [])
+
     def test_a_list_hook_is_found_by_its_place_among_the_hooks(self):
         listed = LEGACY_COMPOSE.replace(
             f"      - command: {MIGRATOR}\n",
