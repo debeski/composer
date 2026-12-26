@@ -100,6 +100,31 @@ class HangupGuardTests(unittest.TestCase):
             self.assertIn("after hangup", logged)
 
     @POSIX_ONLY
+    def test_a_pipe_as_the_console_log_ends_no_run_whose_terminal_closed(self):
+        """Whoever reads it may be gone with the terminal, or stop reading."""
+        script = textwrap.dedent(
+            """
+            import os, signal, sys
+            sys.path.insert(0, sys.argv[1])
+            from composer.session import install_hangup_guard
+
+            install_hangup_guard()
+            os.kill(os.getpid(), signal.SIGHUP)
+            print("x" * (1 << 18), flush=True)
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = os.path.join(tmp, "pipe")
+            os.mkfifo(pipe)
+            reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, reader)
+            env = {**os.environ, "COMPOSER_LOG_FILE": pipe}
+            env.pop("COMPOSER_DETACH_LOG", None)
+            result = subprocess.run([sys.executable, "-c", script, str(REPO_ROOT)], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @POSIX_ONLY
     def test_ctrl_c_still_cancels_after_the_guard_is_installed(self):
         script = textwrap.dedent(
             """

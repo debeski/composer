@@ -240,7 +240,7 @@ Closing the terminal (or dropping an SSH session) does not abort a run. On the
 hangup Composer keeps going in the background, finishes the deploy (recreate, health
 checks, post-start hooks) and moves its console output to `composer-detached.log` in
 the deployment root (`COMPOSER_DETACH_LOG` overrides the path; an already-configured
-`COMPOSER_LOG_FILE` is reused). Compose itself runs in its own session, so the hangup
+`COMPOSER_LOG_FILE` is reused; when that is a pipe, only the log's own lines go into it). Compose itself runs in its own session, so the hangup
 never reaches it either.
 
 **Ctrl+C is still the way out**: an explicit interrupt is relayed to the running
