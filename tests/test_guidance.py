@@ -245,7 +245,7 @@ class QuestionWiringTests(_Project):
                  "discover_services": True, "_fix_composer_pin": [], "_maybe_fix": []}
         for name, value in stubs.items():
             patch.object(launcher, name, return_value=value).start()
-        hold = patch("composer.checkup.check_lock.hold").start()
+        hold = patch("composer.check_lock.hold").start()
         hold.return_value.__enter__ = lambda *a: None
         hold.return_value.__exit__ = lambda *a: False
         self.addCleanup(patch.stopall)
@@ -281,13 +281,13 @@ class ChoiceApplyTests(_Project):
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
             patch("composer.front_proxy.inspect", return_value={"files": [".proxy/Caddyfile"]}),
             patch("composer.front_proxy.blocked_reason", return_value=""),
             patch("composer.front_proxy.migrate", side_effect=migrate),
             patch("composer.redis_persistence.preview", return_value={"files": ["compose.yml"], "diff": "", "note": ""}),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch.object(launcher, "build_compose_env", return_value={}),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -321,7 +321,7 @@ class ChoiceApplyTests(_Project):
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
             patch("composer.agent_installer.install_composer_stack", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
             patch("composer.redis_persistence.preview", return_value={"files": ["compose.yml"], "diff": "", "note": ""}),
             patch.object(launcher, "build_compose_env", return_value={}),
@@ -452,6 +452,46 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("both 1.12.6", results[1]["message"])
         self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
 
+    def test_the_registry_login_is_read_again_and_a_refusal_first_seen_then_only_warns(self):
+        from composer.checkup import FAIL, OK, WARN
+
+        def after(earlier, found, confirmed=True):
+            launcher = DockerComposeLauncher()
+            launcher._fix_confirmed = confirmed
+            results = [{"level": earlier, "name": "registry-login", "message": "not passed on"}]
+            again = None if found is None else {"level": found, "name": "registry-login", "message": "asked"}
+            with patch.object(launcher, "_check_registry_login", return_value=again) as check, \
+                    patch.object(launcher, "_check_pending_recreate", return_value=None):
+                launcher._recheck_after_fix(results)
+            return results[0]["level"], results[0]["message"], check.call_count
+
+        self.assertEqual(after(WARN, OK), (OK, "asked", 1))
+        self.assertEqual(after(WARN, FAIL), (WARN, "asked", 1))
+        self.assertEqual(after(FAIL, FAIL), (FAIL, "asked", 1))
+        self.assertEqual(after(WARN, None), (WARN, "not passed on", 1))
+        self.assertEqual(after(WARN, OK, confirmed=False), (WARN, "not passed on", 0))
+
+    def test_a_repaired_page_and_an_installed_composer_do_not_still_need_you(self):
+        from composer import guidance
+
+        launcher = DockerComposeLauncher()
+        launcher.services = ["web", "composer-agent", "composer-executor"]  # dlux-updater left with the repair
+        launcher._fix_confirmed = True
+        results = [
+            {"level": WARN, "name": "maintenance-page", "message": "serves .proxy/maintenance.html"},
+            {"level": FAIL, "name": "dlux-updater-executor", "message": "no composer service"},
+        ]
+        before = {result["name"]: result["level"] for result in results}
+        with patch.object(launcher, "_agent_running", return_value=True), \
+                patch.object(launcher, "_maintenance_page_published", return_value=True), \
+                patch("composer.checkup.published_page.maintenance_migration.inspect", return_value={"legacy": False}), \
+                patch.object(launcher, "_check_wrappers", return_value=[]), \
+                patch.object(launcher, "_check_pending_recreate", return_value=None):
+            launcher._recheck_after_fix(results)
+
+        self.assertEqual([r["level"] for r in results], [OK, OK])
+        self.assertEqual(guidance.summary(results, [], [], before=before)["still"], [])
+
     def test_an_unconfirmed_run_rereads_only_its_failures(self):
         launcher = DockerComposeLauncher()
         launcher.services = ["web"]
@@ -574,7 +614,7 @@ class DevOverrideNoteTests(unittest.TestCase):
         migrated = {"files": ["compose.yml"], "notes": [worker_migration.DEV_WAITS_NOTE], "backup_root": "/b/w"}
         retired = {"applied": True, "files": celery_files, "backup_root": "/b/c"}
         with patch.object(launcher, "_fix_plan", return_value=copy.deepcopy(self.PLAN)), \
-                patch("composer.checkup.confirm", return_value=True), \
+                patch("composer.confirmation.confirm", return_value=True), \
                 patch.object(launcher, "build_compose_env", return_value={}), \
                 patch("composer.worker_migration.migrate", return_value=migrated), \
                 patch("composer.worker_migration.retire_celery", return_value=retired), \

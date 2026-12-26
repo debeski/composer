@@ -52,6 +52,15 @@ accept both together on `~/Desktop/depy/testbed-dlux`, and record the pairing
 - A cross-repo floor names the other release's first prerelease (`>=1.7.0b1`), or
   the two betas cannot be tested against each other.
 
+## The code
+
+- `docs/code-map.md` says which file to open and what the rules are. `tests/test_import_graph.py` holds the ones a
+  machine can check.
+- One job per module, about 300 lines, a plain name. A module that outgrows that becomes a package of the same name:
+  `__init__.py` re-exports, and code outside imports from the package only.
+- A new finding of `check` goes into both lists of `composer/checkup/diagnosis.py`. A new repair is an `_explain_` and
+  an `_apply_` method side by side, listed in `composer/checkup/apply_fixes.py`, and a key in `fix_plan`.
+
 ## Checks
 
 - `python -m unittest discover -s tests -v`

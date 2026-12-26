@@ -189,6 +189,18 @@ class StageTests(unittest.TestCase):
                 self.assertIn("caddy rejects it", " ".join(self.launcher.deploy_warnings))
         self.assertEqual(self.snapshot(), before)
 
+    def test_report_names_the_repairs_a_start_would_make(self):
+        before = self.snapshot()
+        self.assertEqual(self.stage(mode="report"), (True, ""))
+        self.assertEqual(self.snapshot(), before)
+        warned = " ".join(getattr(self.launcher, "deploy_warnings", None) or [])
+        self.assertIn("Not up to date: downloads sent by the proxy", warned)
+        self.assertIn("while COMPOSER_PRE_CHECK is report", warned)
+        for state in ({"up_service": "caddy"}, {"environment": {"COMPOSER_IN_EXECUTOR": "1"}}):
+            with self.subTest(state):
+                self.assertEqual(self.stage(mode="report", **state), (True, ""))
+                self.assertFalse(getattr(self.launcher, "deploy_warnings", None))
+
     def test_a_plain_start_never_restarts_the_database(self):
         before = self.snapshot()
         self.assertEqual(self.stage(restarts_database=True), (True, ""))
@@ -197,6 +209,19 @@ class StageTests(unittest.TestCase):
         # A repair left for later is no reason to refuse the image that runs now.
         needs_7 = {"version": "1.30.0", "stack_schema": ">=7", "composer": ">=1.0.0"}
         self.assertEqual(self.stage(restarts_database=True, requires=needs_7), (True, ""))
+
+    def test_the_relay_s_settings_wait_too_where_the_database_shares_their_block(self):
+        for shared, applied in ((True, 0), (False, 1)):
+            with self.subTest(shared), \
+                    patch("composer.relay_env.inspect", return_value={"files": ["compose.yml"]}), \
+                    patch("composer.relay_env.migrate", return_value={"applied": True, "files": ["compose.yml"]}) as migrate:
+                self.assertEqual(
+                    self.stage(restarts_database=False, shared_block_restarts_database=lambda: shared), (True, ""))
+                self.assertEqual(migrate.call_count, applied)
+                said = " ".join(getattr(self.launcher, "deploy_warnings", None) or [])
+                self.assertEqual("would restart the database: the mail relay's settings" in said, shared)
+                _code, text = self.command(shared_block_restarts_database=lambda: shared)
+                self.assertEqual("because it would restart the database: the mail relay's settings" in text, shared)
 
     def test_off_does_nothing(self):
         before = self.snapshot()
@@ -281,12 +306,13 @@ class ComplaintTests(unittest.TestCase):
 class DatabaseTests(unittest.TestCase):
     """Does a new stamp recreate Postgres? Only where it shares the app's block, runs, and would stay as it is."""
 
-    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n"):
+    def judge(self, environment, *, containers="c1\n", wanted="db abc\n", runs="abc\n", block=None, started=""):
         launcher = DockerComposeLauncher()
-        launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}}
+        launcher.guard_started_db = started
+        launcher.compose_config_json = lambda: {"services": {"db": {"environment": environment}}, "x-environment": block}
         launcher.run_docker_compose = lambda args, timeout=None: (True, containers if args[0] == "ps" else wanted, "")
         launcher.run_command = lambda command, timeout=None: (True, runs, "")
-        return launcher.restamp_restarts_database()
+        return launcher.restamp_restarts_database() if block is None else launcher.shared_block_restarts_database()
 
     def test_the_cases(self):
         shared = {"DLUX_STACK_SCHEMA": "5"}
@@ -295,6 +321,20 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(self.judge(shared, containers=""), "nothing runs yet")
         self.assertFalse(self.judge(shared, wanted="db def\n"), "this start recreates it anyway")
         self.assertTrue(self.judge(shared, wanted=""), "unreadable counts as yes")
+
+    def test_a_database_this_run_started_to_read_it_serves_nobody_yet(self):
+        block = {"POSTGRES_DB": "x"}
+        self.assertFalse(self.judge({"DLUX_STACK_SCHEMA": "5"}, started="db"))
+        self.assertFalse(self.judge(dict(block), block=block, started="db"))
+        self.assertTrue(self.judge({"DLUX_STACK_SCHEMA": "5"}, started="other"))
+
+    def test_a_line_in_the_shared_block_reaches_a_database_that_merges_it_stamped_or_not(self):
+        block = {"POSTGRES_DB": "x", "DEFAULT_FROM_EMAIL": ""}
+        self.assertTrue(self.judge(dict(block), block=block))
+        self.assertTrue(self.judge({**block, "PGDATA": "/x"}, block=block))
+        self.assertFalse(self.judge({"POSTGRES_DB": "x"}, block=block), "the database has its own lines")
+        self.assertFalse(self.judge(dict(block), block=block, containers=""), "nothing runs yet")
+        self.assertFalse(self.judge(dict(block), block=block, wanted="db def\n"), "this start recreates it anyway")
 
 
 if __name__ == "__main__":

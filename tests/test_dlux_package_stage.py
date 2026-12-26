@@ -159,39 +159,29 @@ class StageReleaseTests(unittest.TestCase):
         self.assertIn(staged["filename"], remaining)
         self.assertEqual(len(remaining), 2, "one spare is kept, the rest are dropped")
 
+    def test_an_unpinned_request_says_what_is_installed(self):
+        """So a stack on a release that was yanked since is not sent an older one."""
+        self.runtime.write_active("1.8.7", source="image")
+        source = self._source()
+        with patch.object(source, "describe", wraps=source.describe) as describe:
+            stage_release(self.runtime.root, source=source)
+            self.assertEqual(describe.call_args.kwargs["installed"], "1.8.7")
+            self.runtime.active_file.write_text("damaged", encoding="utf-8")
+            stage_release(self.runtime.root, source=source)
+            self.assertNotIn("installed", describe.call_args.kwargs)
+
+    def test_an_unpinned_request_skips_a_quarantined_release(self):
+        (self.runtime.failed / "1.8.8").mkdir(parents=True)
+        source = self._source()
+        with patch.object(source, "describe", wraps=source.describe) as describe:
+            stage_release(self.runtime.root, source=source)
+            self.assertEqual(describe.call_args.kwargs.get("exclude"), ["1.8.8"])
+            stage_release(self.runtime.root, "1.8.7", source=source)
+            self.assertNotIn("exclude", describe.call_args.kwargs, "a pin is judged by the update")
+
     def test_a_missing_runtime_volume_is_a_staging_error(self):
         with self.assertRaises(StagingError):
             stage_release(Path(self._tmp.name) / "absent", source=self._source())
-
-
-class PruneDownloadsTests(unittest.TestCase):
-    def test_a_link_to_nowhere_does_not_stop_it(self):
-        with TemporaryDirectory() as tmp:
-            runtime = DluxRuntime(tmp)
-            runtime.downloads.mkdir()
-            (runtime.downloads / "lost.whl").symlink_to("nowhere")
-            (runtime.downloads / "new.whl").touch()
-            self.assertEqual(prune_downloads(runtime, "new.whl", keep=0), ["lost.whl"])
-
-    def test_a_wheel_is_unpacked_below_the_folder_that_was_opened(self):
-        """``staging/`` turns into a link before the first file is written."""
-        from composer.dlux_release_source import unpack
-        from composer.volume_files import opened_folder
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            wheel = root / "release.whl"
-            with zipfile.ZipFile(wheel, "w") as archive:
-                archive.writestr("dlux/release-manifest.json", "{}")
-            runtime = DluxRuntime(root / "volume")
-            folder = runtime.new_staging_folder()
-            (root / "project").mkdir()
-            with opened_folder(folder.parent) as staging:
-                runtime.staging.rename(root / "volume" / "kept")
-                runtime.staging.symlink_to(root / "project")
-                unpack(wheel, folder, parent=staging)
-            self.assertEqual(os.listdir(root / "project"), [])
-            self.assertTrue((root / "volume" / "kept" / folder.name / "dlux" / "release-manifest.json").is_file())
 
 
 class PackageOpProtocolTests(unittest.TestCase):
@@ -254,7 +244,7 @@ class PackageOpHandlerTests(unittest.TestCase):
             "op": op,
             "payload": payload,
         })
-        with patch.object(executor_ops, "_run", return_value=(exit_code, "")) as run:
+        with patch.object(executor_ops.child_process, "_run", return_value=(exit_code, "")) as run:
             result = executor_ops.default_operation_handler(request)
         return result, (run.call_args[0][0] if run.call_args else [])
 
@@ -283,6 +273,37 @@ class PackageOpHandlerTests(unittest.TestCase):
         self.assertEqual(argv[1:4], ["-m", "composer", "dlux"])
         self.assertEqual(argv[4], "rollback")
         self.assertNotIn("--staged-wheel", argv)
+
+
+class PruneDownloadsTests(unittest.TestCase):
+    def test_a_link_to_nowhere_does_not_stop_it(self):
+        with TemporaryDirectory() as tmp:
+            runtime = DluxRuntime(tmp)
+            runtime.downloads.mkdir()
+            (runtime.downloads / "lost.whl").symlink_to("nowhere")
+            (runtime.downloads / "new.whl").touch()
+            self.assertEqual(prune_downloads(runtime, "new.whl", keep=0), ["lost.whl"])
+
+    def test_a_wheel_is_unpacked_below_the_folder_that_was_opened(self):
+        """``staging/`` turns into a link before the first file is written."""
+        from composer.dlux_release_source import unpack
+        from composer.volume_files import opened_folder
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wheel = root / "release.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("dlux/release-manifest.json", "{}")
+            runtime = DluxRuntime(root / "volume")
+            folder = runtime.new_staging_folder()
+            (root / "project").mkdir()
+            with opened_folder(folder.parent) as staging:
+                runtime.staging.rename(root / "volume" / "kept")
+                runtime.staging.symlink_to(root / "project")
+                unpack(wheel, folder, parent=staging)
+            self.assertEqual(os.listdir(root / "project"), [])
+            self.assertTrue((root / "volume" / "kept" / folder.name / "dlux" / "release-manifest.json").is_file())
+
 
 
 if __name__ == "__main__":

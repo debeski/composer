@@ -111,6 +111,10 @@ Composer reads the app image's `Config.User`:
   (`up --no-start --no-deps`, Compose deciding as `up` does, so a current container
   is left running), Docker fills or resets the volume, and a second grant adds
   `.composer-keep` ([empty volumes](#empty-volumes)); `up` then only starts them;
+- a run that names services (`update web`, `agent update`) prepares the data only when
+  that `up` reaches an app service, by name or through `depends_on`, and recreates no
+  other app container, since nothing would start it again. An empty volume that only
+  other services mount waits for a run that reaches them;
 - app containers looping on the refusal are restarted;
 - when the image cannot be read or the grant fails, it reports `failed` and
   recreates nothing, so the running stack keeps serving;

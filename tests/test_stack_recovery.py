@@ -5,10 +5,12 @@ used to leave the running stack on its old definition (and dropped services
 running orphaned) until the operator found the right Compose command.
 """
 
+import errno
 import io
 import json
 import os
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -27,6 +29,11 @@ def _args(**over):
     )
     base.update(over)
     return SimpleNamespace(**base)
+
+
+def _source_of(module):
+    """The text of a package: every module in it, not only its ``__init__``."""
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(Path(module.__file__).parent.glob("*.py")))
 
 
 def _model(**services):
@@ -122,11 +129,11 @@ class FinishFixTests(_InTempProject):
     ROWS = [_row("web"), _row("caddy"), _row("smtp", state="exited"), _row("db"),
             _row("dlux-updater"), _row("composer-agent"), _row("composer-executor")]
 
-    def _launcher(self, *, recreated=(), forced=(), secrets=(True, "")):
+    def _launcher(self, *, restarted=(), forced=(), secrets=(True, "")):
         launcher = DockerComposeLauncher()
         launcher.services = sorted(self.BEFORE["services"])
         launcher.active_compose_files = ["compose.yml"]
-        launcher._fix_recreated = set(recreated)
+        launcher._fix_restarted = set(restarted)
         launcher._fix_force_recreate = set(forced)
         self.calls = []
 
@@ -186,12 +193,20 @@ class FinishFixTests(_InTempProject):
         self.assertNotIn("smtp", recreated)
         self.assertNotIn("db", recreated)
 
-    def test_a_service_its_repair_recreated_is_not_recreated_again_but_is_waited_for(self):
-        launcher = self._launcher(recreated={"caddy"})
+    def test_a_service_a_repair_restarted_is_recreated_when_its_definition_changed_too(self):
+        """A restart keeps the old definition: `web` never got the DLUX_KEY an earlier repair passed it."""
+        launcher = self._launcher(restarted={"caddy", "web"})
         launcher._finish_fix(_args(), self._baseline(launcher))
 
-        self.assertEqual(self.recreate.call_args_list[0].args[0], ["web"])
-        self.assertEqual(sorted(self.wait.call_args_list[0].args[0]), ["caddy", "web"])
+        self.assertEqual(self.recreate.call_args_list[0].args[0], ["caddy", "web"])
+
+    def test_a_service_that_was_only_restarted_is_waited_for(self):
+        launcher = self._launcher(restarted={"db"})
+        fixes = launcher._finish_fix(_args(), self._baseline(launcher))
+
+        self.assertEqual(self.recreate.call_args_list[0].args[0], ["caddy", "web"])
+        self.assertEqual(sorted(self.wait.call_args_list[0].args[0]), ["caddy", "db", "web"])
+        self.assertIn("(db restarted)", [f for f in fixes if f["name"] == "fix:recreate"][0]["message"])
 
     def test_a_panel_apply_leaves_the_pair_it_runs_in_to_start_sh(self):
         launcher = self._launcher()
@@ -276,6 +291,9 @@ class FinishFixTests(_InTempProject):
         self.recreate.assert_not_called()
         self.assertEqual(fixes[0]["level"], WARN)
         self.assertIn("./start.sh", fixes[0]["message"])
+        # Nothing records it for the next check, so the card must hear it from the run itself.
+        fixes = launcher._finish_fix(_args(resident_apply=True), None)
+        self.assertEqual(fixes[0]["level"], FAIL)
 
     def test_nothing_running_means_nothing_to_recreate(self):
         launcher = self._launcher()
@@ -286,6 +304,197 @@ class FinishFixTests(_InTempProject):
 
         self.recreate.assert_not_called()
         self.assertTrue(all(f["level"] != FAIL for f in fixes), fixes)
+
+
+class ProxyFileTests(_InTempProject):
+    """A proxy whose own file changed while its definition stands: a restart loads it, `up` does not."""
+
+    MODEL = _model(web={"image": "app:1"}, caddy={"image": "caddy:2"})
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".proxy").mkdir()
+        self.file = self.root / ".proxy" / "Caddyfile"
+        self.file.write_text("one")
+        self.launcher = DockerComposeLauncher()
+        self.started = "2026-12-26T10:00:00Z"
+        self.compose, self.failing, self.older, self.unknown = [], (), (), ()
+
+        def compose(argv, timeout=None, **_kwargs):
+            self.compose.append(list(argv))
+            return (False, "", "cannot restart") if argv[0] in self.failing else (True, "", "")
+
+        self.recreate = Mock(return_value=(True, "", ""))
+        for name, new in {
+            "compose_config_json": Mock(side_effect=lambda: self.MODEL), "resolve_secrets": Mock(return_value=(True, "")),
+            "run_docker_compose": Mock(side_effect=compose), "recreate_containers": self.recreate,
+            "_wait_healthy": Mock(return_value=(True, "")), "_image_drift": Mock(return_value={}),
+            "_takes_its_file": Mock(side_effect=lambda name: (None, "busy") if name in self.unknown else (name not in self.older, "")),
+            "_container_states": Mock(side_effect=lambda: [{**_row(name), "started_at": self.started} for name in ("web", "caddy")]),
+        }.items():
+            patcher = patch.object(self.launcher, name, new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.baseline = self.launcher._lifecycle_baseline()
+
+    def _finish(self, **over):
+        return self.launcher._finish_fix(_args(**over), self.baseline)
+
+    def test_it_is_restarted_once_and_never_recreated(self):
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(self.compose, [["restart", "--no-deps", "caddy"]])
+        self.recreate.assert_not_called()
+        self.assertEqual([(f["name"], f["level"]) for f in fixes], [("fix:recreate", OK)])
+        self.assertIn("Caddy restarted", fixes[0]["message"])
+
+    def test_an_unchanged_file_restarts_nothing(self):
+        self.assertEqual((self._finish(), self.compose), ([], []))
+
+    def test_no_recreate_leaves_it_and_names_the_restart_until_it_happened(self):
+        self.file.write_text("two")
+        fixes = self._finish(no_recreate=True)
+        self.assertEqual(self.compose, [])
+        self.assertIn("./start.sh restart caddy", fixes[0]["message"])
+        self.assertIn("'./start.sh restart caddy'", self.launcher._check_pending_recreate()["fix"])
+        self.started = "2026-12-26T11:00:00Z"
+        self.assertIsNone(self.launcher._check_pending_recreate())
+
+    def test_stored_files_do_not_wait_and_a_later_change_is_loaded_too(self):
+        self.file.write_text("two")
+        self.assertEqual(self.launcher._restart_proxies(), (["caddy"], [], ""))
+        self._finish(no_recreate=True)
+        self.assertEqual(self.compose, [["restart", "--no-deps", "caddy"]])
+        self.file.write_text("three")
+        self._finish()
+        self.assertEqual(len(self.compose), 2)
+
+    def test_a_restart_that_fails_is_a_failure_and_stays_on_the_list(self):
+        self.failing = ("restart",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(fixes[0]["level"], FAIL)
+        self.assertIn("cannot restart", fixes[0]["message"])
+        self.assertIsNotNone(self.launcher._check_pending_recreate())
+
+    def test_a_container_older_than_its_definition_is_recreated_and_never_restarted(self):
+        """The new file may use a mount or a variable that only the next container has: a restart took the site down."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(self.compose, [])
+        self.recreate.assert_called_once_with(["caddy"])
+        self.assertEqual([f["level"] for f in fixes], [OK])
+
+    def test_such_a_container_is_left_running_where_it_may_not_be_recreated(self):
+        for held in (False, True):
+            with self.subTest(held=held):
+                self.older = ("caddy",)
+                self.file.write_text("two" + str(held))
+                self.assertEqual(self.launcher._restart_proxies(), ([], ["caddy"], ""))
+                self.launcher._fix_exposed = {"caddy"}
+                with patch.object(self.launcher, "_image_drift", return_value={"caddy": "another image"} if held else {}):
+                    fixes = self._finish(no_recreate=not held)
+                self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+                self.assertEqual([(f["name"], f["level"]) for f in fixes], [("fix:recreate", WARN), ("fix:stored-files", FAIL)])
+                self.assertEqual(fixes[1]["fix"], "Run './start.sh'.")
+                self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
+
+    def test_a_container_left_for_its_file_alone_is_done_after_a_restart_too(self):
+        """Its definition stands, so `./start.sh` may keep the container: the warning must not outlive the restart."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        self._finish(no_recreate=True)
+        self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
+        self.started = "2026-12-26T11:00:00Z"
+        self.assertIsNone(self.launcher._check_pending_recreate())
+
+    def test_a_restarted_proxy_that_is_then_held_is_still_waited_for(self):
+        after = _model(web={"image": "app:1"}, caddy={"image": "caddy:2", "environment": {"A": "1"}})
+        self.file.write_text("two")
+        self.launcher._restart_proxies()
+        self.launcher._wait_healthy.return_value = (False, "caddy restarted twice: it is crash-looping.")
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            fixes = self._finish(no_recreate=True)
+        self.assertIn(FAIL, [f["level"] for f in fixes])
+
+    def test_a_file_docker_could_not_try_is_neither_loaded_nor_called_wrong(self):
+        self.unknown = ("caddy",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+        self.assertEqual(fixes[0]["level"], FAIL)
+        self.assertIn("Docker could not try the new file in it first (busy). Run './start.sh restart caddy'", fixes[0]["message"])
+
+    def test_check_goes_on_saying_that_the_gap_is_open(self):
+        """The file was right, so the next `check` called stored files private while the proxy still handed them out."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        self.launcher._fix_exposed = {"caddy"}
+        self._finish(no_recreate=True)
+        fine = {"level": OK, "name": "stored-files", "message": "private"}
+        with patch.object(self.launcher, "_check_media_privacy", return_value=fine):
+            found = self.launcher._check_stored_files()
+            self.assertEqual(found["level"], FAIL)
+            self.assertIn("'./start.sh'", found["fix"])
+            with patch.object(self.launcher, "_container_states", return_value=[_row("caddy", cid="another")]):
+                self.assertEqual(self.launcher._check_stored_files(), fine)
+
+    def test_a_run_that_ends_early_names_the_open_gap_too(self):
+        self.file.write_text("two")
+        for ends in (lambda: self.launcher._finish_fix(_args(), None), lambda: self.launcher._report_unfinished(self.baseline)):
+            self.launcher._fix_exposed, self.launcher._fix_outdated = {"caddy"}, {"caddy"}
+            entries = ends()
+            self.assertIn(("fix:stored-files", FAIL), [(f["name"], f["level"]) for f in entries])
+        after_unreadable = patch.object(self.launcher, "compose_config_json", return_value=None)
+        with after_unreadable:
+            for ends in (lambda: self._finish(), lambda: self.launcher._report_unfinished(self.baseline)):
+                self.assertIn("fix:stored-files", [f["name"] for f in ends()])
+
+    def test_a_stopped_run_never_advises_to_restart_an_older_container(self):
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        [entry] = self.launcher._report_unfinished(self.baseline)
+        self.assertIn("Run './start.sh' once", entry["message"])
+        self.assertNotIn("restart caddy", entry["message"])
+
+    def test_an_older_composer_does_not_see_what_only_a_restart_clears(self):
+        self.file.write_text("two")
+        self._finish(no_recreate=True)
+        record = json.loads((self.root / ".xclude/composer-check/pending-recreate.json").read_text())
+        self.assertEqual((record["services"], sorted(record["restart"])), ({}, ["caddy"]))
+
+    def test_the_old_page_goes_once_no_running_proxy_can_mount_it(self):
+        page = self.root / ".proxy" / "maintenance.html"
+        page.write_text("old")
+        self.launcher._fix_retire_page = True
+        after = _model(web={"image": "app:1"}, caddy={"image": "caddy:2", "environment": {"A": "1"}})
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            self._finish(no_recreate=True)
+            self.assertTrue(page.exists(), "the running caddy still mounts it")
+            self._finish()
+        self.recreate.assert_called_once_with(["caddy"])
+        self.assertFalse(page.exists())
+        self.assertEqual(len(list(self.root.glob(".xclude/composer-check/*/maintenance-page/.proxy/maintenance.html"))), 1)
+
+    def test_a_run_the_disk_stopped_names_what_it_had_changed(self):
+        """It used to say only that nothing was restarted, and no later check knew better."""
+        from composer import stack_lifecycle
+
+        stack_lifecycle.reserve_pending(self.root)
+        size = (self.root / stack_lifecycle.PENDING_FILE).stat().st_size
+        self.file.write_text("two")
+        after = _model(web={"image": "app:1", "environment": {"DLUX_KEY": "x"}}, caddy={"image": "caddy:2"})
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            entries = self.launcher._report_unfinished(self.baseline)
+        self.assertEqual([entry["level"] for entry in entries], [WARN, WARN])
+        self.assertIn("had changed web", entries[0]["message"])
+        self.assertIn("./start.sh restart caddy", entries[1]["message"])
+        self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+        self.assertEqual(sorted(stack_lifecycle.read_pending(self.root)), ["caddy", "web"])
+        self.assertEqual((self.root / stack_lifecycle.PENDING_FILE).stat().st_size, size, "it needs no new room on a full disk")
+        finding = self.launcher._check_pending_recreate()
+        self.assertIn("Then run './start.sh restart caddy'", finding["fix"])
 
 
 class _FakeDocker:
@@ -382,6 +591,80 @@ DROPPED_AFTER = """services:
     image: composer:1
     environment: {COMPOSER_AGENT_RESTART_SERVICES: "web,worker"}
 """
+
+
+class StoppedRunTests(_InTempProject):
+    """A full disk in the middle of the repairs, through the whole run."""
+
+    def _run(self, **stubs):
+        (self.root / "compose.yml").write_text(DROPPED_BEFORE, encoding="utf-8")
+        docker = _FakeDocker({"web": "c-web", "worker": "c-worker"})
+        launcher = DockerComposeLauncher()
+        with patch("sys.stdout", new_callable=io.StringIO), patch.object(launcher, "run_command", side_effect=docker), \
+                patch.object(launcher, "resolve_secrets", return_value=(True, "")), \
+                patch.object(launcher, "_check_docker", return_value=[]), patch.object(launcher, "_diagnose", return_value=[]), \
+                patch.object(launcher, "_recheck_after_fix"):
+            for name, value in stubs.items():
+                patch.object(launcher, name, value).start()
+            self.addCleanup(patch.stopall)
+            _results, fixes = launcher.collect_checkup(_args())
+        return docker, fixes
+
+    def test_the_services_its_finished_repairs_changed_are_named(self):
+        from composer.stack_lifecycle import read_pending
+
+        plan = {"fixes": [], "refused": False, "pending": True}
+
+        def apply(launcher):
+            def run(_args, _results, plan):
+                launcher._fix_baseline = launcher._lifecycle_baseline()
+                (self.root / "compose.yml").write_text(DROPPED_AFTER, encoding="utf-8")
+                raise OSError(errno.ENOSPC, "No space left on device", ".xclude/x")
+            return run
+
+        with patch.object(DockerComposeLauncher, "_fix_plan", return_value=plan), \
+                patch.object(DockerComposeLauncher, "_apply_fixes", lambda self, *args: apply(self)(*args)):
+            docker, fixes = self._run(_fix_composer_pin=Mock(return_value=[]))
+        self.assertEqual([(f["name"], f["level"]) for f in fixes], [("check-fix", FAIL), ("fix:recreate", WARN)])
+        self.assertIn("web and worker", fixes[1]["message"])
+        self.assertEqual(docker.recreated, [])
+        self.assertEqual(sorted(read_pending(self.root)), ["web", "worker"])
+
+    def test_a_pin_the_disk_refuses_keeps_the_earlier_fixes_in_the_report(self):
+        done = {"level": OK, "name": "fix:one", "message": ""}
+        full = OSError(errno.ENOSPC, "No space left on device", ".composer-image")
+        _docker, fixes = self._run(_maybe_fix=Mock(return_value=[done]), _fix_composer_pin=Mock(side_effect=full))
+        self.assertEqual([f["name"] for f in fixes], ["fix:one", "check-fix"])
+
+    def test_no_repair_starts_when_the_record_has_no_room(self):
+        launcher = DockerComposeLauncher()
+        launcher._capture_lifecycle = True
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with patch("composer.stack_lifecycle.reserve_pending", side_effect=full), \
+                patch.object(launcher, "_lifecycle_baseline", return_value={}), \
+                patch.object(launcher, "_fix_plan", return_value={"fixes": [], "refused": False, "pending": True}), \
+                patch.object(launcher, "_fix_consequences", return_value=[]), \
+                patch.object(launcher, "_apply_owner_heal"), patch.object(launcher, "_apply_secret_writes") as first, \
+                patch("composer.confirmation.confirm", return_value=True), patch("sys.stdout", new_callable=io.StringIO):
+            fixes = launcher._maybe_fix(_args(), [])
+        self.assertEqual([f["name"] for f in fixes], ["check-fix"])
+        self.assertTrue(launcher._fix_stopped)
+        first.assert_not_called()
+
+    def test_a_folder_that_cannot_be_written_does_not_stop_the_repairs_of_the_server(self):
+        """The resident pair mounts the project read-only, and a repair there may only remove an orphan."""
+        launcher = DockerComposeLauncher()
+        launcher._capture_lifecycle = True
+        reached = Mock(side_effect=OSError(errno.EIO, "far enough"))
+        with patch("composer.stack_lifecycle.reserve_pending", side_effect=OSError(errno.EROFS, "Read-only file system")), \
+                patch.object(launcher, "_lifecycle_baseline", return_value={}), \
+                patch.object(launcher, "_fix_plan", return_value={"fixes": [], "refused": False, "pending": True}), \
+                patch.object(launcher, "_fix_consequences", return_value=[]), \
+                patch.object(launcher, "_apply_owner_heal"), patch.object(launcher, "_apply_secret_writes"), \
+                patch.object(launcher, "_apply_orphans", reached), \
+                patch("composer.confirmation.confirm", return_value=True), patch("sys.stdout", new_callable=io.StringIO):
+            launcher._maybe_fix(_args(), [])
+        reached.assert_called_once()
 
 
 class DroppedServiceRunTests(_InTempProject):
@@ -524,12 +807,41 @@ class ImageDriftTests(unittest.TestCase):
         with patch.object(launcher, "run_command", side_effect=run_command):
             self.assertEqual(launcher._image_drift(["worker"], baseline, after), {})
 
+    def _held_after_a_repair_replaced(self, *replaced):
+        """What is held of db and worker (added) when the pulled images differ and ``replaced`` have new containers."""
+        launcher = DockerComposeLauncher()
+        before = _model(db={"image": "postgres:17"}, **{"smtp-relay": {"image": "app:2"}}, web={"image": "app:2"})
+        after = _model(**before["services"], worker={"image": "app:2"})
+        ids = {"db": "d1", "smtp-relay": "s1", "web": "w1"}
+        baseline = {"images": {"db": "postgres:17", "smtp-relay": "app:2", "web": "app:2"},
+                    "containers": [_row(name, cid=cid) for name, cid in ids.items()]}
+        there = {cid for name, cid in ids.items() if name not in replaced}
+
+        def run_command(argv, timeout=None, env=None):
+            if argv[:2] == ["docker", "inspect"]:
+                asked = argv[4:]
+                return set(asked) <= there, "".join(f"{cid} sha256:old\n" for cid in asked if cid in there), ""
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return True, "sha256:new\n", ""
+            return False, "", ""
+
+        with patch.object(launcher, "run_command", side_effect=run_command):
+            return launcher._image_drift(["db", "worker"], baseline, after)
+
+    def test_a_container_a_repair_replaced_does_not_let_the_others_onto_a_pulled_image(self):
+        held = self._held_after_a_repair_replaced("smtp-relay")
+        self.assertEqual(sorted(held), ["db", "worker"])
+        self.assertIn("than the one web runs", held["worker"])
+
+    def test_an_added_service_follows_the_image_the_repairs_already_moved_the_stack_to(self):
+        self.assertEqual(sorted(self._held_after_a_repair_replaced("smtp-relay", "web")), ["db"])
+
 
 def _ok(name):
     return {"level": OK, "name": name, "message": ""}
 
 
-class CollectWiringTests(unittest.TestCase):
+class CollectWiringTests(_InTempProject):
     def _launcher(self):
         launcher = DockerComposeLauncher()
         launcher.services = []
@@ -541,7 +853,7 @@ class CollectWiringTests(unittest.TestCase):
         }
         for name, value in stubs.items():
             patch.object(launcher, name, return_value=value).start()
-        hold = patch("composer.checkup.check_lock.hold").start()
+        hold = patch("composer.check_lock.hold").start()
         hold.return_value.__enter__ = lambda *a: None
         hold.return_value.__exit__ = lambda *a: False
         self.addCleanup(patch.stopall)
@@ -594,9 +906,9 @@ class CollectWiringTests(unittest.TestCase):
             patch("composer.agent_installer.normalize_restart_labels", side_effect=labels),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"unsupported": [], "recognized": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"unsupported": [], "recognized": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch.object(launcher, "_lifecycle_baseline", side_effect=baseline),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -627,11 +939,11 @@ class ConfirmationTests(unittest.TestCase):
             patch.object(launcher, "build_compose_env", return_value={}),
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
-            patch("composer.checkup.confirm", side_effect=confirm),
+            patch("composer.confirmation.confirm", side_effect=confirm),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             launcher._maybe_fix(_args(**args), [])
@@ -669,7 +981,7 @@ class StartShHintTests(unittest.TestCase):
                 outcome = getattr(agent_installer, helper)(root)
                 if outcome["command"]:
                     self.assertTrue(outcome["command"].startswith("./start.sh"), (helper, outcome["command"]))
-        source = Path(agent_installer.__file__).read_text(encoding="utf-8")
+        source = _source_of(agent_installer)
         self.assertNotIn('redeploy_command="docker compose', source)
         self.assertNotIn('"docker compose up -d', source)
         self.assertNotIn('"docker compose -f compose.yml -f compose.dev.yml up -d"', source)
@@ -677,7 +989,7 @@ class StartShHintTests(unittest.TestCase):
     def test_fix_messages_carry_no_raw_compose_command(self):
         from composer import checkup
 
-        source = Path(checkup.__file__).read_text(encoding="utf-8")
+        source = _source_of(checkup)
         self.assertNotIn("Apply with '{outcome.get('command')}'", source)
         self.assertNotIn("Start them with '{outcome.get('command')}'", source)
         self.assertNotIn("Recreate it with: {outcome['command']}", source)
@@ -695,7 +1007,7 @@ class DroppedServiceRemovalTests(unittest.TestCase):
         root = Path(holder.name)
         (root / "compose.yml").write_text(DEPLOYED, encoding="utf-8")
         self.root = root
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
             return migrate_dlux_init_containers(str(root), apply=True, command_runner=runner)
 
     def test_retiring_dlux_updater_removes_its_container_first(self):
@@ -744,12 +1056,68 @@ class CliAndExecutorTests(unittest.TestCase):
                 patch("composer.ops.compose_digest", return_value="d" * 64), \
                 patch("composer.dlux_runtime_access.secret_flags", return_value=[]), \
                 patch("composer.dlux_runtime_access.self_image", return_value="debeski/composer:test"), \
-                patch.object(executor_ops, "_run", return_value=(0, "")) as run, \
-                patch.object(executor_ops, "_op_env", return_value={}):
+                patch.object(executor_ops.child_process, "_run", return_value=(0, "")) as run, \
+                patch.object(executor_ops.child_process, "_op_env", return_value={}):
             executor_ops._run_check_fix("op-1", {"compose_digest": "d" * 64})
 
         argv = run.call_args.args[0]
         self.assertEqual(argv[-4:], ["check", "--fix", "-y", "--resident-apply"])
+
+    def _exit(self, results, fixed, *argv):
+        from composer.cli import parse_check_args
+
+        launcher = DockerComposeLauncher()
+        with patch.object(launcher, "collect_checkup", return_value=(results, fixed)), redirect_stdout(io.StringIO()) as out:
+            code = launcher.run_checkup(parse_check_args(["--fix", "-y", *argv]))
+        self.printed = out.getvalue()
+        return code
+
+    def test_a_panel_apply_tells_a_failed_repair_from_a_finding_it_leaves(self):
+        from composer import executor_ops
+
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        done = {"level": "ok", "name": "fix:labels", "message": "done"}
+        failed = {"level": "fail", "name": "fix:recreate", "message": "unhealthy"}
+        for name in ("check", "check-fix"):
+            stopped = {"level": "fail", "name": name, "message": "refused"}
+            self.assertEqual(self._exit([stopped], [], "--resident-apply"), 1)
+        self.assertEqual(self._exit([left], [done], "--resident-apply"), 4)
+        self.assertEqual(self._exit([left], [done, failed], "--resident-apply"), 1)
+        self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}), "unhealthy")
+        self.assertEqual(self._exit([], [done], "--resident-apply"), 0)
+        self.assertEqual(self._exit([left], [done]), 1, "the command's own exit code stays")
+
+    def test_a_panel_apply_that_repaired_nothing_did_not_work(self):
+        from composer import executor_ops
+
+        unread = {"level": "fail", "name": "compose-config", "message": "DB_PASSWORD is missing"}
+        held = {"level": "warn", "name": "line-endings", "message": "No stack file was changed: compose.yml mixes line endings"}
+        recreated = {"level": "ok", "name": "fix:recreate", "message": "Nothing of this stack is running"}
+        killed = {"level": "warn", "name": "check-fix", "message": "The previous operation was stopped"}
+        alone = {"level": "warn", "name": "stack-file-owner", "message": "Gave 0 stack files back. Left alone: x."}
+        cleared = {"level": "ok", "name": "fix:leftover-files", "message": "Removed a file"}
+        for results, fixed, why in (([unread], [cleared], "DB_PASSWORD is missing"), ([unread], [held], held["message"]),
+                                    ([], [killed, held], held["message"]), ([unread], [killed], "DB_PASSWORD is missing"),
+                                    ([], [alone, held], alone["message"]),
+                                    ([], [], "Nothing is left here that 'check --fix' repairs. Run the check again."),
+                                    ([], [held], held["message"]), ([], [held, recreated], held["message"])):
+            with self.subTest(fixed=fixed):
+                self.assertEqual(self._exit(results, fixed, "--resident-apply"), 1)
+                self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}),
+                                 f"Nothing was repaired. {why}")
+        done = {"level": "ok", "name": "fix:redis-persistence", "message": "done"}
+        self.assertEqual(self._exit([], [held, done], "--resident-apply"), 0)
+        partly = {"level": "warn", "name": "fix:stack-file-owner", "message": "Gave 3 stack files back. Left alone: x."}
+        self.assertEqual(self._exit([], [partly], "--resident-apply"), 0)
+
+    def test_the_executor_reports_that_run_as_done(self):
+        from composer import executor_ops
+
+        request = {"op": "check_fix", "operation_id": "op-1", "payload": {"compose_digest": "d" * 64}}
+        for code, state in ((0, "succeeded"), (4, "succeeded"), (1, "failed"), (2, "failed")):
+            with patch.object(executor_ops.dispatch, "_run_check_fix", return_value=(code, "")):
+                result = executor_ops.default_operation_handler(request)
+            self.assertEqual((result["state"], result["exit_code"]), (state, code))
 
 
 class PendingRecreateFindingTests(_InTempProject):

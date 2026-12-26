@@ -93,7 +93,7 @@ class ImageTriggerTests(unittest.TestCase):
             args = watch_args(root)
             Path(args.trigger_file).write_text(json.dumps({"token": "t-1"}), encoding="utf-8")
             with policy(value), patch(
-                "composer.watcher.subprocess.run", return_value=SimpleNamespace(returncode=0),
+                "composer.watcher.availability.subprocess.run", return_value=SimpleNamespace(returncode=0),
             ) as child, patch("composer.watcher.WatchRuntime.maybe_check_package_availability"):
                 code = run_watch(args)
             status = json.loads(Path(args.status_file).read_text(encoding="utf-8")) if Path(args.status_file).exists() else {}
@@ -167,7 +167,7 @@ class PackageTriggerTests(unittest.TestCase):
 
 class ComposerUpdateTests(unittest.TestCase):
     def test_the_agent_refuses_agent_update_before_asking_the_executor(self):
-        with policy("inline"), patch("composer.ops._resident_update_status") as status, \
+        with policy("inline"), patch("composer.ops.resident_composer._resident_update_status") as status, \
                 patch("composer.executor_client.run_operation") as run:
             with self.assertRaisesRegex(ValueError, "DLUX_UPDATE_POLICY=inline"):
                 ops._update_resident_pair(SimpleNamespace(), {"token": "o-1"})
@@ -176,7 +176,7 @@ class ComposerUpdateTests(unittest.TestCase):
 
     def test_the_agent_still_checks(self):
         self.assertIn("agent-check", ops.HANDLERS)
-        with policy("none"), patch("composer.ops._resident_update_status",
+        with policy("none"), patch("composer.ops.resident_composer._resident_update_status",
                                    return_value={"checked": True, "update_available": False,
                                                  "version": "1.11.0", "published_version": "1.11.0",
                                                  "channel": "stable", "detail": ""}):
@@ -192,8 +192,8 @@ class ExecutorTests(unittest.TestCase):
         return executor_ops.default_operation_handler({"operation_id": "e-1", "op": op, "payload": payload or {}})
 
     def test_inline_refuses_agent_update_and_recovery(self):
-        with policy("inline"), patch.object(executor_ops, "_run_agent_update") as agent_update, \
-                patch.object(executor_ops, "_run_recovery") as recovery:
+        with policy("inline"), patch.object(executor_ops.dispatch, "_run_agent_update") as agent_update, \
+                patch.object(executor_ops.dispatch, "_run_recovery") as recovery:
             for op in ("agent_update", "recovery_deploy"):
                 result = self._handle(op, {"token": "x"})
                 self.assertEqual(result["state"], "rejected", op)
@@ -202,8 +202,8 @@ class ExecutorTests(unittest.TestCase):
         recovery.assert_not_called()
 
     def test_none_refuses_a_package_apply_but_not_its_rollback(self):
-        with policy("none"), patch.object(executor_ops, "_run_dlux_package_apply") as apply, \
-                patch.object(executor_ops, "_run_dlux_package_rollback", return_value=(0, "")) as rollback:
+        with policy("none"), patch.object(executor_ops.dispatch, "_run_dlux_package_apply") as apply, \
+                patch.object(executor_ops.dispatch, "_run_dlux_package_rollback", return_value=(0, "")) as rollback:
             self.assertEqual(self._handle("dlux_package_apply", {"version": "1", "filename": "f", "sha256": "s"})["state"],
                              "rejected")
             self.assertEqual(self._handle("dlux_package_rollback")["state"], "succeeded")
@@ -211,8 +211,8 @@ class ExecutorTests(unittest.TestCase):
         rollback.assert_called_once()
 
     def test_image_refuses_agent_update_and_runs_the_recovery_deploy(self):
-        with policy("image"), patch.object(executor_ops, "_run_agent_update") as agent_update, \
-                patch.object(executor_ops, "_run_recovery", return_value=(0, "")) as recovery:
+        with policy("image"), patch.object(executor_ops.dispatch, "_run_agent_update") as agent_update, \
+                patch.object(executor_ops.dispatch, "_run_recovery", return_value=(0, "")) as recovery:
             refused = self._handle("agent_update", {"token": "x"})
             self.assertEqual(refused["state"], "rejected")
             self.assertIn("DLUX_UPDATE_POLICY=image", refused["detail"])
@@ -221,12 +221,12 @@ class ExecutorTests(unittest.TestCase):
         recovery.assert_called_once()
 
     def test_image_and_composer_runs_agent_update(self):
-        with policy("image,composer"), patch.object(executor_ops, "_run_agent_update", return_value=(0, "")) as run:
+        with policy("image,composer"), patch.object(executor_ops.dispatch, "_run_agent_update", return_value=(0, "")) as run:
             self.assertNotEqual(self._handle("agent_update", {"token": "x"})["state"], "rejected")
         run.assert_called_once()
 
     def test_inline_applies_a_package(self):
-        with policy("inline"), patch.object(executor_ops, "_run_dlux_package_apply", return_value=(0, "")) as apply:
+        with policy("inline"), patch.object(executor_ops.dispatch, "_run_dlux_package_apply", return_value=(0, "")) as apply:
             self.assertEqual(self._handle("dlux_package_apply", {"version": "1"})["state"], "succeeded")
         apply.assert_called_once()
 
@@ -301,6 +301,19 @@ class ComposeMappingTests(unittest.TestCase):
             archived = Path(outcome["backup_root"]) / "update-policy" / "compose.yml"
             self.assertEqual(archived.read_text(encoding="utf-8"), LEGACY)
             self.assertEqual(update_policy_env.preview(root, ["compose.yml"])["files"], [])
+
+    def test_a_list_at_its_key_s_own_indentation_is_read_and_extended(self):
+        text = ("name: demo\nservices:\n  web:\n    image: app:1\n    environment:\n    # the app's own\n    - DEBUG=False\n"
+                "    ports:\n    - \"80:80\"\n")
+        passes = text.replace("    - DEBUG=False\n", "    - DEBUG=False\n    - DLUX_UPDATE_POLICY=${DLUX_UPDATE_POLICY:-all}\n")
+        self.assertEqual(update_policy_env.transform(passes), passes)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "compose.yml").write_text(text, encoding="utf-8")
+            self.assertTrue(update_policy_env.migrate(root, ["compose.yml"], command_runner=compose_model.docker)["applied"])
+            web = compose_model.resolve([str(root / "compose.yml")], {})["services"]["web"]
+        self.assertEqual(sorted(web["environment"].items() if isinstance(web["environment"], dict) else web["environment"]),
+                         [("DEBUG", "False"), ("DLUX_UPDATE_POLICY", "all")])
 
     def test_a_block_merged_the_scaffold_way_carries_it_for_every_merger(self):
         text = LEGACY.replace("services:\n", "services:\n  smtp-relay:\n    environment:\n      <<: *de\n"

@@ -281,13 +281,14 @@ to it.
 Both commands use the same guardrails:
 
 - the default is a dry run that prints the exact Compose diff;
-- apply accepts only a recognized DLUX-generated block, validates the candidate with
+- apply accepts only a recognized DLUX-generated block, stops with exit code 2 when it
+  may not write the file, validates the candidate with
   `docker compose config` before writing, stops and removes the containers of the
   services it drops (`composer-updater`, `docker-socket-proxy`) while the file still
   names them, preserves the original under
-  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and replaces it atomically; re-runs
-  are idempotent. It recreates nothing itself and prints `./start.sh` as the step
-  that does;
+  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and rewrites the file in place,
+  keeping its owner and mode; re-runs are idempotent. It recreates nothing itself
+  and prints `./start.sh` as the step that does;
 - the replacement keeps the deployment's own topology: the networks attached to the
   outgoing `docker-socket-proxy` (carried to `composer-executor`) and
   `composer-updater` services, that block's

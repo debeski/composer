@@ -74,7 +74,7 @@ class RuntimeOverrideTests(unittest.TestCase):
         launcher = RuntimeOverrideHarness()
 
         with patch(
-            "composer.docker_compose_manager.tempfile.mkstemp",
+            "composer.docker_compose_manager.runtime_override.tempfile.mkstemp",
             side_effect=PermissionError("temporary storage unavailable"),
         ):
             self.assertFalse(launcher.sync_runtime_compose_override())

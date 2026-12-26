@@ -393,7 +393,7 @@ class LockedSecretsTests(GuardHarness, unittest.TestCase):
                 out = subprocess.run([sys.executable, "-c", downgrade_guard.RUNTIME_STATE_SCRIPT, root],
                                      capture_output=True, text=True, check=True).stdout
                 payload = json.loads(out.strip().splitlines()[-1])
-                self.assertEqual(downgrade_guard.dlux_key_env.read_state(payload.get("secrets_key")), expected)
+                self.assertEqual(downgrade_guard.guard.dlux_key_env.read_state(payload.get("secrets_key")), expected)
 
 
 class ActiveRuntimeReleaseTests(GuardHarness, unittest.TestCase):

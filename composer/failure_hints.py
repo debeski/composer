@@ -28,16 +28,6 @@ _CHECK_END = re.compile(r"^([A-Z]+S:$|System check identified )")
 _CHECK_FAILED = re.compile(r"SystemCheckError: System check identified some issues:$")
 #: The container Compose keeps of a failed start-up step.
 _KEPT_CONTAINER = re.compile(r"\(hook container ([0-9a-f]{6,64}) retained for inspection\)")
-#: In a database's own words, quoted parts are names, addresses and values of rows.
-_DATABASE_ERROR = re.compile(
-    r"\bdjango\.db\.|\bpsycopg|\b(?:Operational|Programming|Integrity|Data)Error\b|\b(?:FATAL|PANIC|ERROR):  |connection to server at "
-    # DjangoLux's migrator prints "MIGRATE FAILED: " and the bare message; psycopg's classes and the commonest messages.
-    r"|\bFAILED: |[a-z]Violation\b|duplicate key value|violates [a-z -]+ constraint|invalid input syntax|could not create unique index")
-#: A quoted value, also one whose end was cut off; the apostrophe of "isn't" opens none.
-_QUOTED = re.compile(r"\"[^\"]*(?:\"|$)|(?<![A-Za-z]{2})'[^']*(?:'|$)|(?<=\)=)\([^)]*(?:\)|$)")
-#: The lines PostgreSQL adds below its error: a row, a statement. Django's own "HINT:" has one space after it.
-_DATABASE_DETAIL = re.compile(r"^(.*?\b(?:(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):(?=\s)|(?:HINT|QUERY):(?=  ))).*")
-_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _DID_NOT_START = " did not start"
 #: Killed by the kernel: the container's main process, and one under DjangoLux's supervisor, which returns -9.
 KILLED = frozenset({"137", "247"})
@@ -91,8 +81,16 @@ _CAUSES = (
         lambda m, svc: "the disk is full.",
     ),
     (
-        re.compile(r"ImproperlyConfigured|SECRET_KEY", re.I),
+        # Not a name that only ends in it, as in what DjangoLux says of its other keys.
+        re.compile(r"(?<![A-Za-z0-9_])(?:DJANGO_)?SECRET_KEY\b"),
         lambda m, svc: "its settings are incomplete: check the secrets file (.secrets/.env).",
+    ),
+    (
+        re.compile(r"\bImproperlyConfigured\b"),
+        lambda m, svc: (
+            "Django refused a setting, which the ImproperlyConfigured line of its log names. What the project's "
+            "settings do not set themselves comes from the secrets file (.secrets/.env)."
+        ),
     ),
     (
         re.compile(r"Permission denied", re.I),
@@ -105,7 +103,13 @@ _CAUSES = (
 
 
 def likely_cause(service: str, logs: str, exit_code: Optional[str] = None) -> str:
-    """One sentence on why ``service`` failed, or "" when nothing matches."""
+    """One sentence on why ``service`` failed, or "" when nothing matches.
+
+    A log that ends with a refused system check says it itself: a word in it is no sign of anything else.
+    """
+    check = _check_error([_clean(line) for line in (logs or "").splitlines()])[1]
+    if check and error_line(logs) == check:
+        return f"Likely cause: Django's system check refused it: {check}"
     for pattern, explain in _CAUSES:
         match = pattern.search(logs or "")
         if match:
@@ -226,15 +230,6 @@ def service_reason(service: str, log: str, exit_code: Optional[str] = None) -> s
     return said
 
 
-def public_text(text: str) -> str:
-    """``text`` for a file anyone may read: no addresses, and no names or values from the database."""
-    lines = []
-    for line in str(text or "").splitlines():
-        line = _DATABASE_DETAIL.sub(r"\1 […]", _ADDRESS.sub("[address]", _ANSI.sub("", line)))
-        lines.append(_QUOTED.sub("[…]", line) if _DATABASE_ERROR.search(line) else line)
-    return "\n".join(lines)
-
-
 def _last_hook(text: str):
     """``(match, output lines)`` of the last failed hook in ``text``, or None.
 
@@ -295,7 +290,7 @@ def failure_reason(detail: str) -> str:
         return ""
     reason = lines[0]
     if reason.endswith(":") and len(lines) > 1:
-        reason = f"{reason} {lines[1].lstrip('- ')}"
+        reason = f"{reason} {lines[1].lstrip('-✖ ')}"
     return reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1].rstrip() + "…"
 
 

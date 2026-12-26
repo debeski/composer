@@ -142,7 +142,7 @@ class ManifestRequirementTests(unittest.TestCase):
     def test_a_composer_beta_does_not_satisfy_a_stable_service_floor(self):
         from unittest import mock
 
-        with mock.patch("composer.dlux_release_source.read_composer_version", return_value="1.3.14b1"):
+        with mock.patch("composer.dlux_release_source.release_manifest.read_composer_version", return_value="1.3.14b1"):
             with self.assertRaises(ReleaseSourceError) as caught:
                 normalize_manifest(
                     self._manifest(services={"composer": ">=1.3.14"}), "1.8.14",
@@ -174,6 +174,13 @@ class PolicyReadingTests(unittest.TestCase):
         channel, error = dlux_channel.read_policy(self.state)
         self.assertEqual(channel, "stable")
         self.assertTrue(error)
+
+    def test_a_policy_that_is_not_utf8_reads_stable_and_reports(self):
+        self._write("")
+        (self.state / dlux_channel.POLICY_FILENAME).write_bytes(b'{"schema_version": 1, "channel": "b\xffta"}')
+        channel, error = dlux_channel.read_policy(self.state)
+        self.assertEqual(channel, "stable")
+        self.assertIn("could not be read", error)
 
     def test_a_future_schema_stays_on_stable(self):
         self._write({"schema_version": 99, "channel": "beta"})

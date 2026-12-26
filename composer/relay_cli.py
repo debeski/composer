@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import List
 
+from . import safe_files
 from .relay import (
     BUILTIN_OPERATIONS, LOCK_FILE, OPERATIONS_FILE, SCHEMA_VERSION,
     Operation, load_declared, parse_operation, read_lock,
@@ -95,6 +96,7 @@ def run_relay(action: str, argv: List[str]) -> int:
         json.dumps({"schema_version": SCHEMA_VERSION, "operations": new_lock}, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    safe_files.keep_owner(temporary, safe_files.owner_for(target, root="."))
     os.replace(temporary, target)
     print(f"Approved {len(new_lock)} operation(s) in {target}. Commit it with the declarations.")
     return 0

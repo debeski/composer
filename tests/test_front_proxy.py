@@ -315,12 +315,18 @@ class FakeDocker:
 class MigrateTests(unittest.TestCase):
     def setUp(self):
         self.root = _copy(SCHEMA_4, self).resolve()
-        which = patch("composer.front_proxy.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.front_proxy.repair.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
     def _migrate(self, docker):
         return fp.migrate(str(self.root), ["compose.yml"], environment={}, command_runner=docker)
+
+    def test_check_fix_has_the_files_written_and_no_container_touched(self):
+        docker = FakeDocker(self.root)
+        outcome = fp.migrate(str(self.root), ["compose.yml"], environment={}, command_runner=docker, recreate=False)
+        self.assertEqual((outcome["files"], outcome["recreated"]), ([".proxy/Caddyfile", "compose.yml"], []))
+        self.assertFalse([call for call in docker.calls if "up" in call])
 
     def test_it_validates_writes_archives_and_recreates_caddy(self):
         docker = FakeDocker(self.root)
@@ -356,7 +362,7 @@ class MigrateTests(unittest.TestCase):
 
     def test_a_rejected_config_changes_nothing(self):
         before = (self.root / ".proxy" / "Caddyfile").read_text(encoding="utf-8")
-        with self.assertRaises(fp.StackCleanupError):
+        with self.assertRaises(fp.managed_lines.StackCleanupError):
             self._migrate(FakeDocker(self.root, validate=1))
         self.assertEqual((self.root / ".proxy" / "Caddyfile").read_text(encoding="utf-8"), before)
         self.assertFalse((self.root / ".xclude").exists())
@@ -530,9 +536,9 @@ class CheckFixTests(unittest.TestCase):
                    "notes": []}
         with (
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=confirmed),
+            patch("composer.confirmation.confirm", return_value=confirmed),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
@@ -548,13 +554,14 @@ class CheckFixTests(unittest.TestCase):
             fixes = launcher._maybe_fix(SimpleNamespace(file=None, dev=False, fix=True, yes=True, json=False), [])
         return fixes, migrate
 
-    def test_the_fix_runs_and_reports_the_recreate(self):
+    def test_the_fix_writes_the_files_and_leaves_the_containers_to_the_end_of_the_run(self):
         fixes, migrate = self._fix()
         migrate.assert_called_once()
         self.assertEqual(migrate.call_args.kwargs["environment"], {})
         entry = [fix for fix in fixes if fix["name"] == "fix:front-proxy"][0]
         self.assertEqual(entry["level"], OK)
-        self.assertIn("recreated caddy", entry["message"])
+        self.assertIs(migrate.call_args.kwargs["recreate"], False)
+        self.assertNotIn("recreated", entry["message"])
 
     def test_an_invalid_value_blocks_the_fix(self):
         Path(".secrets").mkdir()

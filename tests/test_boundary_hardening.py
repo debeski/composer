@@ -83,7 +83,7 @@ class StateDirTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.state = Path(self._tmp.name)
-        known = patch.object(volume_files, "_ROOTS", {volume_files.DEFAULT_ROOT})
+        known = patch.object(volume_files.roots, "_ROOTS", {volume_files.DEFAULT_ROOT})
         known.start()
         self.addCleanup(known.stop)
         volume_files.volume_root(self.state)
@@ -140,7 +140,7 @@ class RequestFileTests(StateDirTestCase):
         elsewhere.write_text(json.dumps({"schema_version": 1, "token": "t-link", "operation": "services"}))
         os.symlink(elsewhere, self.state / "ops-request.json")
         runtime = self.runtime()
-        with patch.dict("composer.ops.HANDLERS", {"services": lambda r, q: self.fail("a linked request ran")}), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", {"services": lambda r, q: self.fail("a linked request ran")}), _quiet():
             runtime.maybe_answer_ops_request()
         self.assertFalse((self.state / "ops-request.json.ack").exists())
         self.assertTrue(elsewhere.is_file(), "the link's target is left alone")
@@ -209,13 +209,13 @@ class RequestFileTests(StateDirTestCase):
 
         for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("log", False), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
             self.assertEqual(request_files.is_device(name), device, name)
-        with patch("composer.volume_files.set_aside_in") as aside, _quiet():
+        with patch("composer.volume_files.folders.set_aside_in") as aside, _quiet():
             _append_terminal_failure("/dev/null", "boom")
         aside.assert_not_called()
         runtime = self.runtime(log_file="/dev/null", status_file=str(self.state / "deploy-status.json"))
         done = SimpleNamespace(returncode=0)
-        with patch("composer.watcher.safe_files.atomic_write_text") as written, _quiet(), \
-                patch("composer.watcher.subprocess.run", return_value=done):
+        with patch("composer.watcher.update_requests.safe_files.atomic_write_text") as written, _quiet(), \
+                patch("composer.watcher.update_requests.subprocess.run", return_value=done):
             runtime.process({"token": "t1"})
         self.assertNotIn("/dev/null", [str(call.args[0]) for call in written.call_args_list])
 
@@ -338,7 +338,7 @@ def _relay(state, base):
     def fake(operation, params, secret=None):
         return {"http_status": 200, "content_type": "text/html", "bytes": 5, "data": "hello"}
 
-    with patch.object(relay, "BUILTIN_OPERATIONS", []):
+    with patch.object(relay.catalog, "BUILTIN_OPERATIONS", []):
         responder = RelayResponder(state, agent, declared, perform_call=fake, composer_version="test")
     responder._clock = time.time
     return responder
@@ -358,7 +358,7 @@ class RelayClockTests(unittest.TestCase):
     """R2-077 (b): request lifetime is bounded by the agent's clock."""
 
     def test_a_request_stamped_an_hour_ahead_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(relay, "BUILTIN_OPERATIONS", []):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(relay.catalog, "BUILTIN_OPERATIONS", []):
             responder = _relay(Path(tmp) / "state", Path(tmp))
             oid = _submit(responder, created=datetime.now(timezone.utc) + timedelta(hours=1))
             with _quiet():
@@ -376,7 +376,7 @@ class ReplayTests(StateDirTestCase):
     def test_ops_tokens_a_b_a_run_a_once(self):
         runs = []
         handlers = {"services": lambda runtime, request: runs.append(request["token"]) or {"exit_code": 0, "findings": []}}
-        with patch.dict("composer.ops.HANDLERS", handlers), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", handlers), _quiet():
             responder = OpsResponder(self.runtime())
             for token in ("A", "B", "A"):
                 self._ops(token)
@@ -388,7 +388,7 @@ class ReplayTests(StateDirTestCase):
 
     def test_image_trigger_tokens_a_b_a_run_a_once(self):
         runtime = self.runtime()
-        with patch("composer.watcher.subprocess.run", return_value=SimpleNamespace(returncode=0)) as child, _quiet():
+        with patch("composer.watcher.availability.subprocess.run", return_value=SimpleNamespace(returncode=0)) as child, _quiet():
             for token in ("A", "B", "A"):
                 self.write(self.trigger.name, {"token": token})
                 request = runtime.pending_request()
@@ -408,7 +408,7 @@ class OpsOffTheLoopTests(StateDirTestCase):
         runtime = RequestFileTests._offline(self.runtime(once=False))
         self.write("ops-request.json", {"schema_version": 1, "token": "slow", "operation": "services"})
         self.write("check-request.json", {"schema_version": 1, "token": "check-2"})
-        with patch.dict("composer.ops.HANDLERS", handlers), _quiet():
+        with patch.dict("composer.ops.responder.HANDLERS", handlers), _quiet():
             try:
                 _within(runtime.maybe_answer_ops_request, 2)
                 _within(runtime.maybe_answer_check_request, 2)

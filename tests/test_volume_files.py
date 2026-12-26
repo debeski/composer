@@ -42,7 +42,7 @@ class _Volume(unittest.TestCase):
         self.state = self.root / "state"
         self.state.mkdir(parents=True)
         for name in ("_ROOTS", "_LINKED", "_DECIDED"):
-            known = patch.object(volume_files, name, set())
+            known = patch.object(volume_files.roots, name, set())
             known.start()
             self.addCleanup(known.stop)
         volume_files.volume_root(self.root)
@@ -77,7 +77,7 @@ class PathTests(_Volume):
                 self.swap(self.state)
             return make(folder, names)
 
-        with patch.object(volume_files, "new_file", swapped):
+        with patch.object(volume_files.files, "new_file", swapped):
             safe_files.atomic_write_json(self.state / "credentials.json", {"a": 1})
         self.assertOutsideUntouched()
 
@@ -155,7 +155,7 @@ class PathTests(_Volume):
             (app / "www").chmod(0o755)
         self.assertEqual(sorted(os.listdir(app)), ["state", "www"])
         volume_files.volume_of("/state")
-        self.assertNotIn("/", volume_files._ROOTS)
+        self.assertNotIn("/", volume_files.roots._ROOTS)
 
     @unittest.skipIf(os.geteuid() == 0 or not hasattr(os, "O_PATH"), "needs Linux and a user")
     def test_an_operators_folder_that_may_be_entered_but_not_listed_is_enough(self):
@@ -236,7 +236,7 @@ class PathTests(_Volume):
         self.swap(self.state)
         relay.RelayResponder(self.state, self.base / "agent", None)
         self.assertEqual(volume_files.for_children(self.state), {volume_files.STATE_VARIABLE: str(self.state)})
-        self.assertFalse(volume_files._LINKED)
+        self.assertFalse(volume_files.roots._LINKED)
 
 
     def test_a_command_from_the_control_plane_is_told_too(self):
@@ -488,13 +488,13 @@ class GrantTests(_Volume):
         seen = os.lstat(entry)
         folder = volume_files.reach(self.state)
         self.addCleanup(os.close, folder)
-        app_permissions._grant(folder, "file", seen, None, 0o640)
+        app_permissions.data_walk._grant(folder, "file", seen, None, 0o640)
         self.assertEqual(entry.stat().st_mode & 0o777, 0o640)
         for plant in (lambda: entry.symlink_to(self.outside / "credentials.json"), lambda: entry.touch(mode=0o600)):
             entry.rename(self.state / os.urandom(3).hex())
             plant()
             with self.assertRaises(OSError):
-                app_permissions._grant(folder, "file", seen, None, 0o666)
+                app_permissions.data_walk._grant(folder, "file", seen, None, 0o666)
         self.assertOutsideUntouched()
 
     def tree(self):
@@ -511,23 +511,23 @@ class GrantTests(_Volume):
     def test_the_walk_lists_everything_once_and_never_follows_a_link(self):
         self.tree()
         (self.state / "elsewhere").symlink_to(self.outside)
-        found = {path: name for path, _st, _folder, name in app_permissions.walk(str(self.root))}
+        found = {path: name for path, _st, _folder, name in app_permissions.data_walk.walk(str(self.root))}
         self.assertEqual(sorted(found), [".", "state", "state/app", "state/app/a", "state/app/b", "state/elsewhere"])
-        self.assertEqual([path for path, *_ in app_permissions.walk(str(self.root), 1)], [".", "state"])
-        self.assertEqual([path for path, *_ in app_permissions.walk(str(self.state / "app" / "a"))], ["."])
+        self.assertEqual([path for path, *_ in app_permissions.data_walk.walk(str(self.root), 1)], [".", "state"])
+        self.assertEqual([path for path, *_ in app_permissions.data_walk.walk(str(self.state / "app" / "a"))], ["."])
 
     def test_a_grant_stays_in_the_folder_it_listed(self):
         spec = self.tree()
         (self.outside / "a").touch(mode=0o600)
         before = self.listed(self.outside)
-        grant = app_permissions._grant
+        grant = app_permissions.data_walk._grant
 
         def swapped(folder, name, *args):
             if name == "a" and not (self.state / "app").is_symlink():
                 self.swap(self.state / "app")
             return grant(folder, name, *args)
 
-        with patch.object(app_permissions, "_grant", swapped):
+        with patch.object(app_permissions.data_walk, "_grant", swapped):
             app_permissions.process_target(spec, apply=True, uid=os.geteuid() + 1, gid=os.getegid(), depth=None)
         self.assertEqual(self.listed(self.outside), before)
 

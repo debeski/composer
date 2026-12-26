@@ -1,3 +1,5 @@
+"""Words and patterns that several modules share."""
+
 import re
 
 IDLE = "idle"

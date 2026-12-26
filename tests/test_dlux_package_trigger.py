@@ -77,7 +77,7 @@ class PackageTriggerTests(unittest.TestCase):
         request = runtime.pending_package_request()
         self.assertIsNotNone(request)
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(0)) as run:
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(0)) as run:
             exit_code = runtime.process_package(request)
 
         argv = run.call_args[0][0]
@@ -90,7 +90,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="rollback", target_version="", backup_mode="skip")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(0)) as run:
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(0)) as run:
             runtime.process_package(runtime.pending_package_request())
 
         argv = run.call_args[0][0]
@@ -101,7 +101,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="destroy", target_version="", backup_mode="data")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(0)) as run:
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(0)) as run:
             runtime.process_package(runtime.pending_package_request())
 
         argv = run.call_args[0][0]
@@ -112,7 +112,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="apply", target_version="1.8.0")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(0)):
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(0)):
             runtime.process_package(runtime.pending_package_request())
 
         ack = json.loads(Path(f"{self.package}.ack").read_text(encoding="utf-8"))
@@ -124,7 +124,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="apply", target_version="1.8.0")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(1)):
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(1)):
             exit_code = runtime.process_package(runtime.pending_package_request())
 
         self.assertEqual(exit_code, 1)
@@ -136,7 +136,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="apply", target_version="1.8.0")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", side_effect=OSError("no exec")):
+        with patch("composer.watcher.availability.subprocess.run", side_effect=OSError("no exec")):
             exit_code = runtime.process_package(runtime.pending_package_request())
 
         self.assertEqual(exit_code, 127)
@@ -166,7 +166,7 @@ class PackageTriggerTests(unittest.TestCase):
         self._write_request(mode="apply", target_version="1.8.0")
         runtime = self._runtime()
 
-        with patch("composer.watcher.subprocess.run", return_value=_Completed(3)):
+        with patch("composer.watcher.availability.subprocess.run", return_value=_Completed(3)):
             with patch("builtins.print") as printed:
                 runtime.process_package(runtime.pending_package_request())
 
@@ -267,7 +267,7 @@ class PackageAvailabilityPublicationTests(unittest.TestCase):
         """E3b follow-up: the panel's stack schema advice holds back what the image cannot run."""
         with self._describe(inline_safe=False, reason="refused"), \
                 patch("composer.dlux_package_cli.resident_baked_probe", return_value=lambda: "1.11.0"), \
-                patch("composer.dlux_package_cli.stack_schema_way_out", return_value="") as way_out:
+                patch("composer.dlux_package_cli.availability.stack_schema_way_out", return_value="") as way_out:
             self._runtime().maybe_check_package_availability()
 
         self.assertEqual(way_out.call_args.kwargs["baked"](), "1.11.0")

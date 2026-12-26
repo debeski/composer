@@ -1,3 +1,5 @@
+"""The entry point of `python -m composer`."""
+
 import sys
 from pathlib import Path
 

@@ -103,9 +103,37 @@ missing is a **WARN**. `composer check --fix` adds what is missing to the genera
 shape in place, with no particular DjangoLux needed: it inserts the snippet and the
 imports (Caddy), or the maps and `add_header` lines (nginx), and the maintenance
 CSP lines. It keeps the schema stamp, validates the new config, archives the
-originals under `.xclude/composer-check/` and recreates the proxy. A route that sets
+originals under `.xclude/composer-check/` and restarts the proxy. A route that sets
 some of these headers itself is left for a human; the finding says what to copy
 from a fresh `python -m dlux startproject`.
+
+A route the project wrote itself (another address for the folder, a part of it, a
+regular expression, a site in `.proxy/sites/`) is read too: which of the three headers
+does it send, with those of the blocks around it? One that lacks any is a **WARN** with
+its file and line, in `check` and `check --files`. Composer never changes such a route.
+What counts:
+
+- a header under a condition counts, as in the generated snippet. One that an `import` or
+  `include` of another file brings does not, because it cannot be seen;
+- the value counts too: a `Content-Security-Policy` without `sandbox`, `default-src 'none'`
+  or `script-src 'none'` does not, nor `Content-Disposition: inline`. One that overwrites
+  the snippet's value takes it away;
+- a route only for pictures or PDF needs what the generated route sends for those: no
+  `Content-Disposition`, and for PDF no `Content-Security-Policy` either. One fixed picture,
+  such as `/favicon.ico`, needs none;
+- where a Caddy route takes a prefix off (`handle_path`, `uri strip_prefix`), a `header` line
+  behind that sees the short address: `header /files/* …` inside `handle_path /files/*` never
+  matches;
+- in a Caddy `route` block a `header` line after `file_server` is never reached, so it does
+  not count. This is checked in the generated private route too;
+- an nginx location with an `add_header` line of its own takes none from the server around
+  it, so it needs all three;
+- an nginx `internal` location that sends files for the app (`X-Accel-Redirect`) needs the
+  first two: of the app's headers nginx keeps only `Content-Disposition`. Repeat them as
+  `add_header X-Content-Type-Options $upstream_http_x_content_type_options;` and the same for
+  the policy;
+- not read: a snippet's arguments (`{args[0]}`, `{block}`) and nginx's `if` blocks. Name the
+  folder in the snippet, and set the headers in the location.
 
 ## HTTPS ended by Caddy
 

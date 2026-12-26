@@ -14,8 +14,8 @@ Every line in them is Composer's own invocation contract: the self image, `-i`/`
 the `--env-file` secrets handoff, the `update self` route and the deployer refresh
 before `update`. Without a `docker` command they say so and exit `127`. Composer is the only component still running in a project after
 it is created: the DLUX scaffold writes the wrappers once and then refuses to
-overwrite them. DLUX's `scaffold_templates/project/` copies are mirrors of the files
-here, not the source. The wrappers also read the persisted `.composer-channel` file
+overwrite them. DLUX's `dlux/scaffold/templates/project/` copies are mirrors of the
+files here, not the source. The wrappers also read the persisted `.composer-channel` file
 before any Composer code runs (see [channels](updates.md#channels)).
 
 ### Wrapper versioning
@@ -109,6 +109,9 @@ affected host UID and prints specific `sudo setfacl` commands for the Linux VM:
 2. install the host's `acl` package if needed;
 3. rerun `./start.sh check`.
 
+The access list stays when Composer rewrites the file. A later `chmod 600` switches it
+off again, though `ls` shows the file's group as able to read it.
+
 Keep the file restricted; do not make it world-readable or give the network-facing
 agent access to silence a warning.
 
@@ -152,7 +155,9 @@ because Compose runs that hook itself, on container start, without Composer's
 flags, which meant two migrators running at the same time.
 
 - Deployments still carrying a native `post_start` block keep working (Composer
-  execs it and says so); `composer check --fix` folds it into the label.
+  execs it and says so). One written as a list runs as Compose resolves it; when an
+  override replaces the hooks, it is left to Compose. `composer check --fix` folds
+  the block into the label.
 - Existing DLUX updater stacks missing both declarations use a narrowly gated
   compatibility migrator instead of silently doing nothing, and `check --fix`
   installs the missing label.
@@ -204,8 +209,9 @@ last log lines follow.
 
 A run that succeeds but needs the operator's attention lists it in `warnings` (an
 array of strings, present only when there is one), in every status written after it
-arose. Each warning is also printed in the terminal, again after "Environment
-ready", and written to the console log as a `WARNING:` line.
+arose. Each warning is also printed in the terminal, again at the end of the run
+(a `pull`, a `restart` and a failed run too), and written to the console log as a
+`WARNING:` line.
 
 ### Console log
 
@@ -352,8 +358,9 @@ about to run, after the pull and the downgrade guard and before anything is recr
   files, downloads sent by the proxy, the lines that pass `DLUX_KEY`, the mail relay's
   settings, the sign-in values, `CADDY_HTTPS` and `CADDY_BIND`, and stamps that disagree.
   Where the database still shares the app's settings block (stacks from before DjangoLux
-  1.15.4), a repair that changes the schema stamp waits for a start that recreates the
-  database anyway, such as one with a new image.
+  1.15.4), a repair that changes the schema stamp or adds the mail relay's settings to
+  that block waits for a start that recreates the database anyway, such as one with a new
+  image.
   Removing a service, making public stored files private, and everything about Redis and
   passwords stay with `check --fix`.
 - **What the image needs** is what the DjangoLux inside it states
@@ -376,7 +383,7 @@ about to run, after the pull and the downgrade guard and before anything is recr
 | --- | --- |
 | `--no-pre-check` | this run skips the check |
 | `--force` | nothing is repaired and nothing is stopped; what would have stopped it is printed |
-| `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found. Any other value is refused before anything is deployed. |
+| `COMPOSER_PRE_CHECK=on\|report\|off` in the secrets file | `report` repairs and stops nothing and prints what it found, the repairs it left out included. Any other value is refused before anything is deployed. |
 
 `./start.sh pre-check` gives the same answer without starting anything, by the same
 `COMPOSER_PRE_CHECK`: exit `2` when a start would be refused, `0` when it would go ahead
@@ -387,8 +394,8 @@ old files back. It may fetch the app image, when that is not on the host yet.
 ### One operation at a time
 
 A deploy (`./start.sh`, `update`, `restart`, `stop`, `agent update`, and the
-resident pair's updates and recoveries), a `check --fix` and an Operations-panel
-apply hold one lock per project, `.xclude/composer-check/check-fix.lock` (`flock`),
+resident pair's updates and recoveries), a `check --fix`, a channel switch (`check
+--beta` or `--stable`) and an Operations-panel apply hold one lock per project, `.xclude/composer-check/check-fix.lock` (`flock`),
 for their whole run. A second one started meanwhile is refused at once and changes
 nothing; the refusal names what holds the lock (the command, its container when it
 runs in one, pid, host and start time) and how to stop a holder that waits for an
@@ -427,7 +434,7 @@ descriptor.
 ### Health check
 
 After `up`, every monitored service must reach healthy (running, and `healthy` when
-it has a healthcheck) and its newest container must have been up for the settle
+it has a healthcheck; with replicas, each of its containers) and its newest container must have been up for the settle
 window, 10 s by default. `COMPOSER_HEALTH_SETTLE_SECONDS` sets it in seconds, `0`
 turns it off: in the shell for one run (`COMPOSER_HEALTH_SETTLE_SECONDS=0 ./start.sh`,
 which both wrappers pass to Composer), or in the secrets file for every run.
@@ -529,8 +536,8 @@ not pass unchecked uses the flag.
 | Exit | Meaning |
 | --- | --- |
 | `0` | Deployed and healthy; the post-deploy check, when asked for, found no FAIL (its WARNs are printed). |
-| `1` | The deploy failed (pull, `up`, health check, post-start tasks, or another run holds the operation lock). No check ran. |
-| `2` | Refused before anything was deployed: the [check before a start](#the-check-before-a-start), a usage error, an unknown `COMPOSER_POST_CHECK` value, or another refusal this page describes. |
+| `1` | The deploy failed (pull, `up`, health check, post-start tasks), or was refused with the running stack left as it is: by the [downgrade guard](#downgrade-guard), the [version gate](updates.md#version-gate), secrets or Compose files that cannot be read, a failed grant of [access to the app's data](app-permissions.md), or because another run holds the operation lock. No check ran. |
+| `2` | Refused before anything was deployed: the [check before a start](#the-check-before-a-start), a usage error, an unknown `COMPOSER_PRE_CHECK` or `COMPOSER_POST_CHECK` value, a dev overlay that names [another project](#before-up), or an update that names only a resident pair on a moving tag ([image updates](updates.md#image-updates)). |
 | `3` | Deployed and healthy, but the post-deploy check reported a FAIL, or could not start. With `--post-check-fix`: a FAIL remains after its repairs. The check's results are printed above. Retrying the deploy does not clear it: fix the finding, then run `./start.sh check`. |
 | `130` | Interrupted with Ctrl+C, during the deploy or the check. |
 

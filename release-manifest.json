@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "version": "1.13.3",
-  "summary": "Composer 1.13.3, fixes for 1.13.2. check --fix no longer offers to remove a Celery service that works. A slow or failing Docker no longer refuses a start. The Updates card comes back by itself when something stood in the place of one of its folders.",
+  "version": "1.14.0b1",
+  "summary": "Composer 1.14.0, first beta. Composer's code is rebuilt in small parts, with the same commands and the same files, and many faults found on the way are fixed. A repair from the Operations card says what it repaired and what is still open. Repairs touch each service once, at the end. An update that waits says why.",
   "highlights": [
-    "check --fix keeps a Celery service that works, however its app is named.",
-    "When Docker is slow or the disk is full, a start warns and goes on. It used to say that the proxy rejects its file, and stop.",
-    "The Updates card works again after a restart of the agent when something stood in the place of one of its folders.",
-    "Closing the terminal while an update runs no longer ends the update, even in the middle of a line.",
-    "Security: a taken-over app container can no longer redirect the update log or keep an update waiting with it.",
+    "Operations: a repair that worked no longer shows as failed because another problem is still open.",
+    "check --fix writes the files first and restarts or recreates services once, at the end.",
+    "An update that waits for PyPI says why and for how long.",
+    "Updates: no update is offered any more only because Docker did not answer.",
+    "Relay: large pages in Arabic come through whole.",
+    "More failures say their cause in one line.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.3"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.14.0b1"
 }

@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from composer import health_monitor, launcher as launcher_module
+from composer import constants, health_monitor, launcher as launcher_module
 from composer.launcher import DockerComposeLauncher
 
 from tests.test_deploy_safety import FakeClock, HealthHarness, _running
@@ -199,6 +199,32 @@ class RegistryHintTests(unittest.TestCase):
         hint = launcher_module.registry_hint("Error response from daemon: pull access denied for x, repository does not exist")
         self.assertIn("COMPOSER_REGISTRY_USERNAME", hint)
         self.assertEqual(launcher_module.registry_hint("network unreachable"), "")
+
+
+class ReplicaTests(unittest.TestCase):
+    """`ps` lists every container of a service; the last one listed decided for all of them."""
+
+    def _state(self, *healths):
+        launcher = DockerComposeLauncher()
+        launcher.services = ["app"]
+        rows = [{"Service": "app", "State": "running", "Health": health} for health in healths]
+        with patch.object(launcher, "get_compose_ps_entries", return_value=(True, rows, "")):
+            launcher.update_service_states()
+        return launcher
+
+    def test_the_worst_container_decides_wherever_it_is_listed(self):
+        for healths in (("unhealthy", "healthy", "healthy"), ("healthy", "healthy", "unhealthy")):
+            with self.subTest(healths=healths):
+                self.assertEqual(self._state(*healths).service_state["app"], constants.SERVICE_FAILED)
+        self.assertEqual(self._state("starting", "healthy").service_state["app"], constants.SERVICE_STARTING)
+        self.assertEqual(self._state("healthy", "healthy").service_state["app"], constants.SERVICE_HEALTHY)
+
+    def test_a_service_that_recovers_is_healthy_again(self):
+        launcher = self._state("unhealthy", "healthy")
+        rows = [{"Service": "app", "State": "running", "Health": "healthy"}] * 2
+        with patch.object(launcher, "get_compose_ps_entries", return_value=(True, rows, "")):
+            launcher.update_service_states()
+        self.assertEqual(launcher.service_state["app"], constants.SERVICE_HEALTHY)
 
 
 if __name__ == "__main__":

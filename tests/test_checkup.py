@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -6,7 +7,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from composer.checkup import FAIL, OK, WARN
 from composer.cli import parse_check_args
@@ -36,6 +37,22 @@ class CheckArgTests(unittest.TestCase):
         self.assertFalse(args.deep)
         self.assertEqual(args.deep_service, "web")
         self.assertEqual(args.deep_command, "python manage.py dlux_doctor")
+
+
+class ReportTests(unittest.TestCase):
+    def test_the_closing_line_names_a_repair_that_failed(self):
+        fine = {"level": OK, "name": "redis-persistence", "message": "fine"}
+        failed = {"level": FAIL, "name": "fix:redis-persistence", "message": "The candidate was refused."}
+        declined = {"level": WARN, "name": "fix:composer-pin", "message": "declined"}
+        done = {"level": OK, "name": "fix:wrappers", "message": "done"}
+        for fixes, code, last in (([done], 0, "✔ All checks passed."),
+                                  ([done, declined], 0, "✔ All checks passed."),
+                                  ([failed, declined], 1, "✖ 0 problem(s), 0 warning(s). 1 repair(s) failed.")):
+            launcher = DockerComposeLauncher()
+            with self.subTest(code=code, fixes=len(fixes)), patch.object(launcher, "collect_checkup", return_value=([fine], fixes)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(launcher.run_checkup(_args(beta=False, stable=False)), code)
+                self.assertEqual(out.getvalue().splitlines()[-1], last)
 
 
 class DluxRuntimeVersionProbeTests(unittest.TestCase):
@@ -204,6 +221,26 @@ class CheckupCheckTests(unittest.TestCase):
             result = self.launcher._check_required_vars()
         self.assertEqual(result["level"], OK)
 
+    def test_variables_composer_sets_itself_are_not_missing(self):
+        def level(dev, *names, compose_file=None):
+            self.launcher.dev_mode = dev
+            self.launcher.compose_file = compose_file
+            with (
+                patch.object(self.launcher, "required_compose_vars", return_value=set(names)),
+                patch.object(self.launcher, "plaintext_env_candidates", return_value=[]),
+                patch.object(self.launcher, "inherited_secret_keys", return_value=[]),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                return self.launcher._check_required_vars()["level"]
+
+        self.assertEqual(level(False, "COMPOSER_VERSION"), OK)
+        self.assertEqual(level(True, "COMPOSER_VERSION", "DEBUG", "DEBUG_STATUS", "NGINX_PORT"), OK)
+        self.assertEqual(level(False, "DEBUG"), FAIL)
+        self.assertEqual(level(True, "SECRET_KEY"), FAIL)
+        # build_compose_env gives the dev port only to the project's own files.
+        self.assertEqual(level(True, "NGINX_PORT", compose_file="one.yml"), FAIL)
+        self.assertEqual(level(True, "COMPOSER_VERSION", "DEBUG", "DEBUG_STATUS", compose_file="one.yml"), OK)
+
     def test_topology_legacy_is_a_fixable_warning(self):
         self.launcher.services = ["web", "composer-updater", "docker-socket-proxy"]
         result = self.launcher._check_topology()
@@ -272,7 +309,7 @@ class CheckupCheckTests(unittest.TestCase):
 
     def test_legacy_proxy_routes_are_a_fixable_warning(self):
         with patch(
-            "composer.checkup.inspect_legacy_proxy_routes",
+            "composer.proxy_cleanup.inspect_legacy_proxy_routes",
             return_value={
                 "recognized": [".proxy/Caddyfile"],
                 "unsupported": [],
@@ -383,7 +420,7 @@ class InitContainerFixGatingTests(unittest.TestCase):
             patch.object(launcher, "build_compose_env", return_value={}),
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes",
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes",
                   return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
@@ -619,7 +656,7 @@ class ResidentCommandTests(unittest.TestCase):
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.4.0\n", "")),
             patch.object(launcher, "_check_resident_commands", side_effect=[failing, after]),
             patch.object(launcher, "_maybe_fix", return_value=[{"level": OK, "name": "fix:resident-block", "message": "ok"}]),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             return launcher.run_checkup(_args(fix=fix))
@@ -730,6 +767,13 @@ class StackOnDluxTests(unittest.TestCase):
 
 
 class CheckupRunTests(unittest.TestCase):
+    def setUp(self):
+        """A run writes its record in the project folder, which must not be this checkout."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
     def test_failing_docker_yields_nonzero_exit(self):
         launcher = DockerComposeLauncher()
         with (
@@ -749,7 +793,7 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "parse_env_file", return_value={"SECRET_KEY": "x"}),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.2.6\n", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             code = launcher.run_checkup(_args())
@@ -764,8 +808,8 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.agent_installer.enable_agent", return_value={"backup_root": "/x/.xclude/b"}) as enable,
             patch("composer.agent_installer.enable_executor", return_value={"backup_root": "/x/.xclude/h"}) as harden,
             patch("sys.stdout", new_callable=io.StringIO),
@@ -791,8 +835,8 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(False, "", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.agent_installer.enable_executor",
                 return_value={"backup_root": "/x/.xclude/h"},
@@ -817,10 +861,10 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch("composer.agent_installer.enable_executor", side_effect=fake_enable_executor),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -844,10 +888,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -876,10 +920,10 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "run_command", return_value=(True, "5.5.0", "")),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 8, 0)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True, dev=True), [])
 
@@ -902,10 +946,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 6, 2)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -925,10 +969,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 5, 11)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -950,10 +994,10 @@ class CheckupRunTests(unittest.TestCase):
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
             patch.object(launcher, "_dlux_runtime_version", return_value=(1, 6, 2)),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={"unsupported": [], "recognized": []},
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
@@ -981,12 +1025,12 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome) as remove,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={})
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=["db_backup", "pgadmin"], takes_its_file=ANY)
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("db_backup, pgadmin", fixes[0]["message"])
 
@@ -1008,7 +1052,7 @@ class CheckupRunTests(unittest.TestCase):
         with (
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome),
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1035,18 +1079,18 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "build_compose_env", return_value={}),
             patch(
-                "composer.checkup.inspect_legacy_proxy_routes",
+                "composer.proxy_cleanup.inspect_legacy_proxy_routes",
                 return_value={
                     "recognized": [".proxy/Caddyfile"],
                     "unsupported": [],
                 },
             ),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("composer.stack_cleanup.remove_obsolete_services", return_value=outcome) as remove,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={})
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=[], takes_its_file=ANY)
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("reloaded caddy", fixes[0]["message"])
 
@@ -1054,7 +1098,7 @@ class CheckupRunTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "composer-updater", "docker-socket-proxy"]
         with (
-            patch("composer.checkup.confirm", return_value=False),
+            patch("composer.confirmation.confirm", return_value=False),
             patch("composer.agent_installer.enable_agent") as enable,
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
@@ -1088,8 +1132,8 @@ class CheckupRunTests(unittest.TestCase):
             patch.object(launcher, "plaintext_env_candidates", return_value=[]),
             patch.object(launcher, "required_compose_vars", return_value=set()),
             patch.object(launcher, "run_docker_compose", return_value=(True, "1.2.6\n", "")),
-            patch("composer.checkup.os.path.exists", return_value=True),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.checkup.compose_files.os.path.exists", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch(
                 "composer.stack_cleanup.remove_obsolete_services",
                 side_effect=StackCleanupError("invalid"),
@@ -1203,28 +1247,39 @@ class ProxyRepairEnvironmentTests(unittest.TestCase):
         Path(".secrets").mkdir()
         Path(".secrets/.env").write_text("CADDY_SITE=from-the-file\n", encoding="utf-8")
 
-    def _environment(self, module, **repair):
+    def _environment(self, module, apply, **plan):
         launcher = DockerComposeLauncher()
-        args = _args(fix=True, yes=True, dry_run=False)
         outcome = {"applied": True, "files": [], "recreated": [], "override": "", "backup_root": "/x"}
         with (
             patch.dict(os.environ, {"CADDY_SITE": "from-the-start"}),
             patch.object(launcher, "_agent_running", return_value=True),
             patch.object(launcher, "_resident_agent_version", return_value="9.0.0"),
             patch(f"composer.{module}.migrate", return_value=outcome) as migrate,
-            patch("sys.stdout", new_callable=io.StringIO),
         ):
-            launcher._apply_fixes(args, [], {**launcher._fix_plan(args, []), **repair})
+            getattr(launcher, apply)(plan, [])
         return migrate.call_args.kwargs["environment"]
 
     def test_every_proxy_repair_reads_the_secrets_file(self):
-        for module, repair in (
-            ("maintenance_migration", {"maintenance_legacy": True}),
-            ("media_migration", {"media_headers": [".proxy/Caddyfile"]}),
-            ("send_files", {"send_files": [".proxy/Caddyfile"]}),
+        for module, apply, plan in (
+            ("maintenance_migration", "_apply_maintenance_page",
+             {"maintenance_legacy": True, "maintenance_unpublished": False}),
+            ("media_migration", "_apply_stored_files", {"media_exposed": False, "media_headers": [".proxy/Caddyfile"]}),
+            ("send_files", "_apply_send_files", {"send_files": [".proxy/Caddyfile"]}),
         ):
             with self.subTest(module):
-                self.assertEqual(self._environment(module, **repair)["CADDY_SITE"], "from-the-file")
+                self.assertEqual(self._environment(module, apply, **plan)["CADDY_SITE"], "from-the-file")
+
+    def test_the_file_a_start_loads_is_the_one_that_is_read(self):
+        Path(".env").write_text("TZ=UTC\n", encoding="utf-8")
+        Path("compose.yml").write_text("services:\n  web:\n    image: ${CADDY_SITE}\n", encoding="utf-8")
+        launcher = DockerComposeLauncher()
+        launcher.active_compose_files = ["compose.yml"]
+        with patch.dict(os.environ):
+            os.environ.pop("CADDY_SITE", None)
+            self.assertEqual(launcher._compose_env_with_secrets()["CADDY_SITE"], "from-the-file")
+            self.assertNotIn("CADDY_SITE", os.environ, "read, not loaded")
+            self.assertTrue(launcher.resolve_secrets()[0])
+            self.assertEqual(launcher.secrets_source, ".secrets/.env")
 
     def test_an_answer_of_this_run_and_the_development_values_come_last(self):
         Path(".env").write_text("CADDY_SITE=another-file\nDEBUG=False\nNGINX_PORT=80\n", encoding="utf-8")

@@ -1,10 +1,12 @@
+"""The status file a deploy writes for DjangoLux and the resident agent."""
+
 import os
 from datetime import datetime, timezone
 from typing import Optional
 
 from . import safe_files
 from .agent_protocol import redact_text
-from .failure_hints import public_text
+from .public_text import public_text
 
 
 class StatusWriterMixin:
@@ -35,6 +37,7 @@ class StatusWriterMixin:
         # Mirror the phase (and any error) into the console log — independent of
         # the status file, so a live progress page can show a readable timeline.
         if hasattr(self, "append_console"):
+            self._console_lines = None  # a new phase, whatever stood before
             self.append_console(f"— {state} —")
             if error:
                 self.append_console(str(error))
@@ -56,7 +59,7 @@ class StatusWriterMixin:
             payload["compose_files"] = list(self.active_compose_files)
         target_images = getattr(self, "gate_images", None)
         if target_images:
-            payload["target_images"] = list(target_images)
+            payload["target_images"] = [public_text(image) for image in target_images]
         target_version = getattr(self, "gate_target_version", None)
         if target_version:
             payload["target_version"] = target_version

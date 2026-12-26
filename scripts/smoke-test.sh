@@ -53,6 +53,18 @@ sys.exit("pip is installed in the image" if importlib.util.find_spec("pip") else
 '
 echo "    tooling: no pip in the final image"
 
+# 3a. Every module loads in this image. Many load only when a command needs them,
+# so the help texts above would not notice one that is missing or broken.
+docker run --rm --read-only --cap-drop ALL --entrypoint python "$IMAGE" -c '
+import importlib, pkgutil
+import composer
+
+names = [m.name for m in pkgutil.walk_packages(composer.__path__, "composer.") if m.name != "composer.__main__"]
+for name in names:
+    importlib.import_module(name)
+print(f"    modules: {len(names)} load")
+' || { echo "::error::a module does not load inside the image"; exit 1; }
+
 # 3b. The egress relay's sealed secrets work in this image: the shared fixture (sealed
 # by DjangoLux's sender) opens with the fixture key, and a fresh agent key is created.
 docker run --rm --entrypoint python \

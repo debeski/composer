@@ -288,10 +288,11 @@ def migrate(
     *,
     environment: Mapping[str, str] | None = None,
     command_runner=subprocess.run,
+    recreate: bool = True,
 ) -> Dict[str, Any]:
     project_root = Path(project_dir).resolve()
     sources, updates = _plan(project_root, compose_files)
     return media_migration.apply_proxy_updates(
         project_root, sources, updates, archive_name="send-files",
-        environment=environment, command_runner=command_runner,
+        environment=environment, command_runner=command_runner, recreate=recreate,
     )

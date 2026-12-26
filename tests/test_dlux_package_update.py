@@ -23,13 +23,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer.dlux_package_update import (
     PackageUpdateResult,
-    _releases_problem,
     apply_package_update,
     prune_releases,
-    release_floor,
     rollback_package_update,
 )
-from composer.dlux_runtime import DluxRuntime
+from composer.dlux_package_update.eligibility import _releases_problem, release_floor
+from composer import volume_files
+from composer.dlux_runtime import DluxRuntime, releases
 
 
 class _FakeSource:
@@ -77,6 +77,22 @@ class _Ops:
     def health(self):
         self.health_calls += 1
         return self.healths.pop(0) if self.healths else (True, "")
+
+
+@contextlib.contextmanager
+def _full_volume(*names):
+    """Once the yielded function is called, writing a file with one of these names fails."""
+    full = []
+    write = volume_files.replace_file
+
+    def write_or_fail(folder, name, data, **kwargs):
+        if full and name in names:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(folder, name, data, **kwargs)
+
+    with (unittest.mock.patch.object(volume_files.files, "replace_file", write_or_fail),
+          unittest.mock.patch.object(releases, "replace_file", write_or_fail)):
+        yield lambda: full.append(True)
 
 
 class _Base(unittest.TestCase):
@@ -267,6 +283,41 @@ class ApplyFailureTests(_Base):
         self.assertTrue(result.critical)
         self.assertIn("new release broke", result.message)
         self.assertIn("old release broke too", result.message)
+
+    def _fail_with_a_full_volume(self, *full):
+        """An unhealthy update; from the rollback on, these files cannot be written."""
+        self._stage("1.7.1")
+        self.runtime.activate("1.7.1")
+        self.said = []
+        ops = _Ops(healths=[(False, "web unhealthy"), (True, "")])
+        with _full_volume(*full) as fill:
+            def health():
+                fill()
+                return ops.health()
+
+            result = apply_package_update(
+                self.runtime, restart=ops.restart, health_check=health,
+                target_version="1.8.0", source=self.source, workdir=self.root / "work",
+                progress=self.said.append,
+            )
+        return result, ops
+
+    def test_a_pointer_that_cannot_be_restored_is_critical(self):
+        result, ops = self._fail_with_a_full_volume("generation")
+        self.assertTrue(result.critical)
+        self.assertFalse(result.rolled_back)
+        self.assertIn("web unhealthy", result.message)
+        self.assertIn("No space left", result.message)
+        self.assertEqual(ops.restart_calls, 1, "the pointer still names the new release")
+
+    def test_a_quarantine_that_cannot_be_recorded_does_not_stop_the_rollback(self):
+        result, ops = self._fail_with_a_full_volume("quarantine-reason.txt")
+        self.assertFalse(result.ok)
+        self.assertFalse(result.critical)
+        self.assertTrue(result.rolled_back)
+        self.assertIn("No space left", "\n".join(self.said))
+        self.assertEqual(ops.restart_calls, 2)
+        self.assertEqual(self.runtime.read_active()["version"], "1.7.1")
 
     def test_a_fetch_failure_never_touches_the_running_deployment(self):
         self._stage("1.7.1")
@@ -462,6 +513,22 @@ class RollbackTests(_Base):
         self.assertTrue(result.ok)
         self.assertEqual(self.runtime.read_active(), {}, "back to the image, not up to 1.8.10")
 
+    def test_a_rollback_that_cannot_write_the_pointer_changes_nothing(self):
+        for staged in (["1.7.1", "1.8.0"], ["1.8.0"]):
+            with self.subTest(staged=staged), TemporaryDirectory() as root:
+                self.runtime = DluxRuntime(Path(root) / "dlux-runtime")
+                for version in staged:
+                    self._stage(version)
+                self.runtime.activate("1.8.0")
+                ops = _Ops()
+                with _full_volume("generation") as fill:
+                    fill()
+                    result = rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health)
+                self.assertFalse(result.ok)
+                self.assertIn("No space left", result.message)
+                self.assertEqual(ops.restart_calls, 0)
+                self.assertEqual(self.runtime.read_active()["version"], "1.8.0")
+
     def test_an_unhealthy_rollback_is_critical(self):
         self._stage("1.7.1")
         self._stage("1.8.0")
@@ -601,9 +668,9 @@ class BakedVersionProbeTests(unittest.TestCase):
             )
             done = PackageUpdateResult(ok=True, message="Rolled back.")
             with (
-                unittest.mock.patch.object(dlux_package_cli, "_build_operations",
+                unittest.mock.patch.object(dlux_package_cli.update_command, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
-                unittest.mock.patch.object(dlux_package_cli, "rollback_package_update",
+                unittest.mock.patch.object(dlux_package_cli.update_command, "rollback_package_update",
                                            return_value=done) as rollback,
             ):
                 self.assertEqual(run_dlux_update(args, []), 0)
@@ -724,7 +791,8 @@ class MigrationApplierRestartTests(unittest.TestCase):
             launcher = self._launcher(config, calls := [])
             with (
                 unittest.mock.patch("composer.launcher.DockerComposeLauncher", return_value=launcher),
-                unittest.mock.patch.object(dlux_package_cli, "_baked_version_probe", return_value=lambda: ""),
+                unittest.mock.patch.object(dlux_package_cli.image_version, "_baked_version_probe",
+                                           return_value=lambda: ""),
                 unittest.mock.patch.object(dlux_release_source, "obtain",
                                            side_effect=lambda *_a, **_k: source.obtain(target)),
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said,
@@ -891,35 +959,6 @@ class OperationLockTests(_Base):
         except Exception as exc:  # pragma: no cover - the failure message is the point
             self.fail(f"the operation lock was left held: {exc}")
 
-    def test_a_pipe_never_holds_an_operation(self):
-        """At the lock's name, and in place of the manifest of the release being applied."""
-        lock = self.runtime.state_dir / "package-operation.lock"
-        os.mkfifo(lock)
-        unpacked = self.root / "unpacked"
-        (unpacked / "dlux").mkdir(parents=True)
-        os.mkfifo(unpacked / "dlux" / "release-manifest.json")
-        ops, done = _Ops(), []
-        waiting = threading.Thread(daemon=True, target=lambda: done.extend((
-            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health), release_floor(unpacked))))
-        waiting.start()
-        waiting.join(5)
-        self.assertEqual(len(done), 2, "it waits for ever")
-        self.assertIn("not a regular file", done[0].message)
-        self.assertEqual(done[1], "")
-
-    def test_neither_an_update_nor_a_rollback_goes_on_without_its_releases_folder(self):
-        self.runtime.releases.rename(self.runtime.root / "releases-before")
-        self.runtime.releases.symlink_to(self.runtime.root / "releases-before")
-        generation, ops, backups = self.runtime.read_generation(), _Ops(), []
-        before = lambda: backups.append(1) or (True, "")
-        for result in (
-            self._apply(ops=ops, before_swap=before)[0],
-            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health, before_swap=before),
-        ):
-            self.assertFalse(result.ok)
-            self.assertIn("Nothing was changed", result.message)
-        self.assertEqual((self.runtime.read_generation(), backups), (generation, []))
-
     def test_an_update_and_a_rollback_make_the_volumes_folders_again(self):
         names = ("staging", "downloads", "failed")
 
@@ -1033,6 +1072,35 @@ class OperationLockTests(_Base):
         self.assertTrue(result.ok, result.message)
         self.assertLockFree()
 
+    def test_a_pipe_never_holds_an_operation(self):
+        """At the lock's name, and in place of the manifest of the release being applied."""
+        lock = self.runtime.state_dir / "package-operation.lock"
+        os.mkfifo(lock)
+        unpacked = self.root / "unpacked"
+        (unpacked / "dlux").mkdir(parents=True)
+        os.mkfifo(unpacked / "dlux" / "release-manifest.json")
+        ops, done = _Ops(), []
+        waiting = threading.Thread(daemon=True, target=lambda: done.extend((
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health), release_floor(unpacked))))
+        waiting.start()
+        waiting.join(5)
+        self.assertEqual(len(done), 2, "it waits for ever")
+        self.assertIn("not a regular file", done[0].message)
+        self.assertEqual(done[1], "")
+
+    def test_neither_an_update_nor_a_rollback_goes_on_without_its_releases_folder(self):
+        self.runtime.releases.rename(self.runtime.root / "releases-before")
+        self.runtime.releases.symlink_to(self.runtime.root / "releases-before")
+        generation, ops, backups = self.runtime.read_generation(), _Ops(), []
+        before = lambda: backups.append(1) or (True, "")
+        for result in (
+            self._apply(ops=ops, before_swap=before)[0],
+            rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health, before_swap=before),
+        ):
+            self.assertFalse(result.ok)
+            self.assertIn("Nothing was changed", result.message)
+        self.assertEqual((self.runtime.read_generation(), backups), (generation, []))
+
 
 class QuarantineTests(_Base):
     """A release that failed its health check stayed on offer, and asking for it
@@ -1129,6 +1197,18 @@ class QuarantineTests(_Base):
         self.assertEqual(seen["exclude"], ["1.8.0"])
         self.assertNotIn("expected", seen, "no stale-index wait for a release it will skip")
 
+    def test_an_unpinned_update_says_what_is_installed(self):
+        """So a stack on a release that was yanked since is not moved to an older one."""
+        from composer import dlux_release_source
+
+        self._stage("1.7.1")
+        self.runtime.activate("1.7.1")
+        with unittest.mock.patch.object(
+            dlux_release_source, "obtain", side_effect=lambda *_a, **_k: self.source.obtain("1.7.1"),
+        ) as obtain:
+            apply_package_update(self.runtime, restart=_Ops().restart, health_check=_Ops().health)
+        self.assertEqual(obtain.call_args.kwargs["installed"], "1.7.1")
+
 
 class RetryQuarantinedFlagTests(unittest.TestCase):
     def test_only_update_takes_the_flag(self):
@@ -1151,9 +1231,9 @@ class RetryQuarantinedFlagTests(unittest.TestCase):
             args = parse_dlux_update_args(["--runtime-root", tmp, "--backup", "skip", *argv])
             done = PackageUpdateResult(ok=True, message="DjangoLux 1.8.0 is active.")
             with (
-                unittest.mock.patch.object(dlux_package_cli, "_build_operations",
+                unittest.mock.patch.object(dlux_package_cli.update_command, "_build_operations",
                                            return_value=(lambda: (True, ""), lambda: (True, ""))),
-                unittest.mock.patch.object(dlux_package_cli, "apply_package_update",
+                unittest.mock.patch.object(dlux_package_cli.update_command, "apply_package_update",
                                            return_value=done) as apply,
                 unittest.mock.patch("sys.stdout"), unittest.mock.patch("sys.stderr"),
             ):
@@ -1257,8 +1337,8 @@ class AvailabilitySkipsQuarantineTests(unittest.TestCase):
         index = [ReleaseCandidate("1.9.0", "django_lux-1.9.0-py3-none-any.whl",
                                   "https://files.pythonhosted.org/x.whl", "a" * 64)]
         with (
-            unittest.mock.patch("composer.dlux_release_source.fetch_index", return_value=index),
-            unittest.mock.patch("composer.dlux_release_source.fetch_release", return_value=None),
+            unittest.mock.patch("composer.dlux_release_source.release_index.fetch_index", return_value=index),
+            unittest.mock.patch("composer.dlux_release_source.release_index.fetch_release", return_value=None),
         ):
             payload = build_availability_payload(runtime=self.runtime)
 

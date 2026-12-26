@@ -15,7 +15,7 @@ composer check [--fix] [-y] [--no-recreate] [--deep] [--deep-service S]
 | --- | --- |
 | `--fix` | plan the repairs, list their consequences, ask, apply them, then bring the running stack to the changed files (see [below](#how---fix-is-guarded)) |
 | `-y`, `--yes` | answer the confirmation in advance ([confirmation guard](commands.md#confirmation-guard)) |
-| `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them ([after the repairs](#after-the-repairs)) |
+| `--no-recreate` | with `--fix`, change the files only: running services keep their definition until `./start.sh` recreates them; only the stored-files repair still restarts the proxy ([after the repairs](#after-the-repairs)) |
 | `--deep` | also relay the app-level doctor ([`deep`](#deep)), and walk every entry for [`app-permissions`](#app-permissions) |
 | `--deep-service`, `--deep-command` | where and what `--deep` runs (default `web`, `python manage.py dlux_doctor`) |
 | `--files [FOLDER]`, `--dlux VERSION` | judge the files in FOLDER by their text alone ([below](#judging-files-alone)) |
@@ -41,8 +41,8 @@ fetched.
 | Finding | FAIL | WARN |
 | --- | --- | --- |
 | `stack-schema` | the files follow an older schema than the project's DjangoLux needs | schema 6 is available, the stamps disagree, or the layout cannot be told |
-| `proxy-config` | a proxy file the Compose file mounts is not in the folder | |
-| `stored-files` | `/media/` is served to everyone | a protective header is missing |
+| `proxy-config` | a proxy file the Compose file mounts is not in the folder (`.proxy/sites/` may be missing) | |
+| `stored-files` | `/media/` is served to everyone | a protective header is missing, also on a route of the project's own |
 | `composer-image` | `.composer-image` is not a pinned release, or older than the project's DjangoLux works with | the [repository owns the files](stack-migrations.md#who-owns-the-stack-files) and ships none |
 | `compose-config` | the Compose file has a fault visible in its text (a tab in the indentation, a key given twice) | a brace that is not closed on its line cannot be judged |
 | `file-encoding` | the Compose file has a letter that is not UTF-8 | a proxy file has one |
@@ -57,7 +57,8 @@ and not compared. `--fix`, `--deep` and the channel flags are refused with it, e
 Each result has a level (`ok`, `warn`, `fail`), a name and a message, plus a fix
 hint that prints only when the level is not OK. `--json` emits the same entries as
 `{"level", "name", "message"}`, with `"fix"` only when a hint is set. The summary
-counts `results`; repairs `--fix` applied are listed separately under `fixes`.
+counts `results` and says how many repairs failed; the repairs of `--fix` are listed
+separately under `fixes`.
 
 `check` exits `1` when any result or applied fix is a `fail`, and `0` otherwise: a
 WARN never makes it fail.
@@ -71,7 +72,8 @@ exits `3` when the check exits non-zero. Off unless asked for (the flags, or
 Without `--fix`, `--beta` or `--stable`, `check` changes nothing, in the project or in
 Docker: it creates no volume, bind folder or network. The findings that need an
 image's DjangoLux version run `python -m dlux --version` in a throwaway container that
-mounts nothing and has no network, and [`proxy-config`](#proxy-config) validates the
+mounts nothing and has no network ([`image-floor`](#image-floor) may also read the
+runtime volume, read-only), and [`proxy-config`](#proxy-config) validates the
 proxy file in the proxy's own image the same way (`--pull never`, no network, the
 proxy's existing bind mounts). So a stack that has never started gets nothing from a
 check, and an image that would have to be built is not built (the version then reads
@@ -83,12 +85,12 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
 
 ## How `--fix` is guarded
 
-0. **One at a time.** `--fix` holds the project's operation lock,
-   `.xclude/composer-check/check-fix.lock` (`flock`), for the whole run; deploys and
-   Operations applies hold the same lock ([one operation at a
-   time](deploying.md#one-operation-at-a-time)). A `--fix` started while another
-   operation runs on the same project is refused at once with `check-fix` FAIL,
-   naming the holder (its command, container, pid, host and start time), and changes
+0. **One at a time.** `--fix`, and a switch with `--beta` or `--stable`, holds the
+   project's operation lock, `.xclude/composer-check/check-fix.lock` (`flock`), for the
+   whole run; deploys and Operations applies hold the same lock ([one operation at a
+   time](deploying.md#one-operation-at-a-time)). One started while another operation
+   runs on the same project is refused at once with a FAIL (`check-fix`, or
+   `composer-channel-switch` without `--fix`), naming the holder (its command, container, pid, host and start time), and changes
    nothing. A run keeps going when its terminal is closed or its `./start.sh` is
    killed (the Composer container finishes it), so wait for it (`docker ps` lists
    it). The system frees the lock when the holder ends, however it ends. The holder
@@ -143,18 +145,22 @@ repairs `check --fix` would apply ([Operations requests](agent-protocol-v1.md#op
    `celery` removal, stamp repair. A failed obsolete-services cleanup stops there.
    When the filesystem stops a repair (a full disk, a folder Composer cannot write),
    the run ends with a `check-fix` FAIL naming the path. The file it was writing is as it
-   was, nothing is restarted, and the report, `--json` included, is still printed.
+   was, no service is recreated, and the report, `--json` included, is still printed. A
+   `fix:recreate` WARN names the running services that finished repairs had already
+   changed, and [`pending-recreate`](#pending-recreate) keeps saying so until they are
+   recreated (its record takes its place on the disk before the first repair writes).
 5. **Finish what changed.** The stack is brought to the files the repairs wrote, in the
    same run ([after the repairs](#after-the-repairs)).
 6. **Re-check.** After a repair the services are discovered again. `app-permissions`
    (deep) and `redis-persistence` are always checked again. After a run that applied
    repairs, every check a repair can change is checked again, whatever it reported
-   before: `resident-commands`, `docker-proxy`, `stored-files`, `stack-schema`,
+   before: `resident-commands`, `docker-proxy`, `stored-files`, `send-files`, `stack-schema`,
    `task-worker`, `image-floor`, `proxy-config`, `services`, `redis-aof-corrupt`,
-   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `admin-pass-default`, `scaffold-drift`, `relay-env`, `removed-services`,
+   `front-proxy`, `update-policy`, `dlux-key`, `signin-env`, `https`, `admin-pass`, `admin-pass-default`, `scaffold-drift`,
+   `stack-file-owner`, `relay-env`, `removed-services`,
    `orphan-containers`, `agent-temp-files`, `composer-channel`, `versions`, `proxy-routes`,
-   `topology`, `compose-config`, `celery`, the `wrapper:` findings and
-   `pending-recreate`. A run that applied nothing checks again only the first nine of
+   `topology`, `compose-config`, `celery`, `maintenance-page`, `dlux-updater-executor`, the `wrapper:` findings and
+   `pending-recreate`. A run that applied nothing checks again only the first ten of
    those that failed. The new results replace the old, and a
    finding whose service the run removed (`docker-socket-proxy`, `celery`), or an
    `admin-pass-default` or deploy-folder `scaffold-drift` the run repaired, leaves the report, as from a fresh `check`,
@@ -189,8 +195,14 @@ the repairs left them, and compares the two one service at a time, key order asi
   was running (or restarting), and every service the repairs added to a running stack,
   is recreated with `docker compose up -d --no-deps --force-recreate`, so its
   start-up steps run, with the deployment's secrets loaded and refused when they
-  cannot be read. A service its own repair already recreated (the proxy, `caddy`,
-  `web` for the relay settings) is not recreated twice. Then the health check runs
+  cannot be read. The repairs themselves only write files, so each service is
+  recreated once, on the files as the last repair left them. A proxy whose own file
+  changed while its definition stands is restarted (`docker compose restart
+  --no-deps`): it reads the file, on the container and image it has. The stored-files
+  repair restarts it at once, before the repairs after it. Before any such restart the
+  file is tried in the proxy's own image with the mounts and variables its container
+  has: one that would not start again (an edit of the Compose files that nobody deployed
+  yet) is recreated at the end instead. Then the health check runs
   for those services alone, with the per-container settle window
   ([health check](deploying.md#health-check)). A stopped service stays stopped and
   takes its new definition when it next starts; in development (`-d`) a service the
@@ -208,8 +220,12 @@ the repairs left them, and compares the two one service at a time, key order asi
   runs the new definition.
 - **`--no-recreate`** keeps the files-only behaviour for an operator who schedules
   the restart: nothing is recreated, dropped services are still removed (nothing else
-  would remove them), and `pending-recreate` names what `./start.sh` will recreate.
-  `-y` still recreates.
+  would remove them), and `pending-recreate` names what `./start.sh` will recreate, or
+  the proxy that only needs `./start.sh restart caddy`. The one exception is the
+  stored-files repair: it closes a security gap, so the proxy is restarted all the
+  same. One that would not start again on the new file is left running; a
+  `fix:stored-files` FAIL, and `stored-files` in every later `check`, say that the gap is
+  open until `./start.sh`. `-y` still recreates.
 
 Each step reports itself as a fix: `fix:remove-services`, `fix:recreate` and
 `fix:recreate-resident`. A recreate that fails or does not stay healthy is a FAIL
@@ -240,7 +256,7 @@ An answer that sets a value adds it to the plan: the confirmation lists the line
 after it the line is written to the secrets file, before any other repair but the
 file owners, so the front-proxy repair validates Caddy with it. Only that line changes
 (it is added at the end when missing): the file is replaced by a new `0600` copy
-renamed over it, with its owner and line endings, and it is not copied to the archive
+renamed over it, with its owner, line endings and the users its access list names, and it is not copied to the archive
 (`fix:secrets`). The services that read the value are then
 recreated with it ([after the repairs](#after-the-repairs)). A value with a quote,
 `#`, a backslash or a line break is refused. A skipped question changes nothing and
@@ -340,11 +356,13 @@ FAIL, the fix, and what `--fix` does.
   (a stray project-root `.env` beside `.secrets/.env`: only the first is read, so the
   deploy runs on the Compose defaults for what it lacks), named without reading
   either; or its group or other users on the host may read or write it (any mode bit
-  beyond `0600`; only the mode is read).
+  beyond `0600`, or on a file with an access list, what the list gives them; a user the
+  list names was let in on purpose).
 - **Fix:** restore the secrets file from your backup, or supply the values through the
   environment; for an unreadable file, the `sudo setfacl` commands for the mapped host
   UID ([when the executor cannot read the file](deploying.md#when-the-executor-cannot-read-the-file));
-  for a loose mode, `chmod 600` on it (the executor reads it through `DAC_OVERRIDE`).
+  for a loose mode, the command the finding prints: `chmod 600`, or a `sudo setfacl`
+  where `chmod` would take the executor's access away.
 - **`--fix`:** nothing to the file. The resident-block repair gives `composer-executor`
   the `DAC_OVERRIDE` capability it needs to read it
   ([executor hardening](executor-hardening.md#capabilities)).
@@ -411,12 +429,15 @@ FAIL, the fix, and what `--fix` does.
   lock and the deployer runs the channel tag. **FAIL** the lock's tag and digest disagree: the image
   the digest names (when it is on this host) carries another Composer release than the
   tag says, read from its release-manifest label, else `/app/VERSION`.
-- **Fix:** `./start.sh check --fix` for a block that does not follow the pin;
+- **Fix:** `./start.sh check --fix` for a block that does not follow the pin (unset
+  `COMPOSER_SELF_IMAGE` first: while it is set, Composer leaves the pair as it is);
   `./start.sh` for a pair still running the old image (it recreates both on the pin);
   `./start.sh check --stable` for a beta pin on the stable channel; `./start.sh agent
   update` for an unreadable `.composer-image` (or move the file into `.xclude/` to
   follow the channel tag); `--beta` or
-  `--stable` to move both halves to a channel. For a pin from before 1.11.0b1:
+  `--stable` to move both halves to a channel, which also writes a lock whose tag and
+  digest disagree again from the verified release. For a pin from before 1.11.0b1, with
+  `COMPOSER_SELF_IMAGE` set or not (unsetting it would run that release again):
   `docker pull debeski/composer:beta`, then
   `COMPOSER_SELF_IMAGE=debeski/composer:beta ./start.sh check --beta -y`
   ([releases before signing](updates.md#the-composer-pin)).
@@ -433,7 +454,9 @@ FAIL, the fix, and what `--fix` does.
 #### `env-vars`
 
 - **Checks:** that every variable the Compose files require has a value in the
-  environment, the inherited secrets or an env file.
+  environment, the inherited secrets or an env file. The ones Composer sets itself
+  (`COMPOSER_VERSION`; with `-d` also `DEBUG` and `DEBUG_STATUS`; with `-d` and no `-f`
+  also `NGINX_PORT`) count as set.
 - **OK** all set. **FAIL** names the missing ones.
 - **Fix:** add them, or give them a `${VAR:-default}`.
 - **`--fix`:** nothing.
@@ -534,7 +557,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Checks:** recognized pgAdmin routes in `.proxy/Caddyfile`,
   `.proxy/default.conf.template` and the two old `.nginx/` names, independently of the
   services. A left-over `.nginx/` file that nothing reads is skipped.
-- **OK** none. **WARN** recognized legacy routes. **FAIL** unrecognized customized
+- **OK** none, or the Compose files keep `pgadmin` behind an inactive profile, whose
+  routes stay with it. **WARN** recognized legacy routes. **FAIL** unrecognized customized
   pgAdmin routes.
 - **`--fix`:** removes recognized routes and reloads the proxy (this proxy-only path
   also repairs projects whose obsolete services were removed by v1.2.6); on a FAIL it
@@ -611,7 +635,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   empty directory in its place and the proxy does not start on the next deploy; or the
   proxy rejects the file (a truncated Caddyfile, for example), quoting its words and
   naming the file at fault, also when it is one in `.proxy/sites/`; or Docker cannot start
-  the proxy as the Compose files define it (its user, command or mounts).
+  the proxy as the Compose files define it (its user, command or mounts). `.proxy/sites/`
+  itself may be missing: git keeps no empty folder, and an empty one is what Docker then creates. Docker
+  creates it as root, so to add a site there as the deploy user, create the folder before the
+  first start, or give it back with `sudo chown`.
 - **Fix:** put the file back (originals Composer replaced are under
   `.xclude/composer-check/`; a fresh `python -m dlux startproject` has the generated
   one), then `./start.sh restart caddy` (or `nginx`).
@@ -640,11 +667,14 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   `Content-Disposition: attachment` on the `/media/` routes, and the maintenance
   page's `Content-Security-Policy`.
 - **OK** no `/media/` route, or private with every header. **WARN** custom `/media/`
-  rules, or only the maintenance page's CSP missing. **FAIL** (security) a route that
+  rules, a private route of the project's own that does not show every header (the
+  message names the file, the line and the headers), or only the maintenance page's CSP
+  missing. **FAIL** (security) a route that
   hands out the whole media folder without asking the app, in `.proxy/Caddyfile`, the
   nginx template, a file in `.proxy/sites/` or the
   [old `.nginx/` file](proxy.md#a-proxy-file-in-nginx) (the message names the file and line), or a
-  private proxy file missing a `/media/` header (it names each one). In a file with
+  private proxy file missing a `/media/` header (it names each one), or a running proxy
+  that has not read the file a `check --fix` repaired. In a file with
   custom rules such a route is a WARN. Text in a comment counts for nothing.
 - **Fix:** on DjangoLux 1.15.3+, `check --fix` (stack schema 4). On an older one, the
   way there, worked out from the release data: `./start.sh dlux update --version X`
@@ -755,7 +785,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   login is needed; the secrets file has a login the pair does not receive; no such
   tag; an untrusted certificate. **FAIL** the login is refused.
 - **`--fix`:** passes the login keys to `composer-agent` and `composer-executor`
-  (resident-block repair); nothing for the other outcomes. Details:
+  (resident-block repair), then asks the registry: a login it refuses is a WARN in that
+  run, and a FAIL in the next `check`. Nothing for the other outcomes. Details:
   [private registry](private-registry.md#the-registry-login-finding).
 
 #### `update-policy`
@@ -888,21 +919,22 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   the append-only file half-written, and Redis then refuses to start and restarts in
   a loop ([`redis-aof-corrupt`](#redis-aof-corrupt)).
 - **Fix:** `check --fix`; at a terminal it asks first, and `n` keeps the append-only
-  file. A command Composer cannot read (a YAML alias, a comment inside it) or a
-  `redis` service written in flow style is a `redis-persistence` WARN under the fixes,
-  and the summary names the edit by hand: `--appendonly no --save 60 1
-  --stop-writes-on-bgsave-error no`, other flags kept.
+  file. When the finding is a WARN but Composer cannot read the command (a YAML alias, a
+  comment inside it) or the `redis` service is written in flow style, the fixes hold a
+  `redis-persistence` WARN too and the summary names the edit by hand:
+  `--appendonly no --save 60 1 --stop-writes-on-bgsave-error no`, other flags kept.
 - **`--fix`:** rewrites the `redis` command in the Compose file that sets it, in that
   file's own style (flow list, block list or string; one written over several lines
   comes back on one): `--appendonly no`, then
-  `--save 60 1` unless the command already has a `--save`, then
+  `--save 60 1` unless the command already has a `--save` (`--save ""`, which turns
+  snapshots off, is replaced: Redis would keep nothing), then
   `--stop-writes-on-bgsave-error no` unless it says otherwise, `--appendfsync` dropped and
   every other flag kept, so the previous scaffold's line becomes
   `["redis-server", "--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb", "--maxmemory-policy", "allkeys-lru"]`.
   It validates the result with `docker compose config`, refuses when another file
   still turns the append-only file on or when the resolved command would not keep its
-  other flags (a string command with a variable that holds several words, for example:
-  change that one by hand), archives the original under
+  other flags or would keep nothing (a string command with a variable that holds several
+  words, a `--save` that a variable leaves empty: change those by hand), archives the original under
   `.xclude/composer-check/<UTC>/redis-persistence/`, and `redis` is recreated
   ([after the repairs](#after-the-repairs)). A snapshot is written to a temporary
   file and renamed only when complete, so a crash leaves the previous good one; up to
@@ -950,7 +982,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   image's) has what the layout of its files needs: the private `/media/` route
   (stack schema 4) needs 1.15.3, the `worker` service (schema 5) needs 1.16.0. A stack
   before schema 4 or with custom `/media/` rules is judged by its `worker` service
-  alone. No finding when the version cannot be read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
+  alone. With `web` stopped, the active release is read from the runtime volume before
+  the finding fails. No finding when the version cannot be read. The version is named as it runs (an inline `1.17.0b3`, not `1.17.0`), as in
   every finding that names a DjangoLux; the floors compare its release number.
 - **OK** it has. **FAIL** the files are newer than the image (an image rolled back
   under files `check --fix` moved on): `worker` crash-loops on a DjangoLux without
@@ -988,7 +1021,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   - a `web` command whose shell (`sh`/`bash … -c '…'`) starts `gunicorn`, `uvicorn`,
     `daphne`, `hypercorn` or `manage.py runserver` without `exec`, so a stop or a
     supervisor restart signals the shell, not the server (the scaffold writes
-    `exec gunicorn …` and `exec python manage.py runserver …`);
+    `exec gunicorn …` and `exec python manage.py runserver …`). A launcher between the two
+    is fine (`exec tini -- gunicorn …`), and a name in an `echo` does not count;
   - `CELERY_*` keys in `x-` blocks or a service's `environment` (every active Compose
     file, `compose.dev.yml` with `-d`) while no service runs Celery (none named
     `celery`, `celery-beat` or `beat`, and no `command`/`entrypoint` naming it). A
@@ -1080,13 +1114,15 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 
 - **Checks:** the services a `check --fix` or a `check --beta` / `--stable` switch
   left on the definition they were created from (`--no-recreate`, the resident pair
-  after an Operations panel apply, a recreate it refused), recorded with their
+  after an Operations panel apply, a recreate it refused, a run the filesystem
+  stopped), and a proxy that has not read its changed file, recorded with their
   container in
   `.xclude/composer-check/pending-recreate.json`. No finding when there is no record,
-  or once each recorded container has been replaced.
+  or once each recorded container has been replaced (for a proxy file: restarted).
 - **WARN** a recorded container still runs: a restart keeps it, and with it the old
   definition.
-- **Fix:** run `./start.sh`, which recreates the services whose definition changed.
+- **Fix:** run `./start.sh`, which recreates the services whose definition changed; for
+  a proxy file, `./start.sh restart caddy`.
 - **`--fix`:** nothing for this finding; checked again after the repairs.
 
 #### `versions`

@@ -1,3 +1,5 @@
+"""The command to run once the stack is healthy (the org.dlux.post-start label, or an older native hook), and running it."""
+
 import re
 import shlex
 import sys
@@ -10,6 +12,7 @@ from .constants import (
     POST_START_LABEL,
     SERVICE_HEALTHY,
 )
+from .failure_hints import failure_reason
 from .safe_files import read_stack_text
 
 
@@ -31,7 +34,7 @@ class PostStartHooksMixin:
         commands = self.parse_post_start_labels(config)
         if commands:
             return commands, False
-        legacy = self.parse_legacy_post_start_blocks()
+        legacy = self.parse_legacy_post_start_blocks(config)
         if legacy:
             return legacy, True
 
@@ -76,14 +79,20 @@ class PostStartHooksMixin:
                 continue
             command = labels.get(POST_START_LABEL)
             if isinstance(command, str) and command.strip():
-                commands.append((name, command.strip()))
+                # `config` keeps Compose's escape of a dollar sign.
+                commands.append((name, command.strip().replace("$$", "$")))
         return commands
 
-    def parse_legacy_post_start_blocks(self) -> List[Tuple[str, str]]:
-        """Scrape native ``post_start:`` blocks out of the raw compose files."""
-        commands = []
+    def parse_legacy_post_start_blocks(self, config=None) -> List[Tuple[str, str]]:
+        """Scrape native ``post_start:`` blocks out of the raw compose files.
 
-        seen = set()
+        A command written as anything but plain text is taken from ``config``, at the hook's place
+        among the service's hooks. When the two do not hold the same number of
+        hooks (an override that replaces them), that one is left to Compose.
+        """
+        found = []
+        hooks = {}  # service -> its hooks in the order Compose merges them, each as its lines
+
         for file in self.active_compose_files:
             p = Path(file)
             if not p.exists():
@@ -92,6 +101,7 @@ class PostStartHooksMixin:
             lines = read_stack_text(p).splitlines()
             current_service = None
             in_post_start = False
+            in_file = {}
 
             for line in lines:
                 m_svc = re.match(r"^  ([a-zA-Z0-9_-]+):", line)
@@ -103,8 +113,10 @@ class PostStartHooksMixin:
                 if not current_service:
                     continue
 
+                indent = len(line) - len(line.lstrip())
                 if "post_start:" in line:
                     in_post_start = True
+                    in_hooks, key_indent, item_indent = True, indent, None
                     continue
 
                 if in_post_start:
@@ -112,16 +124,46 @@ class PostStartHooksMixin:
                         in_post_start = False
                         continue
 
-                    m_cmd = re.search(r"-\s+command:\s+(.+)$", line)
+                    text = line.strip()
+                    is_item = text.startswith("- ")
+                    if text and not text.startswith("#"):
+                        if indent < key_indent or (indent == key_indent and not is_item):
+                            in_hooks = False
+                        elif in_hooks and is_item and item_indent in (None, indent):
+                            item_indent = indent
+                            in_file.setdefault(current_service, []).append([text])
+                        elif in_hooks and in_file.get(current_service):
+                            in_file[current_service][-1].append(text)
+
+                    m_cmd = re.search(r"-\s+command:\s+(\S.*)$", line)
                     if m_cmd:
                         cmd = m_cmd.group(1).strip()
-                        # An override file repeating the block would otherwise
-                        # queue the same command twice under `-d`.
-                        if (current_service, cmd) in seen:
-                            continue
-                        seen.add((current_service, cmd))
-                        commands.append((current_service, cmd))
+                        if cmd[0] not in "[|>&*!'\"":
+                            found.append((current_service, cmd, None))
+                        elif in_hooks and is_item:
+                            found.append((current_service, cmd, in_file[current_service][-1]))
 
+            for service, added in in_file.items():
+                earlier = hooks.setdefault(service, [])
+                earlier += [hook for hook in added if hook not in earlier]
+
+        commands = []
+        services = (config or {}).get("services") or {}
+        for service, cmd, hook in found:
+            if hook is not None:
+                resolved = (services.get(service) or {}).get("post_start") or []
+                if len(resolved) != len(hooks[service]):
+                    continue
+                resolved_hook = resolved[hooks[service].index(hook)]
+                if any(value for key, value in resolved_hook.items() if key != "command"):
+                    continue  # its user or environment: only Compose can run it so
+                argv = resolved_hook["command"]
+                # `config` keeps Compose's escape of a dollar sign.
+                cmd = shlex.join(item.replace("$$", "$") for item in argv)
+            # An override file repeating the block would otherwise
+            # queue the same command twice under `-d`.
+            if (service, cmd) not in commands:
+                commands.append((service, cmd))
         return commands
 
     def migrator_flags(self) -> List[str]:
@@ -219,5 +261,5 @@ class PostStartHooksMixin:
             self.finish_progress_line()
             if not ok:
                 detail = self.failure_detail(out, err)
-                return False, f"{service}: post_start command failed\nCommand: {display}\n\n{detail}"
+                return False, f"{service}: post_start command failed: {failure_reason(detail)}\nCommand: {display}\n\n{detail}"
         return True, ""

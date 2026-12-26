@@ -94,6 +94,20 @@ class ClassifyTests(unittest.TestCase):
         )
 
 
+    def test_rdb_tokens_never_leave_redis_without_any_persistence(self):
+        from composer.redis_persistence import rdb_tokens
+
+        snapshots = ["--appendonly", "no", "--save", "60", "1", "--stop-writes-on-bgsave-error", "no"]
+        self.assertEqual(rdb_tokens(["redis-server", "--appendonly", "yes", "--save", "", "--maxclients", "50"]),
+                         ["redis-server", *snapshots, "--maxclients", "50"])
+        self.assertEqual(rdb_tokens(["redis-server", "--save", "", "--appendonly", "yes"]), ["redis-server", *snapshots])
+        chosen = ["redis-server", "--appendonly", "no", "--save", ""]
+        self.assertEqual(rdb_tokens(chosen), chosen)
+        self.assertEqual(rdb_tokens(["redis-server", "--save", "", "--save", "900", "1", "--appendonly", "yes"]),
+                         ["redis-server", "--save", "", "--save", "900", "1", "--stop-writes-on-bgsave-error", "no",
+                          "--appendonly", "no"])
+
+
 class RewriteTests(unittest.TestCase):
     def _plan(self, text):
         from composer.redis_persistence import plan
@@ -134,6 +148,22 @@ class RewriteTests(unittest.TestCase):
                                    "--stop-writes-on-bgsave-error", "no", "--maxmemory", "500mb"])
         self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"][2], "no")
         self.assertIn("      - --appendonly\n", updated)
+
+    def test_a_comment_inside_a_flow_list_is_left_for_a_hand_edit(self):
+        for command in (
+            '["redis-server", "--appendonly", "yes",  # keep the queue\n      "--maxmemory", "500mb"]',
+            '["redis-server",  # main\n      "--appendonly", "yes"]',
+            '[redis-server, --appendonly, "yes", --maxmemory  # a cap\n      , 500mb]',
+        ):
+            with self.subTest(command):
+                updated, notes = self._plan(_compose(f"    command: {command}\n"))
+                self.assertIsNone(updated)
+                self.assertEqual(notes, ["compose.yml: Composer cannot read the redis command (a comment inside it)."])
+
+    def test_a_hash_that_is_no_comment_stays_in_a_flow_list(self):
+        updated, notes = self._plan(_compose('    command: [redis-server, --appendonly, "yes", --user, a#b, "# c"]  # note\n'))
+        self.assertEqual(notes, [])
+        self.assertEqual(yaml.safe_load(updated)["services"]["redis"]["command"][-3:], ["--user", "a#b", "# c"])
 
     def test_a_stack_on_snapshots_is_left_alone(self):
         updated, notes = self._plan(_compose(NEW_LINE))
@@ -184,7 +214,7 @@ class MigrateTests(unittest.TestCase):
 
         original = _compose().replace("\n", "\r\n")
         (self.root / "compose.yml").write_bytes(original.encode("utf-8"))
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
             outcome = migrate(str(self.root), ["compose.yml"], command_runner=self._runner(NEW))
 
         self.assertTrue(outcome["applied"])
@@ -199,7 +229,7 @@ class MigrateTests(unittest.TestCase):
         from composer.redis_persistence import RedisPersistenceError, migrate
 
         (self.root / "compose.yml").write_text(_compose(), encoding="utf-8")
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"), \
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"), \
                 self.assertRaises(RedisPersistenceError):
             migrate(str(self.root), ["compose.yml"], command_runner=self._runner(OLD))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), _compose())
@@ -220,7 +250,7 @@ class MigrateTests(unittest.TestCase):
 
         for command in ("redis-server --appendonly yes ${EXTRA}",
                         "redis-server\n      --appendonly yes\n      ${EXTRA}"):
-            with self.subTest(command), patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"):
+            with self.subTest(command), patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
                 original = _compose(f"    command: {command}\n")
                 (self.root / "compose.yml").write_text(original, encoding="utf-8")
                 with self.assertRaises(RedisPersistenceError) as raised:
@@ -234,21 +264,34 @@ class MigrateTests(unittest.TestCase):
 
         original = _compose("    command: redis-server --appendonly yes --maxmemory ${EXTRA}\n")
         (self.root / "compose.yml").write_text(original, encoding="utf-8")
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
             outcome = migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("500mb"))
         self.assertTrue(outcome["applied"])
         self.assertIn("--maxmemory '${EXTRA}'\n", (self.root / "compose.yml").read_text(encoding="utf-8"))
 
+    def test_a_save_that_a_variable_leaves_empty_never_ends_with_nothing_kept(self):
+        from composer.redis_persistence import migrate, RedisPersistenceError
 
-    def test_a_save_that_a_variable_leaves_empty_is_still_repaired(self):
+        original = _compose('    command: ["redis-server", "--appendonly", "yes", "--save", "${EXTRA}"]\n')
+        (self.root / "compose.yml").write_text(original, encoding="utf-8")
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+            with self.assertRaises(RedisPersistenceError) as raised:
+                migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))
+            self.assertIn("--save 60 1", str(raised.exception))
+            self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), original)
+            self.assertTrue(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("300 10"))["applied"])
+
+
+    def test_a_command_with_both_off_by_a_variable_is_repaired_once(self):
+        # `check` was content and `check --fix` failed on it in every run.
         from composer.redis_persistence import migrate
 
-        (self.root / "compose.yml").write_text(
-            _compose('    command: ["redis-server", "--appendonly", "yes", "--save", "${EXTRA}"]\n'), encoding="utf-8")
-        with patch("composer.redis_persistence.shutil.which", return_value="/usr/bin/docker"):
-            outcome = migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))
-        self.assertTrue(outcome["applied"])
-        self.assertIn('"--appendonly", "no", "--save", "${EXTRA}"', (self.root / "compose.yml").read_text(encoding="utf-8"))
+        path = self.root / "compose.yml"
+        path.write_text(_compose('    command: ["redis-server", "--appendonly", "no", "--save", "${EXTRA}"]\n'), encoding="utf-8")
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+            self.assertTrue(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))["applied"])
+            self.assertIn('"${EXTRA}"', path.read_text(encoding="utf-8").replace("'", '"'))
+            self.assertFalse(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))["applied"])
 
 
 class MoveAsideScriptTests(unittest.TestCase):
@@ -380,9 +423,9 @@ class RecoveryFixTests(_Launcher):
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.normalize_restart_labels", return_value={"files": []}),
             patch("composer.agent_installer.install_composer_stack", return_value={"files": []}),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.confirm", return_value=True),
+            patch("composer.confirmation.confirm", return_value=True),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             fixes = launcher._maybe_fix(_args(), results)
@@ -398,6 +441,14 @@ class RecoveryFixTests(_Launcher):
         migrate.assert_called_once()
         self.assertIn("redis", launcher._fix_force_recreate)
         self.assertTrue(any(f["name"] == "fix:redis-persistence" and f["level"] == OK for f in fixes), fixes)
+
+    def test_redis_on_a_bind_mount_is_recreated_and_that_is_a_repair(self):
+        launcher = DockerComposeLauncher()
+        with patch.object(launcher, "compose_config_json", return_value={"services": {"redis": {"image": "redis:7"}}}), \
+                patch.object(launcher, "run_docker_compose", return_value=(True, "", "")):
+            entry = launcher._recover_redis_aof()
+        self.assertEqual(entry["level"], OK)
+        self.assertEqual(launcher._fix_force_recreate, {"redis"})
 
 
 class PreviewTests(unittest.TestCase):
@@ -416,6 +467,27 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(entries[1]["files"], ["compose.yml"])
         self.assertIn('+    command: ["redis-server", "--appendonly", "no", "--save", "60", "1"', entries[1]["diff"])
         self.assertIn("aof-archive", entries[0]["note"])
+
+    def test_a_command_it_cannot_read_is_named_only_when_it_needs_the_switch(self):
+        from composer.ops import _redis_repairs
+
+        unread = '    command: ["redis-server", "--appendonly", "{}", "--save", "60", "1",  # each minute\n      "--maxmemory", "500mb"]\n'
+        launcher = DockerComposeLauncher()
+        launcher.services = ["redis"]
+        launcher.active_compose_files = ["compose.yml"]
+        with TemporaryDirectory() as root:
+            previous = os.getcwd()
+            os.chdir(root)
+            self.addCleanup(os.chdir, previous)
+            for value, level, wanted in (("no", OK, []), ("yes", WARN, ["redis-persistence"])):
+                with self.subTest(value):
+                    Path("compose.yml").write_text(_compose(unread.format(value)), encoding="utf-8")
+                    results = [{"level": level, "name": "redis-persistence", "message": ""}]
+                    fixes = []
+                    self.assertEqual(launcher._plan_redis(results, {}, fixes)["redis_files"], [])
+                    self.assertEqual([entry["name"] for entry in fixes], wanted)
+                    self.assertTrue(all("a comment inside it" in entry["message"] for entry in fixes))
+                    self.assertEqual([entry["name"] for entry in _redis_repairs(launcher, results)], wanted)
 
 
 

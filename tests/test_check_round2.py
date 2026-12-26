@@ -106,6 +106,43 @@ class ShadowedSecretsTests(_Project):
         self.assertNotIn("UTC", json.dumps(result))
 
 
+PGADMIN_ROUTE = (
+    ":80 {\n\troute {\n\t\thandle_path /pgadmin4/* {\n\t\t\treverse_proxy pgadmin:80 {\n"
+    "\t\t\t\theader_up X-Script-Name /pgadmin4\n\t\t\t}\n\t\t}\n\t\treverse_proxy web:8000\n\t}\n}\n"
+)
+
+
+class ProfiledPgadminTests(_Project):
+    """A pgAdmin behind an inactive profile: `check --fix` kept the service and took its route away."""
+
+    def _routes(self, services):
+        self.write("compose.yml", "services:\n  web:\n    image: a\n  pgadmin:\n    image: b\n    profiles: [tools]\n")
+        self.write(".proxy/Caddyfile", PGADMIN_ROUTE)
+        self.launcher.services = services
+        with _in(self.root), patch.object(self.launcher, "_maintenance_compose_files", return_value=["compose.yml"]):
+            return self.launcher._legacy_proxy_routes()["recognized"], self.launcher._check_proxy_routes()
+
+    def test_its_routes_stay_with_it(self):
+        planned, finding = self._routes(["web"])
+        self.assertEqual((planned, finding["level"]), ([], OK))
+        self.assertIn("behind a profile", finding["message"])
+
+    def test_a_compose_file_without_services_holds_none(self):
+        # 1.14's review: `check` and `check --fix` ended in a traceback for a file with only `volumes:`.
+        self.write("compose.dev.yml", "volumes:\n  static:\n")
+        files = ["compose.yml", "compose.dev.yml"]
+        self.write("compose.yml", "services:\n  web:\n    image: a\n")
+        self.write(".proxy/Caddyfile", PGADMIN_ROUTE)
+        self.launcher.services = ["web"]
+        with _in(self.root), patch.object(self.launcher, "_maintenance_compose_files", return_value=files):
+            self.assertEqual(self.launcher._check_proxy_routes()["level"], WARN)
+            self.assertEqual(self.launcher._legacy_proxy_routes()["recognized"], [".proxy/Caddyfile"])
+
+    def test_an_active_one_goes_with_its_routes(self):
+        planned, finding = self._routes(["web", "pgadmin"])
+        self.assertEqual((planned, finding["level"]), ([".proxy/Caddyfile"], WARN))
+
+
 class ProjectNameTests(_Project):
     """R2-083: a compose.dev.yml with another `name:` started a second stack under -d."""
 
@@ -255,6 +292,36 @@ class ImageFloorTests(_Project):
         self.assertEqual(self._check((1, 17, 0))["level"], OK)
         self.assertIsNone(self._check(None))
 
+    def _check_stopped(self, state, *, schema_4=False):
+        """``web`` is down, so only the image's 1.15.1 answers; ``state`` is what the runtime volume holds."""
+        if schema_4:
+            shutil.copytree(SCHEMA_4, self.root, dirs_exist_ok=True)
+        else:
+            self.schema_5_project()
+        with _in(self.root), patch.object(self.launcher, "_running_dlux_version", return_value=(1, 15, 1)), \
+                patch.object(self.launcher, "runtime_volume", return_value="volume"), \
+                patch.object(self.launcher, "runtime_state", return_value=state) as read:
+            return self.launcher._check_image_floor(), read
+
+    def test_with_web_stopped_the_release_on_the_volume_counts(self):
+        result, _read = self._check_stopped({"active": "1.15.5", "floor": "1.15.0b1"}, schema_4=True)
+        self.assertEqual(result["level"], OK)
+        self.assertIn("DjangoLux 1.15.5 has", result["message"])
+
+    def test_with_web_stopped_nothing_better_on_the_volume_still_fails(self):
+        for state in ({}, {"active": "1.19.3", "floor": "1.16.0"}):
+            with self.subTest(state=state):
+                result, _read = self._check_stopped(state)
+                self.assertEqual(result["level"], FAIL)
+                self.assertIn("runs DjangoLux 1.15.1", result["message"])
+
+    def test_the_volume_is_read_only_when_the_image_is_too_old(self):
+        self.schema_5_project()
+        with _in(self.root), patch.object(self.launcher, "_running_dlux_version", return_value=(1, 17, 0)), \
+                patch.object(self.launcher, "runtime_state") as read:
+            self.assertEqual(self.launcher._check_image_floor()["level"], OK)
+        read.assert_not_called()
+
     def test_an_inline_prerelease_is_named_as_it_runs(self):
         self.launcher.services = ["web"]
         self.schema_5_project()
@@ -311,6 +378,15 @@ class ProxyConfigTests(_Project):
         self.assertIn("caddy mounts ./.proxy/Caddyfile at /etc/caddy/Caddyfile", result["message"])
         self.assertNotIn("media", result["message"])
         self.assertEqual(calls, [])
+
+    def test_a_missing_sites_folder_is_an_empty_one(self):
+        self.write(".proxy/Caddyfile", ":80 {\n}\nimport sites/*.caddy\n")
+        sites = {"type": "bind", "source": str(self.root / ".proxy" / "sites"), "target": "/etc/caddy/sites"}
+        for bind, level in (({}, OK), ({"create_host_path": True}, OK), ({"create_host_path": False}, FAIL)):
+            model = self._model()
+            model["services"]["caddy"]["volumes"].append({**sites, "bind": bind})
+            with self.subTest(bind), patch.object(self, "_model", return_value=model):
+                self.assertEqual(self._check()[0]["level"], level)
 
     def test_a_file_caddy_rejects_fails_with_caddys_words(self):
         self.write(".proxy/Caddyfile", ":80 {\n  reverse_proxy web:8000\n")
@@ -489,12 +565,41 @@ class ScaffoldDriftLeftoverTests(_Project):
         as_string = "python -m dlux.updater.supervisor -- bash -c '" + self.SCRIPT.replace("{exec}", "") + "'"
         self.assertIn("without 'exec'", self._check(as_string)["message"])
 
+    def test_a_complete_source_is_not_sent_to_be_copied_and_rebuilt(self):
+        self.source()
+        result = self._check(["bash", "-c", "gunicorn shop.wsgi"])
+        self.assertEqual(result["level"], WARN)
+        self.assertNotIn("startproject", result["manual"] + result["fix"])
+        self.assertNotIn("rebuild", result["manual"] + result["fix"])
+        self.assertIn("put 'exec ' before gunicorn", result["manual"])
+        self.write("entrypoint.sh", "#!/bin/sh\nexec \"$@\"\n")
+        result = self._check(["bash", "-c", "gunicorn shop.wsgi"])
+        self.assertIn("rebuild the image; put 'exec '", result["manual"])
+        self.assertIn("rebuild the project image. Edit the Compose lines", result["fix"])
+
     def test_the_scaffold_shape_and_a_direct_command_pass(self):
         self.source()
         self.assertEqual(self._check(self.command("exec "))["level"], OK)
         self.assertEqual(self._check(["python", "-m", "dlux.updater.supervisor", "--", "gunicorn", "x"])["level"], OK)
         self.assertEqual(self._check(["bash", "-c", "echo hi && exec uvicorn shop.asgi:app"])["level"], OK)
         self.assertIn("uvicorn", self._check(["bash", "-c", "echo hi && uvicorn shop.asgi:app"])["message"])
+
+    def test_a_statement_that_starts_with_exec_passes_whatever_launches_the_server(self):
+        self.source()
+        for script in ("python manage.py migrate && exec python -m dlux.updater.supervisor -- gunicorn shop.wsgi",
+                       "WORKERS=2 exec tini -- gunicorn shop.wsgi",
+                       "echo \"Starting gunicorn\"; exec gunicorn shop.wsgi",
+                       "echo 'Starting (gunicorn; 2 workers)' && exec gunicorn shop.wsgi",
+                       "printf '%s\\n' Starting gunicorn\nexec gunicorn shop.wsgi"):
+            with self.subTest(script):
+                self.assertEqual(self._check(["sh", "-c", script])["level"], OK)
+        for script in ("python -m dlux.updater.supervisor -- gunicorn shop.wsgi",
+                       "echo \"Starting gunicorn\"; gunicorn shop.wsgi",
+                       "echo Starting gunicorn && WORKERS=2 gunicorn shop.wsgi",
+                       "exec python worker.py & gunicorn shop.wsgi",
+                       "echo go | gunicorn shop.wsgi"):
+            with self.subTest(script):
+                self.assertIn("starts gunicorn from a shell without 'exec'", self._check(["sh", "-c", script])["message"])
 
     def test_an_entrypoint_running_the_command_as_its_child_is_named(self):
         self.source()
@@ -600,7 +705,7 @@ class _FixRun(_Project):
     def run_fix(self, plan, containers=()):
         args = SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
-                patch("composer.checkup.confirm", return_value=True), \
+                patch("composer.confirmation.confirm", return_value=True), \
                 patch.object(self.launcher, "_container_states", return_value=list(containers)):
             self.launcher._capture_lifecycle = False
             return self.launcher._maybe_fix(args, [])
@@ -666,8 +771,8 @@ class CeleryRemovalRestampTests(_Project):
             model = {"services": {"web": {}, "worker": {"command": ["python", "manage.py", "dlux_worker"]}}}
             return SimpleNamespace(returncode=0, stdout=json.dumps(model), stderr="")
 
-        with _in(self.root), patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.worker_migration.subprocess.run", side_effect=runner):
+        with _in(self.root), patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.worker_migration.celery_removal.subprocess.run", side_effect=runner):
             entries = self.launcher._finish_schema_after_celery()
         self.assertEqual([entry["level"] for entry in entries], [OK])
         self.assertIn("compose.dev.yml", entries[0]["message"])
@@ -749,7 +854,7 @@ class AppPermissionsCheckTests(_Project):
         self.assertTrue(restart.call_args.kwargs["exited"])
         self.assertIn("Restarted web", entry["message"])
         self.assertIn(app_permissions.KEEP_NAME, entry["message"])
-        self.assertIn("web", self.launcher._fix_recreated)
+        self.assertIn("web", self.launcher._fix_restarted)
 
     def test_no_keep_file_before_the_containers_exist(self):
         summary = {"manifest": "", "targets": []}
@@ -914,7 +1019,7 @@ class AdminPassPlanTests(_FixRun):
         plan = self.plan(secret_writes={"ADMIN_PASS": "s3cret-Passw0rd"})
         args = SimpleNamespace(yes=True, file="", dev=False, no_recreate=False)
         with _in(self.root), patch.object(self.launcher, "_fix_plan", return_value=plan), \
-                patch("composer.checkup.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
+                patch("composer.confirmation.confirm", side_effect=lambda title, lines, **_k: listed.extend(lines) or True), \
                 patch.object(self.launcher, "_container_states", return_value=[]):
             self.launcher._capture_lifecycle = False
             fixes = self.launcher._maybe_fix(args, [])

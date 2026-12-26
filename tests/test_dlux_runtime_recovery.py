@@ -92,7 +92,7 @@ class UnusablePointerTests(_Base):
         payload = {"available": True, "version": "1.17.0", "inline_safe": True, "channel": "stable",
                    "quarantined": [], "error": "", "reason": ""}
         stderr = io.StringIO()
-        with mock.patch.object(cli, "build_availability_payload", return_value=payload), \
+        with mock.patch.object(cli.availability, "build_availability_payload", return_value=payload), \
                 redirect_stdout(io.StringIO()), redirect_stderr(stderr):
             code = cli.run_availability_check(args, self.runtime)
         self.assertEqual(code, 1)
@@ -104,8 +104,8 @@ class UnusablePointerTests(_Base):
         payload = {"available": True, "version": latest, "inline_safe": True, "channel": "beta",
                    "quarantined": [], "error": "", "reason": ""}
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "build_availability_payload", return_value=payload), \
-                mock.patch.object(cli, "_baked_version_probe", return_value=lambda: baked), \
+        with mock.patch.object(cli.availability, "build_availability_payload", return_value=payload), \
+                mock.patch.object(cli.image_version, "_baked_version_probe", return_value=lambda: baked), \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             code = cli.run_availability_check(args, self.runtime)
         return code, stdout.getvalue()
@@ -176,7 +176,7 @@ class UnpackTests(_Base):
     def test_an_oversized_release_is_refused_before_it_is_written(self):
         wheel = _wheel(self.root / "big.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
-        with mock.patch.object(source, "MAX_UNPACKED_BYTES", 10), \
+        with mock.patch.object(source.wheel_file, "MAX_UNPACKED_BYTES", 10), \
                 self.assertRaisesRegex(ReleaseSourceError, "unpacks to"):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())
@@ -185,7 +185,7 @@ class UnpackTests(_Base):
         wheel = _wheel(self.root / "ok.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
         usage = namedtuple("usage", "total used free")(12 << 20, 11 << 20, 1 << 20)
-        with mock.patch.object(source.shutil, "disk_usage", return_value=usage), \
+        with mock.patch.object(source.wheel_file.shutil, "disk_usage", return_value=usage), \
                 self.assertRaisesRegex(ReleaseSourceError, "1 MB free"):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())
@@ -193,7 +193,7 @@ class UnpackTests(_Base):
     def test_a_failure_while_writing_leaves_nothing_behind(self):
         wheel = _wheel(self.root / "ok.whl", self.BASE)
         destination = self.root / "staging" / "unpacked"
-        with mock.patch.object(source.shutil, "copyfileobj", side_effect=OSError(28, "No space left on device")), \
+        with mock.patch.object(source.wheel_file.shutil, "copyfileobj", side_effect=OSError(28, "No space left on device")), \
                 self.assertRaises(OSError):
             source.unpack(wheel, destination)
         self.assertFalse(destination.exists())

@@ -361,7 +361,8 @@ The newest-release choice skips releases quarantined on this deployment (below) 
 offers the next newest eligible one, or reports none available; the report lists
 them as `quarantined`, and a check pinned to one with `--version` publishes it with
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
-card does not offer a release that already failed here.
+card does not offer a release that already failed here. A release yanked on PyPI is
+not offered either.
 
 A check that fails publishes `available: false` with the reason in `error`. When the
 offered release needs a newer Composer than the one running, `error` reads
@@ -390,9 +391,12 @@ index and tops it up from release pages:
   settling for what it found.
 
 A release page gets the same trust as the index: an approved HTTPS host, a SHA-256
-digest, and then the same attestation and digest checks on the download. A yanked
-release is ignored. Finding a release this way does not choose it: the channel and
-the quarantine still decide.
+digest, and then the same attestation and digest checks on the download. Finding a
+release this way does not choose it: the channel and the quarantine still decide.
+
+A release yanked on PyPI is never chosen for an unpinned check or update, nor named as
+a step on the way to a newer one. `--version` still installs it, and a deployment that
+already runs it stays on it until a newer release is out.
 
 ### Applying a release: `dlux update`
 
@@ -412,12 +416,14 @@ the quarantine still decide.
    not run (PyPI's provenance did not download, the verifier timed out or
    crashed). A slow or dropping link is ridden out: the index read, the download
    and a check that could not run are each tried three times, 10 and 30 seconds
-   apart, before the release is refused. An invalid attestation or a digest
+   apart, before the release is refused. Every wait is told as it begins, with the
+   reason and its length: by `dlux update` and `dlux check` on the console, by an
+   update from the Updates card in its log. An invalid attestation or a digest
    mismatch is never tried again;
-3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: with
-   `composer-executor`, from the Updates card, into the runtime volume's `staging/`,
-   otherwise into the container's own temporary folder. Any other top-level entry in
-   the wheel (a `sitecustomize.py`, a `.pth` file, another package) refuses the release, so
+3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: from the Updates
+   card into the runtime volume's `staging/`, from the command line into the
+   container's own temporary folder. Any other top-level entry in the wheel (a
+   `sitecustomize.py`, a `.pth` file, another package) refuses the release, so
    nothing but DjangoLux reaches the app's interpreter path. So does an archive
    that unpacks to more than 256 MB, or one that folder has no room for with 16 MB
    to spare (the message names the free space). A copy that is not staged, after
@@ -473,8 +479,9 @@ anyway: a healthy retry renames its record to `failed/<version>.retried-<UTC tim
 which is kept and no longer counts as a quarantine, and a retry that fails again
 sets the earlier record aside the same way before recording the new failure.
 
-Exit `3` means the rollback was also unhealthy: a deployment that needs a human, and
-one a caller must not retry.
+Exit `3` means the rollback was also unhealthy, or could not be written to the runtime
+volume: a deployment that needs a human, and one a caller must not retry. A quarantine
+that could not be recorded does not stop the rollback; the output says so.
 
 **Why it failed.** The message names the reason in one line: the failed system check
 or the exception a start-up step ended with (`worker did not start: dlux.W201: …`),
@@ -508,8 +515,7 @@ else the image's own release. `--version X` names the target instead: a staged
 release below the active one, or the baked version for the image's own release.
 Any other version is refused with nothing changed, and the message lists the
 targets there are. A rollback without the secrets that the restart needs is refused as
-an update is (step 5 above), except the one from an unusable `active.json`
-(below). DjangoLux's runtime supervisor runs a volume release
+an update is (step 5 above). DjangoLux's runtime supervisor runs a volume release
 only when it is newer than the baked one, so an older staged release would be
 activated and never run. Composer reads the baked version from the image in a fresh
 `web` container (`docker compose run --rm --no-deps`, `DLUX_BAKED_VERSION` else
@@ -635,8 +641,9 @@ pulling anything.
   manual `docker compose pull`). Between scheduled checks the watched images' local
   digests are polled every 30 s, and a moved digest re-publishes immediately, so an
   already-installed update stops being advertised within seconds instead of
-  lingering until the next check. An unreadable local digest is "unknown" and never
-  triggers a re-publish.
+  lingering until the next check. While Docker or the executor does not answer, the
+  digest read last stands in; without one the image is published as not available
+  with `local_unknown: true`, and the first digest that can be read corrects it.
 - **What the update brings.** For an available image, Composer also reads remote
   image labels once and publishes two independent, optional fields. `version` comes
   from `COMPOSER_VERSION_LABEL` (default `org.opencontainers.image.version`).
@@ -665,7 +672,8 @@ the deployment's document; `--availability-file PATH` instead writes to that pat
 the CLI's filesystem. Deployments without a configured image publisher keep
 diagnostic behavior, and outside a configured deployment, image discovery falls back
 to `COMPOSER_CHECK_IMAGE`, `WEB_IMAGE`, then the Compose agent block. A stopped
-service or unwritable runtime file returns exit `1` and a stderr diagnostic; `--json`
+service, an unwritable runtime file or a local image that cannot be read returns exit
+`1` with a diagnostic; `--json`
 still prints the checked document when publication fails. Exit codes:
 [commands](commands.md#agent-check).
 

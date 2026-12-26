@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
+    edge,
     image_pin,
     media_migration,
+    proxy_cleanup,
     proxy_syntax,
     send_files,
     stack_files,
@@ -168,14 +170,15 @@ def _schema(root: Path, compose: str, version, where: str) -> List[Dict[str, Any
 
 def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
     live = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    missing = sorted({path for path in _BIND.findall(live) if not (root / path).exists()})
+    missing = sorted({path for path in _BIND.findall(live)
+                      if not (root / path).exists() and Path(path) != edge.SITES})
     results = []
     if missing:
         results.append(_result(
             FAIL, "proxy-config", f"The Compose file mounts {', '.join(missing)}, which is not in the folder: Docker would "
             "create an empty directory in its place, and the proxy would not start.",
         ))
-    old = [(name, proxy_syntax.nginx) for name in media_migration.old_proxy_files(root, [compose])]
+    old = [(name, proxy_syntax.nginx) for name in proxy_cleanup.old_proxy_files(root, [compose])]
     for name, read in ((media_migration.CADDYFILE, proxy_syntax.caddy), (media_migration.NGINX_TEMPLATE, proxy_syntax.nginx), *old):
         path = root / name
         if path.is_file() and read(read_stack_text(path)) is None:
@@ -211,6 +214,11 @@ def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
                 *([f"{HOW}."] if state["hardenable"] else []),
                 *([f"Add them to {by_hand} by hand from a fresh 'python -m dlux startproject' (docs/check.md, stored-files)."] if by_hand else []),
             ]),
+        ))
+    if not exposed and not state["open"] and state["own"]:
+        results.append(_result(
+            WARN, "stored-files", f"Stored files are handed out on a route Composer did not generate: {media_migration.describe_own(state)}.",
+            "Copy the headers of a fresh project's /media/ routes into it (docs/proxy.md, how stored files are served).",
         ))
     if not results:
         results.append(_result(OK, "proxy-config", "The proxy files are there, and stored files are asked for."))

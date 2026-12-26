@@ -182,14 +182,20 @@ class StackTests(unittest.TestCase):
         return {name: stack_schema.read_stamps((self.root / name).read_text(encoding="utf-8"))
                 for name in ("compose.yml", ".proxy/Caddyfile", ".proxy/default.conf.template")}
 
-    def migrate(self):
+    def migrate(self, **options):
         def runner(args, **_kwargs):
+            self.assertFalse(options and "up" in args, "a container was touched")
             return SimpleNamespace(returncode=0, stdout='{"services": {"web": {}, "caddy": {}}}', stderr="")
 
-        with patch("composer.media_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.media_migration._active_proxy_mounts", return_value={}), \
-                patch("composer.media_migration._running_services", return_value={"caddy"}):
-            return send_files.migrate(str(self.root), ["compose.yml"], command_runner=runner)
+        with patch("composer.media_migration.proxy_update.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.media_migration.proxy_update._active_proxy_mounts", return_value={}), \
+                patch("composer.media_migration.proxy_update._running_services", return_value={"caddy"}):
+            return send_files.migrate(str(self.root), ["compose.yml"], command_runner=runner, **options)
+
+    def test_check_fix_has_the_files_written_and_no_container_touched(self):
+        """Through `apply_proxy_updates`, as the stored-files repair."""
+        outcome = self.migrate(recreate=False)
+        self.assertEqual((outcome["applied"], outcome["recreated"]), (True, []))
 
     def test_the_whole_step(self):
         self.assertEqual(stack_layout.layout_schema(self.root, ["compose.yml"])[0], 5)

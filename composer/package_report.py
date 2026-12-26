@@ -23,7 +23,8 @@ from typing import List
 
 from . import request_files, safe_files
 from .agent_protocol import redact_text
-from .failure_hints import one_line, public_text
+from .failure_hints import one_line
+from .public_text import public_text
 from .version import read_composer_version
 
 RESULT_FILENAME = "package-update-result.json"
@@ -76,6 +77,7 @@ class PackageReport:
         self.lines: List[str] = []
         self.swapped = False
         self.last_step = ""
+        self.status = {}
         self.common = {"kind": KIND, "mode": mode, "composer_version": read_composer_version()}
         if self.path is None:
             return
@@ -103,7 +105,14 @@ class PackageReport:
         self.swapped = self.swapped or name in _SWAPPED
         status = STATUS.get(name)
         if status:
-            self._write(self.path, {"status": status, "step": name})
+            self.status = {"status": status, "step": name}
+            self._write(self.path, self.status)
+
+    def waiting(self, message: str) -> None:
+        """Why the step it is at takes a while, shown while it waits."""
+        self.note(message)
+        if self.status:
+            self._write(self.path, self.status)
 
     def where(self) -> str:
         return f"at the step “{self.last_step}”" if self.last_step else "before its first step"

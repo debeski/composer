@@ -6,6 +6,7 @@ from being read as the current one, and the rule that one request is answered
 exactly once — including across a restart of this process.
 """
 
+import errno
 import json
 import uuid
 import os
@@ -55,7 +56,7 @@ class OpsResponderTests(unittest.TestCase):
 
     def _findings(self, findings, exit_code=0):
         return patch.dict(
-            "composer.ops.HANDLERS",
+            "composer.ops.responder.HANDLERS",
             {"check": lambda runtime, request: {
                 "exit_code": exit_code, "composer_version": "1.5.0", "findings": findings,
             }},
@@ -73,7 +74,7 @@ class OpsResponderTests(unittest.TestCase):
     def test_what_the_panel_shows_as_text_carries_no_terminal_controls(self):
         # O3: composer output read back for the Operations panel kept its ESC[2K and colours.
         self._request()
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: {
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: {
             "exit_code": 0, "findings": [{"level": "warn", "name": "x", "message": "\x1b[33mwarned\x1b[0m"}],
             "repairs": [{"name": "r", "files": [], "diff": "", "note": "\x1b[2Knote"}],
             "logs": "\x1b[2Kline\r\n",
@@ -84,7 +85,7 @@ class OpsResponderTests(unittest.TestCase):
         self.assertEqual(result["repairs"][0]["note"], "note")
         self.assertEqual(result["logs"], "line\n")
         self._request(token="run-2")
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (_ for _ in ()).throw(
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (_ for _ in ()).throw(
                 ValueError("\x1b[31mrefused\x1b[0m"))}):
             self.responder.answer()
         self.assertEqual(self._result()["error"], "refused")
@@ -100,7 +101,7 @@ class OpsResponderTests(unittest.TestCase):
     def test_the_same_request_is_not_answered_twice(self):
         self._request()
         calls = []
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (calls.append(1), {"findings": []})[1]}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (calls.append(1), {"findings": []})[1]}):
             self.responder.answer()
             self.responder.answer()
         self.assertEqual(len(calls), 1)
@@ -111,6 +112,78 @@ class OpsResponderTests(unittest.TestCase):
             self.responder.answer()
         restarted = OpsResponder(WatchRuntime(_args(self.state / "image-update-request.json")))
         self.assertIsNone(restarted.pending())
+
+    def test_an_answer_that_cannot_be_written_is_kept_and_the_operation_not_repeated(self):
+        self._request(operation="service-restart")
+        calls = []
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with patch.dict("composer.ops.responder.HANDLERS", {
+            "service-restart": lambda runtime, request: (calls.append(1), {"exit_code": 0, "findings": []})[1],
+        }), patch("builtins.print"):
+            with patch("composer.safe_files.shared_volume.os.fsync", side_effect=full):
+                for _ in range(3):
+                    self.assertIsNone(self.responder.answer())
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(self.responder.ack.exists())
+            self.assertIsNotNone(self.responder.pending(), "the answer is still owed")
+            self.assertEqual(self.responder.answer(), "run-1")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self._result()["token"], "run-1")
+        self.assertEqual(self._ack()["recent_tokens"], ["run-1"])
+        self.assertIsNone(self.responder.pending())
+
+    def _answer_with(self, **result):
+        self._request()
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: {"exit_code": 0, **result}}):
+            self.assertEqual(self.responder.answer(), "run-1")
+        self.assertLessEqual(self.responder.result.stat().st_size, 65536, "DjangoLux reads no larger document")
+        return self._result()
+
+    def test_long_logs_lose_their_oldest_lines_until_djangolux_can_read_the_result(self):
+        lines = [json.dumps({"level": "info", "uri": f"/documents/{i}/", "msg": "handled"}) for i in range(1000)]
+        logs = "\n".join(lines)[-60000:]
+        shown = self._answer_with(logs=logs)["logs"]
+        self.assertTrue(logs.endswith(shown))
+        self.assertGreater(len(shown), 40000)
+        self.assertTrue(shown.startswith('{"level"'), "cut at a line")
+
+    def test_one_long_last_line_keeps_its_end(self):
+        logs = "short\n" * 10 + "س" * 12000 + "end"
+        shown = self._answer_with(logs=logs)["logs"]
+        self.assertTrue(logs.endswith(shown))
+        self.assertGreater(len(shown), 5000)
+
+    def test_long_diffs_are_shortened_until_djangolux_can_read_the_result(self):
+        diff = "".join(f'-      OLD_{i}: "value"\n' for i in range(1000))[:20000]
+        repairs = [{"name": f"r{i}", "files": ["compose.yml"], "diff": diff, "note": ""} for i in range(4)]
+        findings = [{"level": "warn", "name": "topology", "message": "repairs pending"}]
+        result = self._answer_with(repairs=repairs, findings=findings)
+        self.assertEqual(result["findings"], findings)
+        self.assertEqual([repair["name"] for repair in result["repairs"]], ["r0", "r1", "r2", "r3"])
+        for repair in result["repairs"]:
+            self.assertTrue(diff.startswith(repair["diff"]))
+            self.assertEqual("Diff shortened" in repair["note"], repair["diff"] != diff)
+
+    def test_many_long_findings_are_shortened_until_djangolux_can_read_the_result(self):
+        findings = [{"level": "warn", "name": f"finding-{i}", "message": "é" * 2000, "fix": "do it " * 300} for i in range(200)]
+        shown = self._answer_with(findings=findings)["findings"]
+        self.assertEqual([entry["name"] for entry in shown], [entry["name"] for entry in findings])
+        self.assertTrue(all(entry["message"].endswith("…") for entry in shown))
+
+    def test_a_result_that_fits_is_not_changed(self):
+        logs = "line\n" * 100
+        self.assertEqual(self._answer_with(logs=logs)["logs"], logs)
+
+    def test_a_new_request_replaces_an_answer_that_could_not_be_written(self):
+        self._request(token="run-1")
+        with self._findings([]), patch("builtins.print"):
+            with patch("composer.safe_files.shared_volume.os.fsync", side_effect=OSError("full")):
+                self.responder.answer()
+            self._request(token="run-2")
+            self.assertEqual(self.responder.answer(), "run-2")
+            self.assertEqual(self._result()["token"], "run-2")
+            self._request(token="run-1")
+            self.assertIsNone(self.responder.answer(), "run-1 already ran")
 
     def test_an_unknown_operation_is_refused_not_attempted(self):
         self._request(operation="restart-everything")
@@ -124,13 +197,13 @@ class OpsResponderTests(unittest.TestCase):
         def boom(runtime, request):
             raise RuntimeError("docker exploded")
 
-        with patch.dict("composer.ops.HANDLERS", {"check": boom}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": boom}):
             self.assertEqual(self.responder.answer(), "run-1")
         self.assertIn("docker exploded", self._ack()["error"])
 
     def test_a_handler_that_returns_nothing_usable_is_reported(self):
         self._request()
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: None}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: None}):
             self.responder.answer()
         self.assertIn("no usable result", self._ack()["error"])
 
@@ -151,7 +224,7 @@ class OpsResponderTests(unittest.TestCase):
             "command": ["rm", "-rf", "/"], "args": ["--fix"], "service": "db",
         }), encoding="utf-8")
         seen = []
-        with patch.dict("composer.ops.HANDLERS", {"check": lambda runtime, request: (seen.append(runtime), {"findings": []})[1]}):
+        with patch.dict("composer.ops.responder.HANDLERS", {"check": lambda runtime, request: (seen.append(runtime), {"findings": []})[1]}):
             self.responder.answer()
         self.assertEqual(len(seen), 1)
         self.assertEqual(self._result()["operation"], "check")
@@ -200,7 +273,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="b" * 64):
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="b" * 64):
             self.responder.answer()
         self.assertIn("changed since the preview", self._ack()["error"])
         self.assertEqual(self._result()["findings"], [], "nothing was applied")
@@ -214,11 +287,11 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             active_compose_files=["compose.yml"], composer_version="1.6.0",
             compose_file=None, dev_mode=False,
             resolve_active_compose_files=lambda: None,
-            collect_checkup=lambda args: (applied.append(args.fix) or ([], [{"name": "fix:resident-block", "message": "done"}])),
+            collect_checkup=lambda args: (applied.append(args.fix) or ([], [{"level": "ok", "name": "fix:resident-block", "message": "done"}])),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
              patch("composer.executor_client.executor_configured", return_value=False), \
-             patch.object(ops_module, "compose_digest", return_value="c" * 64):
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="c" * 64):
             self.responder.answer()
         self.assertEqual(applied, [True], "the apply must run check --fix, not a dry run")
         self.assertEqual(self._ack()["error"], "")
@@ -237,7 +310,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="d" * 64), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="d" * 64), \
              patch("composer.executor_client.executor_configured", return_value=True), \
              patch("composer.executor_client.send_request", return_value={'state':'succeeded','report':{'findings':[], 'repairs':[]}}), \
              patch("composer.executor_client.run_operation", return_value=(0, "")) as delegated:
@@ -245,6 +318,63 @@ class FixPreviewAndApplyTests(unittest.TestCase):
         self.assertEqual(delegated.call_args[0][0], "check_fix")
         self.assertEqual(delegated.call_args[0][1], {"compose_digest": "d" * 64})
         self.assertEqual(self._ack()["error"], "")
+
+    def _apply(self, *, outcome=None, collected=([], []), check=None, lost=""):
+        """The answer to an apply: by an executor that ends with ``outcome``, else in this process."""
+        from composer import ops as ops_module
+        from composer.executor_client import ExecutorClientError
+
+        self.responder = type(self.responder)(self.responder.runtime)
+        self._request("check-fix-apply", token=f"apply-{lost}", compose_digest="e" * 64)
+        launcher = SimpleNamespace(
+            active_compose_files=["compose.yml"], composer_version="1.14.0",
+            compose_file=None, dev_mode=False,
+            resolve_active_compose_files=lambda: None,
+            collect_checkup=lambda args: collected,
+        )
+        with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="e" * 64), \
+             patch("composer.executor_client.executor_configured", return_value=outcome is not None), \
+             patch("composer.executor_client.run_operation", return_value=outcome), \
+             patch("composer.executor_client.send_request", return_value=check,
+                   side_effect=ExecutorClientError(lost) if lost else None):
+            self.responder.answer()
+        return self._ack(), self._result()
+
+    def test_repairs_that_worked_are_no_failure_while_a_finding_remains(self):
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        report = {"exit_code": 1, "findings": [left], "repairs": []}
+        ack, result = self._apply(outcome=(4, "1 problem(s), 0 warning(s)."), check={"state": "succeeded", "report": report})
+        self.assertEqual((ack["error"], result["error"]), ("", ""))
+        self.assertEqual((result["operation"], result["findings"], result["exit_code"]), ("check-fix-apply", [left], 1))
+
+    def test_an_executor_from_before_that_code_still_reports_a_failure(self):
+        ack, _ = self._apply(outcome=(1, "1 problem(s), 0 warning(s)."))
+        self.assertIn("1 problem(s)", ack["error"])
+
+    def test_a_check_that_cannot_follow_the_repairs_does_not_hide_them(self):
+        ack, _ = self._apply(outcome=(0, ""), check={"state": "failed", "detail": "no Docker"})
+        self.assertIn("The repairs were applied", ack["error"])
+        self.assertIn("no Docker", ack["error"])
+        ack, _ = self._apply(outcome=(4, ""), lost="executor closed the connection")
+        self.assertIn("The repairs were applied", ack["error"])
+        self.assertIn("closed the connection", ack["error"])
+
+    def test_without_an_executor_a_failed_or_refused_repair_is_an_error(self):
+        failed = {"level": "fail", "name": "fix:recreate", "message": "web did not become healthy"}
+        ack, _ = self._apply(collected=([], [failed]))
+        self.assertIn("web did not become healthy", ack["error"])
+
+    def test_without_an_executor_a_refused_run_is_an_error(self):
+        refused = {"level": "fail", "name": "check-fix", "message": "Another Composer operation is running"}
+        ack, _ = self._apply(collected=([refused], []))
+        self.assertIn("Another Composer operation", ack["error"])
+
+    def test_without_an_executor_a_remaining_finding_is_no_error(self):
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        ack, result = self._apply(collected=([left], [{"level": "ok", "name": "fix:labels", "message": "done"}]))
+        self.assertEqual(ack["error"], "")
+        self.assertEqual([entry["name"] for entry in result["findings"]], ["image-floor"])
 
     def test_a_failing_executor_apply_is_reported_not_swallowed(self):
         from composer import ops as ops_module
@@ -257,7 +387,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             collect_checkup=lambda args: ([], []),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
-             patch.object(ops_module, "compose_digest", return_value="e" * 64), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="e" * 64), \
              patch("composer.executor_client.executor_configured", return_value=True), \
              patch("composer.executor_client.run_operation", return_value=(2, "executor said no")):
             self.responder.answer()

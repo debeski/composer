@@ -78,7 +78,7 @@ class FakeGitLab:
 
 class RegistryLoginTransportTests(unittest.TestCase):
     def _digest(self, server, credentials):
-        with patch.object(registry, "_open", server):
+        with patch.object(registry.registry_http, "_open", server):
             return registry.tag_digest(IMAGE, credentials=credentials)
 
     def test_the_login_buys_a_pull_token_from_the_realm(self):
@@ -149,7 +149,7 @@ class RegistryLoginTransportTests(unittest.TestCase):
                 raise _error(url, 307, {"Location": cdn})
             return _Response(b"{}")
 
-        with patch.object(registry, "_open", server):
+        with patch.object(registry.registry_http, "_open", server):
             body = registry._fetch_bytes(blob, "application/json", None, 5, follow=True, credentials=LOGIN)
         self.assertEqual(body, b"{}")
         self.assertEqual(seen[-1][0], cdn)
@@ -279,7 +279,7 @@ class DockerConfigCleanupTests(unittest.TestCase):
 
 
 class WatcherLoginTests(unittest.TestCase):
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
     def test_the_watcher_sends_the_login_to_its_registry_only(self, _local):
         seen = {}
 
@@ -288,25 +288,25 @@ class WatcherLoginTests(unittest.TestCase):
             return None, registry.LOGIN_REQUIRED
 
         environ = {"COMPOSER_REGISTRY_USERNAME": LOGIN[0], "COMPOSER_REGISTRY_PASSWORD": LOGIN[1], "WEB_IMAGE": IMAGE}
-        with patch.dict(os.environ, environ, clear=True), patch("composer.watcher.tag_digest", digest):
+        with patch.dict(os.environ, environ, clear=True), patch("composer.watcher.availability.tag_digest", digest):
             available, images = check_availability([IMAGE, "caddy:2"])
         self.assertFalse(available)
         self.assertEqual(seen, {IMAGE: LOGIN, "caddy:2": None})
         self.assertEqual(images[0]["reason"], registry.LOGIN_REQUIRED)
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:local")
-    @patch("composer.watcher.remote_image_labels", return_value={})
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:local")
+    @patch("composer.watcher.availability.remote_image_labels", return_value={})
     def test_a_refused_bare_name_is_a_local_build_without_a_reason(self, _labels, _local):
         for reason in (registry.LOGIN_REQUIRED, registry.NOT_FOUND):
             with patch.dict(os.environ, {}, clear=True), \
-                    patch("composer.watcher.tag_digest", return_value=(None, reason)):
+                    patch("composer.watcher.availability.tag_digest", return_value=(None, reason)):
                 _available, images = check_availability(["myapp:2.2.0", "team/app:1"])
             self.assertNotIn("reason", images[0])
             self.assertEqual(images[1]["reason"], reason)
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.remote_image_labels", return_value={})
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.remote_image_labels", return_value={})
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
     def test_a_readable_tag_has_no_reason(self, _digest, _labels, _local):
         with patch.dict(os.environ, {}, clear=True):
             _available, images = check_availability([IMAGE])

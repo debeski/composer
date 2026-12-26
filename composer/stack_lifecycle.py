@@ -76,44 +76,85 @@ def join(names: Iterable[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def read_pending(root) -> Dict[str, Dict[str, str]]:
+def read_pending(root) -> Dict[str, Dict[str, Any]]:
     """``{service: {"container", "since"}}`` recorded as still on an old definition."""
     path = Path(root) / PENDING_FILE
     try:
         data = json.loads(safe_files.read_bounded(path).decode("utf-8"))
     except (OSError, ValueError):
         return {}
-    services = data.get("services") if isinstance(data, dict) else None
-    if not isinstance(services, dict):
-        return {}
-    return {
-        str(name): {"container": str(entry.get("container") or ""), "since": str(entry.get("since") or "")}
-        for name, entry in services.items()
-        if isinstance(entry, dict) and entry.get("container")
-    }
+    found: Dict[str, Dict[str, Any]] = {}
+    for part in ("restart", "services") if isinstance(data, dict) else ():
+        for name, entry in data[part].items() if isinstance(data.get(part), dict) else ():
+            if isinstance(entry, dict) and entry.get("container"):
+                found[str(name)] = {"container": str(entry["container"]), "since": str(entry.get("since") or ""),
+                                    **({"started": str(entry["started"])} if entry.get("started") else {}),
+                                    **{flag: True for flag in ("exposed", "outdated") if entry.get(flag)}}
+    return found
 
 
-def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] = None) -> Path:
+#: The record is written over in place, so on a full disk it needs the room it already has.
+_RESERVED = 4096
+
+
+def _write_pending(root, services: Mapping[str, Any]) -> Path:
+    path = Path(root) / PENDING_FILE
+    # Apart: Composer 1.13 would wait for a new container, which such a proxy never gets.
+    restart = {name: entry for name, entry in services.items() if entry.get("started")}
+    recreate = {name: entry for name, entry in services.items() if name not in restart}
+    text = json.dumps({"schema_version": 1, "services": recreate, **({"restart": restart} if restart else {})}, sort_keys=True)
+    safe_files.make_stack_dirs(path.parent, root)
+    safe_files.rewrite_stack_file(path, text.ljust(_RESERVED - 1) + "\n", root=root, newline="\n")
+    return path
+
+
+def reserve_pending(root) -> None:
+    """Make sure the record has its place on the disk before a repair writes anything."""
+    _write_pending(root, read_pending(root))
+
+
+def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] = None,
+                   started: Optional[Mapping[str, str]] = None, outdated: bool = False) -> Path:
     """Record ``{service: container id}`` as still running a definition the files no longer hold.
+
+    ``started`` holds the start time of a proxy whose definition stands and whose own
+    file changed: a restart loads that, and ``./start.sh`` alone does not. ``outdated`` says that its
+    container would not start on the file, so the way there is ``./start.sh`` all the same.
 
     Entries for other services are kept; ``still_pending`` drops the ones whose
     container has since been replaced.
     """
-    path = Path(root) / PENDING_FILE
     since = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     services = read_pending(root)
     for name, container in containers.items():
         if container:
-            services[str(name)] = {"container": str(container), "since": since}
-    safe_files.make_stack_dirs(path.parent, root)
-    safe_files.rewrite_stack_file(path, json.dumps({"schema_version": 1, "services": services}, sort_keys=True) + "\n",
-                                  root=root, newline="\n")
-    return path
+            moment = (started or {}).get(name)
+            known = services.get(str(name)) or {}
+            if moment and known.get("container") == str(container) and not known.get("started"):
+                continue  # it already waits for a new container, which reads the file too
+            exposed = known.get("container") == str(container) and known.get("exposed")
+            services[str(name)] = {"container": str(container), "since": since, **({"started": moment} if moment else {}),
+                                   **({"outdated": True} if moment and outdated else {}),
+                                   **({"exposed": True} if exposed else {})}
+    return _write_pending(root, services)
 
 
-def still_pending(recorded: Mapping[str, Mapping[str, str]], current: Mapping[str, Set[str]]) -> List[str]:
-    """Services whose recorded container still runs (a restart keeps it; a recreate replaces it)."""
+def mark_exposed(root, names: Iterable[str]) -> None:
+    """These recorded proxies run without a stored-files repair that the files already hold."""
+    services: Dict[str, Any] = read_pending(root)
+    for name in set(names) & set(services):
+        services[name]["exposed"] = True
+    _write_pending(root, services)
+
+
+def still_pending(recorded: Mapping[str, Mapping[str, str]], current: Mapping[str, Set[str]],
+                  started: Optional[Mapping[str, str]] = None) -> List[str]:
+    """Services whose recorded container still runs (a restart keeps it; a recreate replaces it).
+
+    ``started`` maps a container to its start time: one that only had a file to load is done once it restarted.
+    """
     return sorted(
         name for name, entry in recorded.items()
         if entry.get("container") and entry["container"] in (current.get(name) or set())
+        and not (entry.get("started") and (started or {}).get(entry["container"], entry["started"]) != entry["started"])
     )

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from composer import edge, front_proxy, stack_files
 from composer.checkup import FAIL, OK, WARN
@@ -156,15 +156,15 @@ class StackTests(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
 
-    def migrate(self, environment, refuse=""):
+    def migrate(self, environment, refuse="", **options):
         def runner(args, **_kwargs):
             failed = bool(refuse) and refuse in args
             return SimpleNamespace(returncode=int(failed), stdout='{"services": {"caddy": {}}}', stderr="port is already allocated")
 
-        with patch("composer.edge.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.edge._active_proxy_mounts", return_value=[]), \
-                patch("composer.edge._running_services", return_value={"caddy"}):
-            return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner)
+        with patch("composer.edge.repair.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.edge.repair._active_proxy_mounts", return_value=[]), \
+                patch("composer.edge.repair._running_services", return_value={"caddy"}):
+            return edge.migrate(str(self.root), ["compose.yml"], environment, command_runner=runner, **options)
 
     def finding(self, environment, ports=()):
         launcher = DockerComposeLauncher()
@@ -195,6 +195,12 @@ class StackTests(unittest.TestCase):
         self.assertEqual((https["level"], proxy["level"]), (OK, OK))
         self.assertIn("no client address from another proxy", proxy["message"])
         self.assertEqual(self.migrate(ON)["applied"], False)
+
+    def test_the_folder_for_site_files_gets_the_project_folder_s_owner(self):
+        with patch("composer.safe_files.host_files.owner_for", return_value=(1234, 1234)), \
+                patch("composer.safe_files.host_files.keep_owner") as keep_owner:
+            self.migrate(ON)
+        self.assertIn(call(self.root / ".proxy" / "sites", (1234, 1234)), keep_owner.call_args_list)
 
     def test_every_published_port_must_be_on_the_address(self):
         asked = {"CADDY_BIND": "127.0.0.1"}
@@ -229,6 +235,10 @@ class StackTests(unittest.TestCase):
     def test_a_taken_port_says_so(self):
         with self.assertRaisesRegex(edge.EdgeError, "already allocated"):
             self.migrate(ON, refuse="up")
+
+    def test_check_fix_has_the_files_written_and_no_container_touched(self):
+        outcome = self.migrate(ON, refuse="up", recreate=False)
+        self.assertEqual((outcome["files"], outcome["recreated"]), ([".proxy/Caddyfile", "compose.yml"], []))
 
     def test_the_app_s_address_must_be_https_too(self):
         self.migrate(ON)

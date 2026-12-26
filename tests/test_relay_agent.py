@@ -90,10 +90,10 @@ class AgentRelayTests(unittest.TestCase):
             def offline_responder(*a, **kw):
                 return responder(*a, perform_call=perform, **kw)
             with patch.dict(os.environ, {"COMPOSER_RELAY_DIR": str(declared)}), \
-                    patch.object(dlux_release_source, "resolve_candidate", return_value=candidate), \
-                    patch.object(dlux_release_source, "download_wheel",
+                    patch.object(dlux_release_source.fetching, "resolve_candidate", return_value=candidate), \
+                    patch.object(dlux_release_source.fetching, "download_wheel",
                                  side_effect=lambda candidate, destination, **_k: Path(destination)), \
-                    patch.object(dlux_release_source, "verify_attestation", side_effect=slow_attestation), \
+                    patch.object(dlux_release_source.fetching, "verify_attestation", side_effect=slow_attestation), \
                     patch.object(relay, "RelayResponder", offline_responder):
                 agent = ComposerAgent(args)
                 runner = threading.Thread(target=agent.run, daemon=True)

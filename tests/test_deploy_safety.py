@@ -242,10 +242,25 @@ class FailureHintTests(unittest.TestCase):
             "redis.exceptions.ConnectionError: Error 111 connecting to redis:6379. Connection refused.": "cannot reach Redis",
             'psycopg.errors.UndefinedTable: relation "dlux_task" does not exist': "schema does not match",
             "PermissionError: [Errno 13] Permission denied: '/app/media/x'": "app-permissions",
+            "django.core.exceptions.ImproperlyConfigured: The SECRET_KEY setting must not be empty.": "settings are incomplete",
+            "KeyError: 'SECRET_KEY'": "settings are incomplete",
+            "KeyError: 'DJANGO_SECRET_KEY'": "settings are incomplete",
+            "django.core.exceptions.ImproperlyConfigured: original='x' must name a FileField.": "ImproperlyConfigured line",
         }
         for log, expected in cases.items():
             with self.subTest(log=log):
                 self.assertIn(expected, likely_cause("svc", log))
+
+    def test_a_refused_system_check_is_the_cause_whatever_words_it_uses(self):
+        # DjangoLux 1.21: a check that named DLUX_TOTP_SECRET_KEY sent people to the secrets file.
+        from composer.failure_hints import likely_cause
+
+        said = "2 stored secret(s) are locked with DLUX_TOTP_SECRET_KEY, which DjangoLux no longer reads."
+        log = ("worker-1  | SystemCheckError: System check identified some issues:\nworker-1  | \nworker-1  | ERRORS:\n"
+               f"worker-1  | ?: (dlux.E501) {said}\nworker-1  | \tHINT: Permission denied is not meant here.\n")
+        self.assertEqual(likely_cause("worker", log), f"Likely cause: Django's system check refused it: dlux.E501: {said}")
+        self.assertIn("cannot reach the database", likely_cause("worker", log + "django.db.utils.OperationalError: gone\n"))
+        self.assertEqual(likely_cause("worker", f"note: {said}"), "")
 
     def test_exit_137_is_named_and_unknown_logs_say_nothing(self):
         from composer.failure_hints import likely_cause
@@ -302,7 +317,7 @@ class EdgeProxyTests(unittest.TestCase):
         self.assertIn("port is already allocated", detail)
 
 
-def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
+def _deploy(launcher, health=(True, ""), launch=(True, "", ""), app_data=(True, "")):
     """Drive ``DockerComposeLauncher.run`` for a plain deploy with Docker stubbed."""
     launcher.extract_config = lambda: None
     launcher.services = list(launcher.services or ["web", "worker", "caddy"])
@@ -317,17 +332,93 @@ def _deploy(launcher, health=(True, ""), launch=(True, "", "")):
     launcher.render = lambda *args, **kwargs: None
     launcher.statuses = []
     launcher.write_status = lambda status, error=None: launcher.statuses.append((status, error))
-    launcher.prepare_app_data = lambda services=None: (True, "")
+    launcher.prepared = []
+    launcher.prepare_app_data = lambda services=None: (launcher.prepared.append(services) or app_data)
     launcher.launched = []
     launcher.launch_containers = lambda: (launcher.launched.append(True) or launch)
     launcher.monitor_health = lambda: health
     launcher.run_post_start_hooks = lambda: (True, "")
-    with patch("sys.argv", ["composer"]), patch("composer.launcher.install_hangup_guard"):
+    with patch("sys.argv", ["composer"]), patch("composer.launcher.routing.install_hangup_guard"):
         try:
             launcher.run()
         except SystemExit as exc:
             return exc.code
     return 0
+
+
+class ScopedStartTests(unittest.TestCase):
+    def test_a_scoped_start_prepares_the_data_of_the_services_it_starts(self):
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {"services": {"caddy": {"depends_on": {"web": {}}}, "web": {}, "worker": {}}}
+        launcher.run_docker_compose = lambda *args, **kwargs: (False, "", "")
+        launcher.up_service = ["caddy"]
+        self.assertEqual(_deploy(launcher), 0)
+        self.assertEqual(launcher.prepared, [["caddy", "web"]])
+
+
+class StartedDatabaseTests(unittest.TestCase):
+    """Only a database that was certainly down before the guard read it may be stopped again."""
+
+    def _read(self, ps):
+        launcher = DockerComposeLauncher()
+        launcher.guard_started_db = ""
+        launcher.compose_config_json = lambda: {"services": {"db": {"volumes": [
+            {"type": "volume", "source": "data", "target": "/var/lib/postgresql/data"}]}}}
+        launcher.run_docker_compose = lambda args, **kwargs: ps if args[0] == "ps" else (True, "app 0001_initial\n", "")
+        self.assertEqual(launcher.applied_migrations({"volume": "data"})[0], {("app", "0001_initial")})
+        return launcher.guard_started_db
+
+    def test_the_cases(self):
+        self.assertEqual(self._read((True, "", "")), "db")
+        self.assertEqual(self._read((True, '{"Service": "db", "State": "exited"}\n', "")), "db")
+        self.assertEqual(self._read((True, '{"Service": "db", "State": "running"}\n', "")), "")
+        self.assertEqual(self._read((False, "", "Command timed out after 10 seconds")), "", "it may serve people")
+
+
+class RefusedStartTests(unittest.TestCase):
+    """A start refused after the downgrade guard leaves the stack as it found it."""
+
+    def _refused(self, app_data=(True, ""), pre_check=(True, "")):
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {}
+        calls = []
+        launcher.run_docker_compose = lambda args, **kwargs: (calls.append(args) or (True, "", ""))
+        launcher.run_pre_check = lambda: pre_check
+
+        def guard():
+            launcher.guard_started_db = "db"
+            return True, ""
+
+        launcher.downgrade_guard = guard
+        code = _deploy(launcher, app_data=app_data)
+        self.assertEqual(launcher.launched, [])
+        return code, [args for args in calls if args[0] == "stop"]
+
+    def test_the_database_the_guard_started_is_stopped_again(self):
+        self.assertEqual(self._refused(pre_check=(False, "Not started")), (2, [["stop", "db"]]))
+        self.assertEqual(self._refused(app_data=(False, "Could not prepare")), (1, [["stop", "db"]]))
+
+
+class ExitStatusTests(unittest.TestCase):
+    """The table in docs/deploying.md names each refusal beside the code it really exits with."""
+
+    def test_each_refusal_stands_in_the_row_of_its_code(self):
+        page = Path(__file__).resolve().parents[1] / "docs" / "deploying.md"
+        table = page.read_text(encoding="utf-8").split("### Exit status", 1)[1].split("\n## ", 1)[0]
+        rows = dict(re.findall(r"^\| `(\d+)` \| (.*) \|$", table, re.MULTILINE))
+        for link, step in (("#downgrade-guard", "downgrade_guard"), ("#version-gate", "preflight_version_gate"),
+                           ("#the-check-before-a-start", "run_pre_check"),
+                           ("#image-updates", "hold_unpinned_resident_pair")):
+            with self.subTest(step):
+                launcher = DockerComposeLauncher()
+                launcher.compose_config_json = lambda: {}
+                launcher.run_docker_compose = lambda *args, **kwargs: (True, "", "")
+                launcher.update_images = True
+                launcher.pull_images = lambda: (True, "", "")
+                refused = None if step == "hold_unpinned_resident_pair" else (False, "Refused")
+                setattr(launcher, step, lambda: refused)
+                code = _deploy(launcher)
+                self.assertEqual([number for number, meaning in rows.items() if f"{link})" in meaning], [str(code)])
 
 
 class FailedDeployKeepsProxyTests(unittest.TestCase):

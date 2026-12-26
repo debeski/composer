@@ -5,19 +5,24 @@ had happened: the updater kept only the (always empty) error text of a streamed
 Compose command, and in the two-container topology its result was written nowhere.
 """
 import ast
+import io
 import json
 import os
+import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from composer import dlux_package_cli, executor_ops, failure_hints, package_report
-from composer.dlux_package_update import PackageUpdateResult, apply_package_update, rollback_package_update
+from composer.dlux_package_update import PackageUpdateResult, apply_package_update, quarantine_message, rollback_package_update
 from composer.dlux_runtime import DluxRuntime
 from composer.launcher import DockerComposeLauncher
+from composer.public_text import public_text
 from composer.watcher import WatchRuntime
+from tests.test_deploy_safety import _deploy
 from tests.test_dlux_package_update import _FakeSource, _Ops
 
 # What Docker Compose 5.8 printed for a pre_start step that Django's system check stopped.
@@ -107,11 +112,11 @@ class ReasonTests(unittest.TestCase):
             ('psycopg.errors.UniqueViolation: could not create unique index "a_key"\nDETAIL:  Key (email)=(someone@example.com) is duplicated.',
              "psycopg.errors.UniqueViolation: could not create unique index […]\nDETAIL: […]"),
             ("db-1  | DETAIL:  Failing row contains (1, Test Person).", "db-1  | DETAIL: […]"),
+            ("LINE 1: SELECT 'Test Person'", "LINE 1: […]"),
             ('MIGRATE FAILED: invalid input syntax for type integer: "Test Person"',
              "MIGRATE FAILED: invalid input syntax for type integer: […]"),
             ('CommandError: insert or update violates foreign key constraint "shop_fk"',
              "CommandError: insert or update violates foreign key constraint […]"),
-            ("LINE 1: SELECT 'Test Person'", "LINE 1: […]"),
             ("QUERY:  SELECT 1 FROM shop", "QUERY: […]"),
             ('HINT:  Perhaps you meant "shop.owner".', "HINT: […]"),
             ("\tHINT: Set it to [SELF, NONCE].", "\tHINT: Set it to [SELF, NONCE]."),
@@ -122,7 +127,34 @@ class ReasonTests(unittest.TestCase):
             ("web: OSError: no route to 10.1.2.3:5432", "web: OSError: no route to [address]:5432"),
             (W201, W201),
         ):
-            self.assertEqual(failure_hints.public_text(line), public)
+            self.assertEqual(public_text(line), public)
+
+    def test_a_value_with_line_breaks_is_left_out_whole(self):
+        for said, public in (
+            ("UniqueViolation: x\nDETAIL:  Key (note)=(first\nsecond) line\nthird) already exists.\nnext",
+             "UniqueViolation: x\nDETAIL: […]\n[…]\n[…]\nnext"),
+            ('DataError: invalid input: "first\nsecond"\nnext', "DataError: invalid input: […]\n[…]\nnext"),
+            ('DataError: invalid input: "cut off…\nnext', "DataError: invalid input: […]\nnext"),
+            ("DETAIL:  Key (a)=(b) is duplicated.\nnext", "DETAIL: […]\nnext"),
+        ):
+            self.assertEqual(public_text(said), public)
+        lines = public_text('DataError: "open\n' + "x\n" * 80).splitlines()
+        self.assertEqual((lines.count("[…]"), lines[-1]), (50, "x"), "one that never ends does not empty the log")
+
+    def test_an_address_of_the_newer_kind_is_masked_and_a_time_is_not(self):
+        for said, public in (
+            ("connect to [fd00:ab::12]:5432 failed", "connect to [[address]]:5432 failed"),
+            ("no route to fe80::1%eth0", "no route to [address]%eth0"), ("at ::1.", "at [address]."),
+            ("2001:db8:0:1:2:3:4:5 refused", "[address] refused"), ("::ffff:10.0.0.7 refused", "::ffff:[address] refused"),
+            ("at 12:34:56 on a:b:c", "at 12:34:56 on a:b:c"), ("std::string and x :: y", "std::string and x :: y"),
+        ):
+            self.assertEqual(public_text(said), public)
+
+    def test_a_long_run_of_colons_does_not_hold_a_deploy_up(self):
+        started = time.process_time()
+        for said in (":" * 20000 + "x", "ab:" * 8000 + "xyz", ":" * 20000):
+            self.assertEqual(public_text(said), said)
+        self.assertLess(time.process_time() - started, 2)
 
     def test_the_card_gets_the_first_line(self):
         self.assertEqual(
@@ -235,6 +267,23 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["warnings"],
                              ["Not recorded: psycopg.OperationalError: no user […] at [address]"])
 
+    def test_an_image_from_a_registry_without_a_name_shows_no_address(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.status_file = f"{tmp}/status.json"
+            self.launcher.gate_images = ["10.1.2.3:5000/shop:1", "debeski/shop:latest"]
+            self.launcher.write_status("ready")
+            self.assertEqual(json.loads(Path(tmp, "status.json").read_text())["target_images"],
+                             ["[address]:5000/shop:1", "debeski/shop:latest"])
+
+    def test_a_streamed_value_with_line_breaks_ends_with_its_phase(self):
+        with TemporaryDirectory() as tmp:
+            self.launcher.log_file = f"{tmp}/log.txt"
+            with patch("sys.stdout"):
+                for line in ("DETAIL:  Key (a)=(first", "Test Person", "third"):
+                    self.launcher.emit_status("Post-start", line)
+            self.launcher.write_status("failed")
+            self.assertEqual(Path(tmp, "log.txt").read_text(), "[Post-start] DETAIL: […]\n[…]\n[…]\n— failed —\n")
+
     def test_a_streamed_line_is_masked_in_the_console_log(self):
         with TemporaryDirectory() as tmp:
             self.launcher.log_file = f"{tmp}/log.txt"
@@ -248,6 +297,35 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual((text.count("connection to server"), text.count("DETAIL")), (2, 1))
             for value in ("172.18.0.3", "shop", "someone"):
                 self.assertNotIn(value, text)
+
+    def test_a_failed_start_and_restart_begin_with_the_reason(self):
+        self.launcher.compose_config_json = lambda: {}
+        self.assertNotEqual(_deploy(self.launcher, launch=(False, CHECK_REFUSED, "")), 0)
+        self.assertEqual(self.launcher.statuses[-1][1].splitlines()[0], W201)
+        launcher = DockerComposeLauncher()
+        launcher.compose_config_json = lambda: {}
+        launcher.get_compose_ps_entries = lambda include_all=False: (True, [], "")
+        launcher.restart_containers = lambda: (False, CHECK_REFUSED, "")
+        launcher.restart_mode = True
+        self.assertNotEqual(_deploy(launcher), 0)
+        self.assertEqual((launcher.launched, launcher.statuses[-1][1].splitlines()[0]), ([], W201))
+
+    def test_a_failed_post_start_task_begins_with_the_reason(self):
+        self.launcher.parse_post_start_commands = lambda: ([("web", "seed")], False)
+        self.launcher.service_state = {"web": "healthy"}
+        self.launcher.run_docker_compose_streaming = lambda args, progress_callback=None: (
+            False, "Traceback (most recent call last):\nValueError: the seed file is missing\n", "")
+        with patch("sys.stdout"):
+            _ok, detail = self.launcher.run_post_start_hooks()
+        self.assertEqual(failure_hints.failure_reason(detail), "web: post_start command failed: ValueError: the seed file is missing")
+
+    def test_a_health_timeout_names_the_reason(self):
+        self.launcher.services, self.launcher.service_state = ["web"], {"web": "failed"}
+        self.launcher.get_compose_ps_entries = lambda include_all=False: (True, [{"Service": "web", "State": "exited", "ExitCode": 137}], "")
+        with patch("composer.health_monitor.HEALTH_TIMEOUT", 0):
+            ok, detail = self.launcher.monitor_health()
+        self.assertFalse(ok)
+        self.assertRegex(detail.splitlines()[0], r"^Containers failed to become healthy: web \(failed\)\. web: .*exit 137")
 
     def test_any_other_failure_keeps_the_summary(self):
         detail = self.launcher.start_failure("Container x Starting\nError response from daemon: port is already allocated", "")
@@ -375,6 +453,35 @@ class UpdateTests(_Volume):
         self.assertIn("Staging DjangoLux 1.8.0", last["log"])
         self.assertNotIn("done", last["log"])
 
+    def test_a_wait_for_pypi_is_told_while_it_lasts(self):
+        """`dlux update` against a PyPI that does not answer: 40 seconds without a word before."""
+        from composer import dlux_release_source as source
+
+        self.ask()
+        told = []
+
+        def slept(seconds):
+            told.append((seconds, self.read(self.status), stdout.getvalue().splitlines()[-1]))
+
+        def obtain(*args, **kwargs):
+            return real(*args, opener=unanswered, sleep=slept, **kwargs)
+
+        def unanswered(*_args, **_kwargs):
+            raise TimeoutError("timed out")
+
+        real, stdout = source.obtain, io.StringIO()
+        for argv, status in ((["--status-file", str(self.status)], "checking"), (["--dry-run"], None)):
+            args = dlux_package_cli.parse_dlux_update_args(["--runtime-root", str(self.runtime.root), *argv])
+            told.clear()
+            with patch.object(source, "obtain", obtain), redirect_stdout(stdout), patch("sys.stderr"):
+                self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 1)
+            self.assertEqual([seconds for seconds, *_rest in told], list(source.RETRY_DELAYS))
+            for seconds, document, printed in told:
+                line = f"Could not read the DjangoLux release index (TimeoutError: timed out). Trying again in {seconds} seconds"
+                self.assertEqual(printed, f"⟳ {line}")
+                if status:
+                    self.assertEqual((document["status"], document["log"][-1]), (status, line))
+
     def test_going_back_is_a_step_of_its_own(self):
         report = package_report.PackageReport(str(self.status))
         _result, seen = self.update(_Ops(healths=[(False, "web unhealthy"), (True, "")]), report)
@@ -394,12 +501,38 @@ class UpdateTests(_Volume):
         self.assertEqual(result.message, f"Rollback did not become healthy: {W201}")
         self.assertEqual(result.detail, W201)
 
-    def test_a_quarantined_release_keeps_the_databases_line_apart(self):
-        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
-        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
-        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.status)), target_version="1.8.0")
-        self.assertIn("is quarantined", result.message)
-        self.assertNotIn('"shop"', self.status.read_text().replace('\\"', '"'))
+    def test_dlux_rollback_reports_while_it_works(self):
+        for version in ("1.7.0", "1.8.0"):
+            (self.runtime.release_path(version) / "dlux").mkdir(parents=True)
+            (self.runtime.release_path(version) / "dlux" / "release-manifest.json").write_text(
+                json.dumps({"schema_version": 1, "version": version, "inline_safe": True}))
+        self.runtime.activate("1.8.0")
+        args = dlux_package_cli.parse_dlux_update_args(
+            ["--runtime-root", str(self.runtime.root), "--backup", "skip", "--status-file", str(self.status)], action="rollback")
+        seen = []
+        restart = lambda: seen.append(self.read(self.status)) or (True, "")
+        command = dlux_package_cli.update_command
+        with patch.object(command, "_build_operations", return_value=(restart, lambda: (True, ""))), \
+                patch.object(command, "_restart_problem", return_value=None), \
+                patch.object(command.image_version, "_baked_version_probe", return_value=lambda: "1.6.0"), patch("sys.stdout"):
+            self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 0)
+        self.assertEqual((seen[0]["status"], seen[0]["mode"]), ("restarting", "rollback"))
+        self.assertIn("Activating DjangoLux 1.7.0", seen[0]["log"])
+
+    def test_a_report_that_cannot_be_written_stops_nothing(self):
+        (self.root / "a-file").touch()
+        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.root / "a-file" / "status.json")))
+        self.assertTrue(result.ok, result.message)
+
+    def test_an_unusable_pointer_stays_when_the_restart_cannot_work(self):
+        self.runtime.active_file.write_text("not json")
+        restarts = []
+        result = rollback_package_update(
+            self.runtime, restart=lambda: restarts.append(1) or (True, ""), health_check=lambda: (True, ""),
+            restart_problem=lambda: "worker cannot be recreated.")
+        self.assertEqual((result.ok, result.critical, restarts), (False, False, []))
+        self.assertIn("Nothing was changed: worker cannot be recreated.", result.message)
+        self.assertEqual(self.runtime.active_file.read_text(), "not json")
 
     def test_nothing_is_written_without_a_status_file(self):
         self.update(_Ops(), package_report.PackageReport(None))
@@ -425,8 +558,8 @@ class UpdateTests(_Volume):
             on_step("activating", "Activating DjangoLux 1.8.0")
             raise RuntimeError("something odd")
 
-        with patch.object(dlux_package_cli, "_build_operations", return_value=(None, None)), \
-                patch.object(dlux_package_cli, "apply_package_update", apply), patch("sys.stderr"), patch("sys.stdout"):
+        with patch.object(dlux_package_cli.update_command, "_build_operations", return_value=(None, None)), \
+                patch.object(dlux_package_cli.update_command, "apply_package_update", apply), patch("sys.stderr"), patch("sys.stdout"):
             self.assertEqual(dlux_package_cli.run_dlux_update(args, []), 3)
         self.assertEqual(self.read(self.status)["error"],
                          "Composer stopped at the step “Activating DjangoLux 1.8.0”: RuntimeError: something odd")
@@ -461,6 +594,14 @@ class UpdateTests(_Volume):
             self.assertIn(said[:20], self.read(self.status)["error"])
             self.assertNotIn("shop", self.status.read_text())
 
+    def test_the_reason_of_a_quarantine_is_masked_in_a_report(self):
+        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
+        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
+        said = quarantine_message(self.runtime, "1.8.0", refused=True)
+        package_report.PackageReport(str(self.status)).finish(PackageUpdateResult(ok=False, message=said))
+        self.assertIn("is quarantined", self.status.read_text())
+        self.assertNotIn("shop", self.status.read_text())
+
     def test_an_answered_request_is_not_this_update(self):
         self.ask("run-1", answered="run-1")
         self.assertEqual(package_report.pending_request_token(self.state), "")
@@ -473,6 +614,13 @@ class UpdateTests(_Volume):
         self.assertNotIn("hunter2", self.status.read_text())
         self.assertNotIn("abc123secret", self.result.read_text())
 
+    def test_a_quarantined_release_keeps_the_databases_line_apart(self):
+        (self.runtime.release_path("1.8.0") / "dlux").mkdir(parents=True)
+        self.runtime.quarantine("1.8.0", reason='db did not start: FATAL:  no role for user "shop"')
+        result, _seen = self.update(_Ops(), package_report.PackageReport(str(self.status)), target_version="1.8.0")
+        self.assertIn("is quarantined", result.message)
+        self.assertNotIn('"shop"', self.status.read_text().replace('\\"', '"'))
+
 
 class TwoContainersTests(_Volume):
     """The agent stages and answers, the executor swaps and restarts."""
@@ -484,13 +632,32 @@ class TwoContainersTests(_Volume):
                 self.result.write_text(json.dumps({"operation_id": env["COMPOSER_OPERATION_ID"], **outcome}))
             return code, said
 
-        with patch.dict(os.environ, {"COMPOSER_STATUS_FILE": str(self.status)}), patch.object(executor_ops, "_run", run):
-            return executor_ops._run_dlux_package_apply(
+        with patch.dict(os.environ, {"COMPOSER_STATUS_FILE": str(self.status)}), patch.object(executor_ops.child_process, "_run", run):
+            return executor_ops.updates._run_dlux_package_apply(
                 "op-1", {"version": "1.8.0", "filename": "a.whl", "sha256": "0" * 64})
 
     def test_the_executor_writes_the_status_and_answers_with_the_reason(self):
         self.assertEqual(self.swap(1, {"message": W201}), (1, W201))
         self.assertEqual(self.argv[-2:], ["--status-file", str(self.status)])
+
+    def test_a_rollback_reports_to_the_same_file(self):
+        with patch.dict(os.environ, {"COMPOSER_STATUS_FILE": str(self.status)}), \
+                patch.object(executor_ops.child_process, "_run", return_value=(0, "")) as run:
+            executor_ops.updates._run_dlux_package_rollback("op-1")
+        self.assertEqual(run.call_args.args[0][-3:], ["rollback", "--status-file", str(self.status)])
+
+    def test_a_service_that_does_not_come_back_says_why(self):
+        env = {"COMPOSER_AGENT_RESTART_SERVICES": "mailer"}
+        row = {"name": "mailer", "can_start": True, "can_stop": True}
+        control = executor_ops.service_control
+        for act in (lambda: control._run_recreate("op-1", "mailer"),
+                    lambda: control._run_service_lifecycle("op-1", "mailer", "start")):
+            with patch.dict(os.environ, env), patch("composer.ops._service_table", return_value=[row]), patch.multiple(
+                    DockerComposeLauncher, resolve_active_compose_files=lambda self: None, resolve_secrets=lambda self: (True, ""),
+                    compose_config_json=lambda self: {"services": {"worker": {}}},
+                    run_docker_compose=lambda self, *a, **k: (False, "", CHECK_REFUSED),
+                    collect_service_diagnostics=lambda self, **kwargs: ""):
+                self.assertEqual(act(), (1, W201))
 
     def test_an_error_the_agent_met_is_masked_for_anyone(self):
         log = self.state / "deploy-log.txt"
@@ -579,11 +746,19 @@ class TwoContainersTests(_Volume):
         agent = SimpleNamespace(args=SimpleNamespace(status_file=str(self.status)),
                                 watch=SimpleNamespace(runtime_root=str(self.runtime.root)))
         told = []
-        with patch("composer.dlux_package_stage.stage_release",
-                   side_effect=lambda *a: told.append(self.read(self.status)) or {"version": "1.8.0"}), \
+
+        def stage(_root, _version, *, say):
+            told.append(self.read(self.status))
+            say("PyPI does not answer. Trying again in 10 seconds")
+            told.append(self.read(self.status))
+            return {"version": "1.8.0"}
+
+        with patch("composer.dlux_package_stage.stage_release", side_effect=stage), patch("sys.stdout"), \
                 patch("composer.executor_client.run_operation", return_value=(0, "")):
             self.assertEqual(ComposerAgent._staged_package_update(agent, "apply", "1.8.0", "run-1", ""), (0, ""))
-        self.assertEqual((told[0]["status"], told[0]["request_token"]), ("downloading", "run-1"))
+        for document in told:
+            self.assertEqual((document["status"], document["request_token"]), ("downloading", "run-1"))
+        self.assertEqual([document["log"][1:] for document in told], [[], ["PyPI does not answer. Trying again in 10 seconds"]])
 
 
 if __name__ == "__main__":

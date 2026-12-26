@@ -35,7 +35,7 @@ def _statement(version="1.11.0", digest=DIGEST_A, **override):
         "version": version,
         "tag": f"v{version}",
         "digest": digest,
-        "prerelease": image_pin.versions.is_prerelease(version),
+        "prerelease": image_pin.pin_lock.versions.is_prerelease(version),
     }
     document.update(override)
     return json.dumps(document).encode()
@@ -114,7 +114,7 @@ class VerifiedPinTests(unittest.TestCase):
     def test_the_bundle_is_checked_against_the_release_workflow_on_that_exact_tag(self):
         calls = []
         fetch = _Fetch(_statement())
-        pin = image_pin.verified_pin(
+        pin = image_pin.signed_statement.verified_pin(
             "1.11.0", fetch=fetch, available=lambda: True,
             runner=lambda argv, **kw: calls.append(argv) or _Proc(0),
         )
@@ -137,20 +137,20 @@ class VerifiedPinTests(unittest.TestCase):
             calls.append(argv)
             return _Proc(0 if "--offline" in argv else 1, "TUF fetch failed")
 
-        pin = image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True, runner=runner)
+        pin = image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True, runner=runner)
         self.assertEqual(pin.digest, DIGEST_A)
         self.assertEqual(len(calls), 2)
 
     def test_a_signature_that_fails_is_invalid_not_unavailable(self):
         with self.assertRaises(image_pin.PinError) as caught:
-            image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True,
+            image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: True,
                                    runner=lambda argv, **kw: _Proc(1, "certificate identity mismatch"))
         self.assertFalse(caught.exception.unavailable)
         self.assertIn("certificate identity mismatch", str(caught.exception))
 
     def test_missing_sigstore_is_unavailable(self):
         with self.assertRaises(image_pin.PinError) as caught:
-            image_pin.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: False,
+            image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(_statement()), available=lambda: False,
                                    runner=lambda argv, **kw: _Proc(0))
         self.assertTrue(caught.exception.unavailable)
 
@@ -166,7 +166,7 @@ class VerifiedPinTests(unittest.TestCase):
             json.dumps({"schema": 2}).encode(),
         ):
             with self.assertRaises(image_pin.PinError, msg=statement):
-                image_pin.verified_pin("1.11.0", fetch=_Fetch(statement), available=lambda: True,
+                image_pin.signed_statement.verified_pin("1.11.0", fetch=_Fetch(statement), available=lambda: True,
                                        runner=lambda argv, **kw: _Proc(0))
 
 
@@ -290,7 +290,7 @@ class PinBlockTests(unittest.TestCase):
         self.project = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
         (self.project / "compose.yml").write_text(BLOCK, encoding="utf-8")
-        which = patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
@@ -398,7 +398,7 @@ class CheckupPinTests(unittest.TestCase):
         return self.launcher._check_composer_channel()
 
     def _pin_block(self, pin):
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
             agent_installer.pin_composer_image(str(self.project), pin=pin, apply=True, command_runner=_compose_ok)
 
     def test_a_pair_still_running_the_old_image_warns(self):
@@ -412,6 +412,27 @@ class CheckupPinTests(unittest.TestCase):
         self.assertIn("./start.sh", result["fix"])
         self.running = {"composer-agent": pin.ref, "composer-executor": pin.ref}
         self.assertEqual(self._finding()["level"], "ok")
+
+    def test_with_a_self_image_the_advice_names_what_holds_the_pair(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        advice = {}
+        for held in ("", "debeski/composer:dev"):
+            with patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": held}):
+                result = self._finding()
+            self.assertEqual(result["level"], "warn", result)
+            self.assertIn("the generated block names", result["message"])
+            advice[held] = result["fix"]
+        self.assertTrue(advice[""].startswith("Run './start.sh check --fix'"), advice)
+        self.assertIn("Unset COMPOSER_SELF_IMAGE", advice["debeski/composer:dev"])
+
+    def test_with_a_self_image_a_lock_from_before_pinning_keeps_the_way_out(self):
+        # Unsetting it would run the old release again, which cannot move the pin.
+        image_pin.write_lock(image_pin.Pin("1.10.4", DIGEST_A, verified=False), self.project)
+        with patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": "debeski/composer:beta"}):
+            result = self._finding()
+        self.assertEqual(result["level"], "warn", result)
+        self.assertIn("check --beta -y", result["fix"])
+        self.assertNotIn("Unset", result["fix"])
 
     def test_a_lock_from_before_pinning_warns_with_the_way_out(self):
         pin = image_pin.Pin("1.10.4", DIGEST_A, verified=False)
@@ -457,7 +478,7 @@ class CheckupPinTests(unittest.TestCase):
 
     def test_fix_pins_the_block_to_the_lock_and_the_finding_clears(self):
         image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
-        with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.pin_composer_image",
                    functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)):
             fixed = self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
@@ -468,8 +489,14 @@ class CheckupPinTests(unittest.TestCase):
     def test_a_lock_whose_tag_and_digest_disagree_is_not_adopted(self):
         # R2-025: v1.11.0b2@<b1 digest> was adopted, and both halves then ran 1.11.0b1.
         image_pin.write_lock(image_pin.Pin("1.11.0b2", DIGEST_A), self.project)
+        pin = agent_installer.pin_composer_image
+
+        def preview_only(*args, apply=True, **kwargs):
+            self.assertFalse(apply, "pinned")
+            return pin(*args, apply=False, **kwargs)
+
         with patch.object(self.launcher, "_pin_image_version", return_value="1.11.0b1"), \
-                patch("composer.agent_installer.pin_composer_image", side_effect=AssertionError("pinned")):
+                patch("composer.agent_installer.pin_composer_image", side_effect=preview_only):
             fixed = self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
             self.running = {"composer-agent": image_pin.read_lock(self.project).ref}
             finding = self._finding()
@@ -477,6 +504,16 @@ class CheckupPinTests(unittest.TestCase):
         self.assertIn("names Composer 1.11.0b2 in its tag while its digest is Composer 1.11.0b1", fixed[0]["message"])
         self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
         self.assertEqual(finding["level"], "fail", finding)
+
+    def test_a_wrong_lock_the_block_already_names_is_a_finding_and_no_failed_repair(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.pin_composer_image",
+                   functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)):
+            self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
+        with patch.object(self.launcher, "_pin_image_version", return_value="1.10.0"):
+            self.assertEqual(self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True)), [])
+            self.assertEqual(self._finding()["level"], "fail")
 
     def test_fix_without_a_lock_changes_nothing(self):
         self.assertEqual(self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True)), [])
@@ -494,7 +531,7 @@ class CheckupPinTests(unittest.TestCase):
     def test_a_channel_switch_pins_the_verified_release(self):
         resolution = image_pin.Resolution(pin=image_pin.Pin("1.11.0b2", DIGEST_A), current=None, changed=True)
         with patch("composer.image_pin.resolve", return_value=resolution) as resolve, \
-             patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.switch_composer_channel",
                    functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
             outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "beta")
@@ -508,8 +545,8 @@ class CheckupPinTests(unittest.TestCase):
 
     def test_a_switch_to_a_release_before_signing_refuses_with_the_way_out(self):
         # F2 + O6: stable advertised 1.10.4; the unverified escape pinned it and trapped the stack.
-        with patch("composer.image_pin.channel_version", return_value="1.10.4"), \
-             patch("composer.image_pin.verified_pin", side_effect=AssertionError("fetched")), \
+        with patch("composer.image_pin.resolution.channel_version", return_value="1.10.4"), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("fetched")), \
              patch("composer.registry.tag_digest", side_effect=AssertionError("pinned the registry digest")):
             outcome = self.launcher._switch_channel(
                 SimpleNamespace(file=None, yes=True, allow_unverified_composer=True), "stable")
@@ -519,6 +556,31 @@ class CheckupPinTests(unittest.TestCase):
         self.assertNotIn("--allow-unverified-composer to pin", outcome[0]["fix"])
         self.assertIsNone(image_pin.read_lock(self.project))
         self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
+
+    def test_a_channel_switch_replaces_a_lock_whose_tag_and_digest_disagree(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_B), self.project)
+        versions = {DIGEST_A: "1.11.0", DIGEST_B: "1.10.4"}
+        with patch.object(self.launcher, "_pin_image_version", side_effect=lambda ref: versions[ref.split("@")[1]]), \
+             patch("composer.image_pin.resolution.channel_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.verified_pin", return_value=image_pin.Pin("1.11.0", DIGEST_A)), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.switch_composer_channel",
+                   functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
+            outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "stable")
+        self.assertEqual(outcome[0]["level"], "ok", outcome)
+        self.assertEqual(image_pin.read_lock(self.project).digest, DIGEST_A)
+
+    def test_a_channel_switch_keeps_a_good_lock_on_the_release_the_channel_has(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        with patch.object(self.launcher, "_pin_image_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.channel_version", return_value="1.11.0"), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("fetched")), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.switch_composer_channel",
+                   functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)):
+            outcome = self.launcher._switch_channel(SimpleNamespace(file=None, yes=True), "stable")
+        self.assertEqual(outcome[0]["level"], "ok", outcome)
+        self.assertEqual(image_pin.read_lock(self.project).digest, DIGEST_A)
 
     def test_a_channel_switch_recreates_the_pair_on_the_new_pin(self):
         # O4: `check --beta` / `--stable` retagged the block and wrote the lock, and left the pair running.
@@ -535,7 +597,7 @@ class CheckupPinTests(unittest.TestCase):
         recreate = unittest.mock.Mock(return_value=(True, "", ""))
         resolution = image_pin.Resolution(pin=image_pin.Pin("1.11.0b2", DIGEST_A), current=None, changed=True)
         with patch("composer.image_pin.resolve", return_value=resolution), \
-             patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
              patch("composer.agent_installer.switch_composer_channel",
                    functools.partial(agent_installer.switch_composer_channel, command_runner=_compose_ok)), \
              patch.object(self.launcher, "compose_config_json", side_effect=model), \
@@ -582,7 +644,7 @@ class AgentUpdatePinTests(unittest.TestCase):
             captured["argv"] = argv
             return True, "id", ""
 
-        with patch.object(executor_ops, "_capture", side_effect=capture), \
+        with patch.object(executor_ops.updates, "_capture", side_effect=capture), \
              patch("composer.dlux_runtime_access.self_image", return_value="sha256:image"):
             executor_ops._run_agent_update("op-1", {"token": "t"})
         argv = captured["argv"]
@@ -608,7 +670,7 @@ class RestoreResidentPinTests(unittest.TestCase):
         os.chdir(self.project)
         self.addCleanup(os.chdir, cwd)
         for target, value in (
-            ("composer.agent_installer.shutil.which", "/usr/bin/docker"),
+            ("composer.agent_installer.guarded_apply.shutil.which", "/usr/bin/docker"),
             ("composer.agent_installer.pin_composer_image",
              functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)),
         ):
@@ -686,7 +748,7 @@ class BootstrapTests(unittest.TestCase):
                 return pin_reader(version)
             return image_pin.Pin(version, DIGEST_A)
 
-        resolution = image_pin.resolve("stable" if not image_pin.versions.is_prerelease(str(label))
+        resolution = image_pin.resolve("stable" if not image_pin.pin_lock.versions.is_prerelease(str(label))
                                        else "beta", current=current, running=running,
                                        label_reader=lambda ref: label, pin_reader=reader, **kwargs)
         return resolution, fetched
@@ -809,7 +871,7 @@ class AgentUpdateSmokeTests(unittest.TestCase):
             launcher.configure_agent_update(["-f", "agent-lifecycle-compose.yml"])
         with patch("composer.registry.remote_image_version", return_value="1.10.4"), \
              patch("composer.version.read_composer_version", return_value="1.11.0b1"), \
-             patch("composer.image_pin.verified_pin", side_effect=AssertionError("needs no statement")), \
+             patch("composer.image_pin.resolution.verified_pin", side_effect=AssertionError("needs no statement")), \
              patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": ""}), \
              patch("sys.stdout", new_callable=io.StringIO) as out:
             ok, moved, detail = launcher.pin_resident_pair()
@@ -892,7 +954,7 @@ class ResidentPairMovesOnlyThroughItsPinTests(unittest.TestCase):
             stack.enter_context(patch("sys.argv", ["composer", *argv]))
             stack.enter_context(patch.dict(os.environ, {"COMPOSER_SELF_IMAGE": "", "COMPOSER_EXCLUDE_SERVICES": "",
                                                         **(env or {})}))
-            stack.enter_context(patch("composer.launcher.install_hangup_guard"))
+            stack.enter_context(patch("composer.launcher.routing.install_hangup_guard"))
             stack.enter_context(patch("composer.image_pin.update_pin",
                                       return_value=(resolution, {"files": [], "lock_changed": False})))
             for name, value in steps.items():

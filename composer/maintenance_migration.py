@@ -24,6 +24,7 @@ from . import compose_edit, maintenance_page, safe_files
 from .safe_files import read_stack_text
 from .stack_schema import (
     STAMPED_FILES,
+    ensure_writable,
     preview_diff,
     read_stamp,
     restamp,
@@ -252,6 +253,15 @@ def preview(project_dir: str, compose_files: Sequence[str]) -> Dict[str, Any]:
     return {"files": files, "diff": preview_diff(project_root, updates), "note": " ".join(notes)}
 
 
+def retire_page(project_root: Path) -> None:
+    """Move the archived page away, once no proxy container mounts it any more (after ``migrate(recreate=False)``)."""
+    page = project_root / LEGACY_PAGE
+    if page.is_file():
+        destination = _archive_root(project_root) / "maintenance-page" / LEGACY_PAGE
+        safe_files.make_stack_dirs(destination.parent, project_root)
+        shutil.move(str(page), destination)
+
+
 def migrate(
     project_dir: str,
     compose_files: Sequence[str],
@@ -259,6 +269,7 @@ def migrate(
     environment: Mapping[str, str] | None = None,
     command_runner=subprocess.run,
     agent_service: str = "composer-agent",
+    recreate: bool = True,
 ) -> Dict[str, Any]:
     project_root = Path(project_dir).resolve()
     sources, updates = _plan(project_root, compose_files)
@@ -272,6 +283,7 @@ def migrate(
     }
     if not updates:
         return result
+    ensure_writable(project_root, updates)
     if not shutil.which("docker"):
         raise StackCleanupError("Docker is required to validate the migrated proxy configuration.")
 
@@ -290,8 +302,8 @@ def migrate(
     try:
         for path, text in proxy_updates.items():
             candidate = path.with_name(f".{path.name}.composer-maintenance.tmp")
-            candidate.write_text(text, encoding="utf-8", newline="\n")
             staged[path] = candidate
+            candidate.write_text(text, encoding="utf-8", newline="\n")
         _validate_proxy_candidates(command_runner, project_root, sources, environment, mounts, staged)
     finally:
         for candidate in staged.values():
@@ -310,26 +322,33 @@ def migrate(
             result["override"] = str(maintenance_page.OVERRIDE / "index.html")
         destination = archive / "maintenance-migration" / LEGACY_PAGE
         safe_files.make_stack_dirs(destination.parent, project_root)
-        shutil.move(str(page), destination)
+        if recreate:
+            shutil.move(str(page), destination)
+        else:
+            # The running proxy still mounts it: without the file it could not start again (retire_page).
+            safe_files.archive_stack_file(page, destination, root=project_root)
 
     try:
         publish_through_agent(project_root, sources, environment, command_runner, agent_service)
     except StackCleanupError as exc:
         raise StackCleanupError(f"{exc} Proxy files were migrated; originals are in {archive}.") from exc
 
+    if not recreate:
+        result["applied"] = True
+        return result
     running = _running_services(command_runner, project_root, sources, environment)
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     for service in ("caddy", "nginx"):
         if service not in running or service not in services:
             continue
-        recreate = _run(
+        outcome = _run(
             command_runner,
             _compose_args(project_root, sources, "up", "-d", "--no-deps", "--force-recreate", service),
             project_root,
             environment,
         )
-        if recreate.returncode != 0:
-            detail = str(recreate.stderr or recreate.stdout or "").strip()[:500]
+        if outcome.returncode != 0:
+            detail = str(outcome.stderr or outcome.stdout or "").strip()[:500]
             raise StackCleanupError(f"Could not recreate {service}; restore from {archive}: {detail}")
         result["recreated"].append(service)
     result["applied"] = True

@@ -19,7 +19,7 @@ class HiddenSecretsTests(unittest.TestCase):
         (self.root / "compose.yml").write_text(COMPOSE, encoding="utf-8")
 
     def diff(self):
-        with patch.object(installer, "_dlux_readiness_warning", return_value=("", False)):
+        with patch.object(installer.guarded_apply, "_dlux_readiness_warning", return_value=("", False)):
             return installer.enable_executor(str(self.root), include_diff=True)
 
     def test_the_agent_stops_seeing_the_folder_and_the_executor_keeps_it(self):
@@ -93,6 +93,32 @@ class HiddenSecretsTests(unittest.TestCase):
         self.assertEqual(found["level"], "warn")
         self.assertIn("can read .env.", found["message"])
         self.assertEqual(level(*hidden, {"type": "bind", "source": "/dev/null", "target": f"{self.root}/.env"})["level"], "ok")
+
+    def test_a_link_is_readable_only_when_what_it_leads_to_is(self):
+        project = {"type": "bind", "source": str(self.root), "target": str(self.root)}
+
+        def readable(*covers):
+            mounts = [{"type": "tmpfs", "target": f"{self.root}/{place}"} for place in covers]
+            model = {"services": {"composer-agent": {"volumes": [project, *mounts]}}}
+            return installer.readable_secrets(model, self.root)
+
+        (self.root / ".secrets").mkdir()
+        (self.root / ".secrets" / ".env").write_text("A=1\n", encoding="utf-8")
+        (self.root / ".env").symlink_to(".secrets/.env")
+        self.assertEqual(readable(".secrets"), [])
+        self.assertEqual(readable(), [".env", ".secrets/.env"])
+        (self.root / ".env").unlink()
+
+        (self.root / "private").mkdir()
+        (self.root / "private" / ".env").write_text("A=1\n", encoding="utf-8")
+        (self.root / "secrets").symlink_to("private")
+        self.assertEqual(readable(".secrets", "secrets"), [], "a cover on a link lies on what it leads to")
+        self.assertEqual(readable(".secrets"), ["secrets/.env"])
+
+        with tempfile.TemporaryDirectory() as elsewhere:
+            (Path(elsewhere) / "env").write_text("A=1\n", encoding="utf-8")
+            (self.root / ".env").symlink_to(Path(elsewhere) / "env")
+            self.assertEqual(readable(".secrets", "secrets"), [], "the agent has no mount that holds it")
 
     def test_an_unfamiliar_volume_list_is_left_alone(self):
         for changed in (

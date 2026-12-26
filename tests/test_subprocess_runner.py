@@ -1,6 +1,7 @@
 """How Composer starts child processes: an argv, never a shell string."""
 
 import sys
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -49,6 +50,28 @@ class WindowsArgvTests(unittest.TestCase):
         if sys.platform == "win32":
             self.skipTest("POSIX only")
         self.assertEqual(self.runner._prepare_command(["docker", "ps"]), ["docker", "ps"])
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+class TimeoutTests(unittest.TestCase):
+    def test_a_timeout_ends_a_child_that_holds_the_output(self):
+        # `docker` starts Compose as a child: killing only `docker` left the wait to the child.
+        started = time.monotonic()
+        with patch.object(subprocess_runner, "KILL_GRACE_SECONDS", 0.2, create=True):
+            ok, output, err = SubprocessRunnerMixin().run_command(
+                ["sh", "-c", "echo before; sleep 8 & wait"], timeout=0.5,
+            )
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual((ok, output), (False, "before\n"))
+        self.assertIn("timed out after 0.5 seconds", err)
+
+    def test_a_child_that_ends_in_time_is_not_killed(self):
+        with patch.object(subprocess_runner.os, "killpg") as killpg:
+            ok, output, _err = SubprocessRunnerMixin().run_command(
+                ["sh", "-c", "(sleep 1; echo tidied) & wait"], timeout=0.3,
+            )
+        self.assertEqual((ok, output), (False, "tidied\n"))
+        killpg.assert_not_called()
 
 
 class StreamedOutputBoundTests(unittest.TestCase):

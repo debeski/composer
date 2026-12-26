@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from composer import media_migration as media
+from composer import media_migration as media, proxy_syntax
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
 
@@ -95,7 +95,7 @@ class TransformTests(unittest.TestCase):
         self.assertIn("proxy_set_header X-Forwarded-Uri $request_uri;", text)
 
     def test_an_nginx_template_without_forwarded_proto_is_left_for_a_human(self):
-        with self.assertRaises(media.StackCleanupError):
+        with self.assertRaises(media.access_rules.StackCleanupError):
             media.migrate_nginx("server {" + LEGACY_NGINX.split("server {")[1])
 
 
@@ -132,12 +132,12 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("test-secret-value-9f3c", preview["diff"] + preview["note"])
 
         staged = {}
-        with patch("composer.media_migration.shutil.which", return_value="/usr/bin/docker"), \
-                patch("composer.media_migration._compose_model", return_value={"services": {}}), \
-                patch("composer.media_migration._active_proxy_mounts", return_value={}), \
-                patch("composer.media_migration._validate_proxy_candidates",
+        with patch("composer.media_migration.proxy_update.shutil.which", return_value="/usr/bin/docker"), \
+                patch("composer.media_migration.proxy_update._compose_model", return_value={"services": {}}), \
+                patch("composer.media_migration.proxy_update._active_proxy_mounts", return_value={}), \
+                patch("composer.media_migration.proxy_update._validate_proxy_candidates",
                       side_effect=lambda *args: staged.update(args[-1])), \
-                patch("composer.media_migration._running_services", return_value=set()):
+                patch("composer.media_migration.proxy_update._running_services", return_value=set()):
             outcome = media.migrate(str(self.root), ["compose.yml"])
 
         self.assertEqual(env.read_bytes(), data.replace(b"schema 3", b"schema 4", 1))
@@ -207,7 +207,7 @@ class CheckTests(unittest.TestCase):
 
     def test_only_the_maintenance_csp_missing_is_a_warning(self):
         hardened = media.harden(SCHEMA_4_CADDY, "caddy")
-        self.write(hardened.replace(f'\t\t\theader Content-Security-Policy "{media.MAINTENANCE_CSP}"\n', "", 1))
+        self.write(hardened.replace(f'\t\t\theader Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"\n', "", 1))
         result = DockerComposeLauncher()._check_media_privacy()
         self.assertEqual(result["level"], WARN)
         self.assertIn("maintenance page", result["message"])
@@ -221,11 +221,30 @@ class CheckTests(unittest.TestCase):
         outcome = {"files": [".proxy/Caddyfile"], "recreated": ["caddy"], "backup_root": "/x"}
         with patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
                 patch("composer.media_migration.migrate", return_value=outcome) as migrate:
-            fixes = self._fix(launcher)
-        migrate.assert_called_once()
+            with patch.object(launcher, "_restart_proxies", return_value=(["caddy"], [], "")) as restart:
+                fixes = self._fix(launcher)
+            with patch.object(launcher, "_restart_proxies", return_value=([], [], "caddy still runs its old configuration")):
+                refused = self._fix(launcher)
+        self.assertIs(migrate.call_args.kwargs["recreate"], False)
+        restart.assert_called_once_with()
         stored = [entry for entry in fixes if entry["name"] == "fix:stored-files"]
         self.assertEqual(stored[0]["level"], OK)
         self.assertIn("serving headers", stored[0]["message"])
+        self.assertIn("restarted caddy", stored[0]["message"])
+        self.assertEqual([entry["level"] for entry in refused if entry["name"] == "fix:stored-files"], [FAIL])
+        # The end of the run may recreate the proxy after all: the finding, read again, decides.
+        entry = next(entry for entry in refused if entry["name"] == "fix:stored-files")
+        for level, now in ((FAIL, FAIL), (OK, OK)):
+            launcher._settle_stored_files([{"name": "stored-files", "level": level}])
+            self.assertEqual(entry["level"], now)
+        self.assertNotIn("old configuration", entry["message"])
+        # A route of the project's own keeps the finding a warning.
+        with patch.object(launcher, "_restart_proxies", return_value=([], ["caddy"], "caddy still runs its old configuration")), \
+                patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
+                patch("composer.media_migration.migrate", return_value=outcome):
+            entry = next(entry for entry in self._fix(launcher) if entry["name"] == "fix:stored-files")
+        launcher._settle_stored_files([{"name": "stored-files", "level": WARN}])
+        self.assertEqual(entry["level"], OK)
 
     def _fix(self, launcher):
         args = SimpleNamespace(fix=True, yes=True, file="", dry_run=False, json=False)
@@ -417,9 +436,20 @@ class ServingHeaderTests(unittest.TestCase):
         self.assertLess(snippet, hardened.index("{$CADDY_SITE_ADDRESS::80} {"))
         self.assertGreater(snippet, hardened.index("trusted_proxies"))
         self.assertEqual(hardened.count(f"import {media.CADDY_SNIPPET}\n"), 2)
-        self.assertEqual(hardened.count(f'header Content-Security-Policy "{media.MAINTENANCE_CSP}"'), 2)
+        self.assertEqual(hardened.count(f'header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"'), 2)
         self.assertIn(f'\t\t\t\theader Cache-Control "private, no-cache"\n\t\t\t\timport {media.CADDY_SNIPPET}\n'
                       "\t\t\t\tfile_server\n", hardened)
+
+    def test_the_snippet_goes_above_an_address_written_over_several_lines(self):
+        for address in ("a.example.com,\nb.example.com {", "a.example.com, www.example.com,\n\tb.example.com,\nc.example.com {",
+                        "a.example.com,\n# other\nb.example.com {", "a.example.com, # first\nb.example.com {",
+                        "a.example.com,\n\nb.example.com {"):
+            with self.subTest(address=address):
+                source = SCHEMA_4_CADDY.replace("{$CADDY_SITE_ADDRESS::80} {", address)
+                hardened = media.harden(source, "caddy")
+                self.assertIn(media.caddy_media_snippet() + "\n" + address + "\n", hardened)
+                sites = [entry.words for entry in proxy_syntax.caddy(hardened) if not entry.parents and entry.words]
+                self.assertEqual(sites, [(f"({media.CADDY_SNIPPET})",), tuple(re.sub("#.*", "", address).split()[:-1])])
 
     def test_nginx_gets_the_maps_and_headers_in_every_media_location(self):
         hardened = media.harden(SCHEMA_4_NGINX, "nginx")
@@ -430,8 +460,8 @@ class ServingHeaderTests(unittest.TestCase):
             hardened,
         )
         self.assertEqual(hardened.count('add_header X-Content-Type-Options "nosniff";'), 5)
-        self.assertIn(f'add_header Content-Security-Policy "{media.MAINTENANCE_CSP}" always;', hardened)
-        self.assertIn(f'add_header Content-Security-Policy "{media.MAINTENANCE_CSP}";', hardened)
+        self.assertIn(f'add_header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}" always;', hardened)
+        self.assertIn(f'add_header Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}";', hardened)
         self.assertNotIn("dlux_media_csp", hardened.split("location ^~ /media/dlux_backups/ {", 1)[1].split("}", 1)[0])
 
     def test_a_legacy_proxy_is_migrated_straight_to_the_hardened_blocks(self):
@@ -448,12 +478,12 @@ class ServingHeaderTests(unittest.TestCase):
         )
         self.assertNotEqual(custom, SCHEMA_4_CADDY)
         self.assertIn(media.MEDIA_CSP_HEADER, media.serving_gaps(custom, "caddy"))
-        with self.assertRaises(media.StackCleanupError):
+        with self.assertRaises(media.access_rules.StackCleanupError):
             media.harden(custom, "caddy")
 
     def test_a_maintenance_gap_alone_is_reported_on_its_own(self):
         hardened = media.harden(SCHEMA_4_CADDY, "caddy")
-        without = hardened.replace(f'\t\t\theader Content-Security-Policy "{media.MAINTENANCE_CSP}"\n', "", 1)
+        without = hardened.replace(f'\t\t\theader Content-Security-Policy "{media.serving_headers.MAINTENANCE_CSP}"\n', "", 1)
         self.assertEqual(media.serving_gaps(without, "caddy"), [media.MAINTENANCE_GAP])
 
 
@@ -779,7 +809,7 @@ class OldProxyFolderTests(unittest.TestCase):
         self.assertNotIn("check --fix", gaps["fix"])
 
     def test_the_update_advice_names_the_proxy_instead_of_a_repair_that_changes_nothing(self):
-        from composer.dlux_package_cli import stack_schema_way_out
+        from composer.dlux_package_cli.availability import stack_schema_way_out
 
         runtime = SimpleNamespace(exists=lambda: True, quarantined_versions=lambda: [],
                                   read_active=lambda: {"version": self.running, "source": "volume"})
@@ -791,7 +821,7 @@ class OldProxyFolderTests(unittest.TestCase):
             for self.running, stone, first in (("1.16.2", None, "'check --fix' cannot"), ("1.4.8", "1.15.5", "dlux update --version 1.15.5' first"),
                                                ("1.4.8", None, "Put the project image on DjangoLux 1.15.3 or later first")):
                 with self.subTest(why=why, running=self.running, stone=stone), \
-                        patch("composer.dlux_upgrade_path.stepping_stone", return_value=stone):
+                        patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value=stone):
                     advice = stack_schema_way_out(message, runtime, channel="stable")
                     self.assertIn(why, advice)
                     self.assertIn(first, advice)
@@ -799,7 +829,7 @@ class OldProxyFolderTests(unittest.TestCase):
         self.new_folder()
         self.compose("- ./.proxy/Caddyfile:/etc/caddy/Caddyfile:ro")
         self.running = "1.16.2"
-        with patch("composer.dlux_upgrade_path.stepping_stone", return_value=None):
+        with patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value=None):
             self.assertIn("(it brings this stack to schema 5)", stack_schema_way_out(message, runtime, channel="stable"))
             self.write_compose("services:\n  nginx:\n    volumes: [./.nginx/default.conf.template:/etc/nginx/templates/x]\n", "compose.prod.yml")
             self.assertIn("has to be replaced by hand",

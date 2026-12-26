@@ -138,7 +138,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             compose.write_text(COMPOSE, encoding="utf-8")
             runner = Mock(side_effect=_successful_lifecycle())
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],
@@ -169,6 +169,34 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
             self.assertNotIn("up", cleanup)
 
+    def test_a_service_behind_an_inactive_profile_is_left_as_it_is(self):
+        """`config` leaves it out, so nobody was asked about it; it used to stop the whole cleanup."""
+        profiled = COMPOSE.replace("    image: dpage/pgadmin4:latest\n", "    image: dpage/pgadmin4:latest\n    profiles: [tools]\n")
+        model = json.loads(ORIGINAL_MODEL)
+        del model["services"]["pgadmin"], model["services"]["db_backup"]
+        clean = json.loads(CLEAN_MODEL)
+        lifecycle = _successful_lifecycle()
+        lifecycle[1] = _completed(stdout=json.dumps(model))
+        lifecycle[3] = lifecycle[5] = _completed(stdout=json.dumps(clean))
+        with tempfile.TemporaryDirectory() as directory:
+            compose = Path(directory) / "compose.yml"
+            source = profiled.replace("  db_backup:\n    image: example/old-backup:latest\n\n", "")
+            compose.write_text(source, encoding="utf-8")
+            proxy = Path(directory) / ".proxy" / "Caddyfile"
+            proxy.parent.mkdir()
+            proxy.write_text(PROXY_CADDY, encoding="utf-8")
+            runner = Mock(side_effect=lifecycle)
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
+                result = remove_obsolete_services(directory, ["compose.yml"], command_runner=runner, services=["db-backup"])
+            self.assertEqual(proxy.read_text(encoding="utf-8"), PROXY_CADDY, "it is still reached through the proxy")
+            written = compose.read_text(encoding="utf-8")
+
+        self.assertEqual(result["removed_services"], ["db-backup"])
+        block = source[source.index("  pgadmin:"):source.index("  db-backup:")]
+        self.assertIn(block, written)
+        self.assertNotIn("  db-backup:", written)
+        self.assertEqual(runner.call_args_list[4].args[0][-4:], ["rm", "-s", "-f", "db-backup"])
+
     def test_validation_failure_keeps_source_and_archives_candidate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -184,7 +212,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaises(StackCleanupError),
             ):
                 remove_obsolete_services(
@@ -213,7 +241,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             )
             runner = Mock(side_effect=_successful_lifecycle())
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml", "compose.dev.yml"],
@@ -238,7 +266,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             runner = Mock(side_effect=lifecycle)
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaisesRegex(StackCleanupError, "container removal failed"),
             ):
                 remove_obsolete_services(
@@ -263,7 +291,7 @@ class StackCleanupApplyTests(unittest.TestCase):
             runner = Mock(side_effect=lifecycle)
 
             with (
-                patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"),
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"),
                 self.assertRaisesRegex(StackCleanupError, "demo_database_backups"),
             ):
                 remove_obsolete_services(
@@ -320,7 +348,7 @@ class StackCleanupApplyTests(unittest.TestCase):
                 ]
             )
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],
@@ -345,6 +373,22 @@ class StackCleanupApplyTests(unittest.TestCase):
                     for call in runner.call_args_list
                 )
             )
+
+    def test_a_running_proxy_that_cannot_take_the_file_is_left_alone(self):
+        from composer.stack_cleanup.obsolete_services import _reload_proxies as reload
+
+        with patch("composer.stack_cleanup.obsolete_services._reload_proxies", wraps=reload) as reloads, \
+                patch("composer.stack_cleanup.obsolete_services._active_proxy_mounts",
+                      return_value=[("caddy", Path("/x"), "/etc/caddy/Caddyfile", "caddy")]), \
+                patch("composer.stack_cleanup.obsolete_services._validate_proxy_candidates", return_value=["caddy"]), \
+                patch("composer.stack_cleanup.obsolete_services._running_services", return_value={"web", "caddy"}), \
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"), \
+                tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "compose.yml").write_text(COMPOSE, encoding="utf-8")
+            result = remove_obsolete_services(directory, ["compose.yml"], command_runner=Mock(side_effect=_successful_lifecycle()),
+                                              takes_its_file=lambda name: False)
+        self.assertEqual(reloads.call_args.args[-1], {"web"})
+        self.assertEqual(result["proxy_services_left"], ["caddy"])
 
     def test_proxy_only_nginx_template_is_validated_and_restarted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -389,7 +433,7 @@ class StackCleanupApplyTests(unittest.TestCase):
                 ]
             )
 
-            with patch("composer.stack_cleanup.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(
                     str(root),
                     ["compose.yml"],

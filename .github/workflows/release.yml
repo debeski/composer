@@ -14,7 +14,7 @@ name: Release
 #   aliases        -> only now move :latest / :beta onto that digest
 #
 # Deployments pin Composer to a digest that this workflow signed
-# (composer/image_pin.py, docs/updates.md#the-composer-pin). The moving aliases go
+# (composer/image_pin/, docs/updates.md#the-composer-pin). The moving aliases go
 # last, so a channel tag never points at a release whose statement is missing.
 #
 # The tag chooses the channel. `v1.4.0b1` pushes :v1.4.0b1 and :beta and marks
@@ -175,7 +175,7 @@ jobs:
 
   # The statement names exactly what build-push pushed; the bundle is Sigstore's
   # keyless signature over it, whose certificate names this workflow on this
-  # tag. Deployments verify both before they pin (composer/image_pin.py).
+  # tag. Deployments verify both before they pin (composer/image_pin/).
   sign:
     needs: [classify, build-push]
     runs-on: ubuntu-latest
