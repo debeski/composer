@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A Slow Docker Is Not A Missing One**: when Docker or its Compose plugin takes longer than 10 seconds to answer, `check` waits up to 30 more. If there is still no answer it says so; it called Docker "not available" and advised to install it.
+
 ## v1.14.0b1
 
 - **The Code In Small Modules**: 29 large modules are packages of small ones now, and `checkup.py` (6,208 lines) and the 930-line repair function in it are gone. No file is over 400 lines. Commands, options, output, exit codes, files, the agent protocol and the import paths other code uses are the same. `docs/code-map.md` says which file to open; `tests/test_import_graph.py` keeps imports going one way.
