@@ -5,7 +5,7 @@ With an access list, the group bits of the mode are its mask, not what the group
 
 import os
 import struct
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 ATTRIBUTE = "system.posix_acl_access"
 USER, GROUP_OBJ, GROUP, MASK, OTHER = 0x02, 0x04, 0x08, 0x10, 0x20
@@ -31,6 +31,20 @@ def opens_to(entries: List[Entry]) -> Tuple[bool, bool]:
         any(permissions & mask for tag, permissions, _ in entries if tag in (GROUP_OBJ, GROUP)),
         any(permissions for tag, permissions, _ in entries if tag == OTHER),
     )
+
+
+def closing(entries: List[Entry], reader: Optional[int] = None) -> str:
+    """What `setfacl -m` needs to shut a file for groups and others, and to let the user ``reader`` read it.
+
+    The mask is named too: left out, `setfacl` widens it to all the list grants, and a right it had taken away comes back.
+    """
+    parts = [] if reader is None else [f"u:{reader}:r--"]
+    parts += ["g::---", *(f"g:{who}:---" for tag, permissions, who in entries if tag == GROUP and permissions), "o::---"]
+    mask = next((permissions for tag, permissions, _ in entries if tag == MASK), None)
+    if mask is not None:
+        mask |= 0 if reader is None else 4
+        parts.append("m::" + "".join(letter if mask & bit else "-" for letter, bit in (("r", 4), ("w", 2), ("x", 1))))
+    return ",".join(parts)
 
 
 def carry_users(entries: List[Entry], descriptor: int) -> None:

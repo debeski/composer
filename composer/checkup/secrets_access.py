@@ -125,8 +125,7 @@ class SecretsAccessMixin:
         named = any(tag == file_acl.USER for tag, _, _ in entries)
         needs_grant = (access or {}).get("private") is False and isinstance(uid, int)
         if named or needs_grant:
-            grant = f"u:{uid}:r--," if needs_grant else ""
-            manual = f"sudo setfacl -m {grant}g::---,o::--- {path}"
+            manual = f"sudo setfacl -m {file_acl.closing(entries, uid if needs_grant else None)} {path}"
             fix = (f"Run '{manual}' (the host's `acl` package has it). Not 'chmod 600': "
                    + ("that switches off the access list the file has, and with it what 'setfacl' granted."
                       if named else f"composer-executor (host UID {uid}) could not read the file any more."))

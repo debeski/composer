@@ -43,7 +43,8 @@ class LooseModeTests(unittest.TestCase):
             with self.subTest(entries=entries):
                 result = self._check(0o644, entries)
                 self.assertEqual(result["level"], WARN)
-                self.assertIn("sudo setfacl -m g::---,o::--- ", result["manual"])
+                self.assertIn("sudo setfacl -m g::---,", result["manual"])
+                self.assertIn(",o::---,m::r-- ", result["manual"])
                 self.assertNotIn("Run 'chmod 600", result["fix"])
 
     def test_the_mask_counts(self):
@@ -53,12 +54,28 @@ class LooseModeTests(unittest.TestCase):
         access = {"private": False, "host_uid": 231072}
         for entries in ((), _list((file_acl.USER, 4, 1005), others=4)):
             with self.subTest(entries=entries):
-                self.assertIn("setfacl -m u:231072:r--,g::---,o::--- ", self._check(0o644, entries, access)["manual"])
+                self.assertIn("setfacl -m u:231072:r--,g::---,o::---", self._check(0o644, entries, access)["manual"])
 
     def test_an_executor_that_keeps_reading_or_did_not_say_gets_the_chmod(self):
         for access in ({"private": True, "host_uid": 0}, {"private": None}, {}, None):
             with self.subTest(access=access):
                 self.assertTrue(self._check(0o644, (), access)["manual"].startswith("chmod 600 "))
+
+
+class AdviceTests(unittest.TestCase):
+    """What the printed command leaves: a finding that comes back after it, or a right it gives back, is no advice."""
+
+    def test_a_named_group_is_shut_too(self):
+        self.assertEqual(file_acl.closing(_list(EXECUTOR, (file_acl.GROUP, 4, 50))), "g::---,g:50:---,o::---,m::r--")
+
+    def test_a_right_the_mask_took_away_does_not_come_back(self):
+        writer = (file_acl.USER, 6, 1005)
+        self.assertEqual(file_acl.closing(_list(writer, others=4, mask=4)), "g::---,o::---,m::r--")
+        self.assertEqual(file_acl.closing(_list(writer, others=4, mask=6)), "g::---,o::---,m::rw-")
+
+    def test_a_reader_gets_past_a_mask_that_lets_nobody_in(self):
+        self.assertEqual(file_acl.closing(_list(others=4, mask=0), 231072), "u:231072:r--,g::---,o::---,m::r--")
+        self.assertEqual(file_acl.closing([], 231072), "u:231072:r--,g::---,o::---")
 
 
 class AccessListTests(unittest.TestCase):
