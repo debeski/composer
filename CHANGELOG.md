@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Base Image And Release Action**: the image builds on a newer `python:3.15-slim` (Python 3.15.3 as before, newer Debian packages; #123), and the release workflow uses `softprops/action-gh-release` 3.1.0, which checks every uploaded file before a release goes public (#124).
+
 ## v1.14.0b2
 
 - **An Old Stack Is Not Closed By Its Own Update Button**: on a stack with `celery` and no `worker`, an image with DjangoLux 1.16 or later taken from the Updates card deployed, left nothing to finish the update, and the site stayed on the maintenance page. The stack gate skipped such a stack because it has no schema stamp. The update is refused before a container changes now, and the reason names the way up. `docs/stack-migrations.md` describes it: one jump from any DjangoLux before 1.16.
