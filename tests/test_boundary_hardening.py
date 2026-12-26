@@ -83,7 +83,7 @@ class StateDirTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.state = Path(self._tmp.name)
-        known = patch.object(volume_files, "_ROOTS", {volume_files.DEFAULT_ROOT})
+        known = patch.object(volume_files.roots, "_ROOTS", {volume_files.DEFAULT_ROOT})
         known.start()
         self.addCleanup(known.stop)
         volume_files.volume_root(self.state)
@@ -209,7 +209,7 @@ class RequestFileTests(StateDirTestCase):
 
         for name, device in (("/dev/stdout", True), ("/proc/1/fd/1", True), ("log", False), ("/dev/shm/log.txt", False), (str(self.state / "log"), False)):
             self.assertEqual(request_files.is_device(name), device, name)
-        with patch("composer.volume_files.set_aside_in") as aside, _quiet():
+        with patch("composer.volume_files.folders.set_aside_in") as aside, _quiet():
             _append_terminal_failure("/dev/null", "boom")
         aside.assert_not_called()
         runtime = self.runtime(log_file="/dev/null", status_file=str(self.state / "deploy-status.json"))

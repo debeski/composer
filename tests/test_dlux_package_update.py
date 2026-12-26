@@ -90,7 +90,7 @@ def _full_volume(*names):
             raise OSError(errno.ENOSPC, "No space left on device")
         write(folder, name, data, **kwargs)
 
-    with (unittest.mock.patch.object(volume_files, "replace_file", write_or_fail),
+    with (unittest.mock.patch.object(volume_files.files, "replace_file", write_or_fail),
           unittest.mock.patch.object(releases, "replace_file", write_or_fail)):
         yield lambda: full.append(True)
 

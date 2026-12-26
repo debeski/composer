@@ -42,7 +42,7 @@ class _Volume(unittest.TestCase):
         self.state = self.root / "state"
         self.state.mkdir(parents=True)
         for name in ("_ROOTS", "_LINKED"):
-            known = patch.object(volume_files, name, set())
+            known = patch.object(volume_files.roots, name, set())
             known.start()
             self.addCleanup(known.stop)
         volume_files.volume_root(self.root)
@@ -77,7 +77,7 @@ class PathTests(_Volume):
                 self.swap(self.state)
             return make(folder, names)
 
-        with patch.object(volume_files, "new_file", swapped):
+        with patch.object(volume_files.files, "new_file", swapped):
             safe_files.atomic_write_json(self.state / "credentials.json", {"a": 1})
         self.assertOutsideUntouched()
 
@@ -155,7 +155,7 @@ class PathTests(_Volume):
             (app / "www").chmod(0o755)
         self.assertEqual(sorted(os.listdir(app)), ["state", "www"])
         volume_files.volume_of("/state")
-        self.assertNotIn("/", volume_files._ROOTS)
+        self.assertNotIn("/", volume_files.roots._ROOTS)
 
     @unittest.skipIf(os.geteuid() == 0 or not hasattr(os, "O_PATH"), "needs Linux and a user")
     def test_an_operators_folder_that_may_be_entered_but_not_listed_is_enough(self):
