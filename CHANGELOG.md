@@ -32,8 +32,11 @@
 - **The Way Up From An Old DjangoLux**: with today's number of releases Composer stopped looking too early and said that no release installs inline on the stack, and to rebuild the image. It reads as many as the search needs, and says so when it could not finish.
 - **`check --fix` Touches Containers Once, At The End**: the repairs for the proxy, HTTPS, the mail relay's settings and the maintenance page recreated their services themselves. So `--no-recreate` did not hold for them, an image that was pulled and not deployed could go live, and a service recreated early missed what a later repair changed. They only write files now; a proxy whose file alone changed is restarted, once the file was tried with what its container has: one that would not start again is recreated, or left running and named. The stored-files repair still acts at once, and `stored-files` fails as long as the running proxy has not read it.
 - **A `check --fix` That Stops Half-Way**: on a full disk it names the running services its finished repairs had changed, and `check` goes on naming them until they are recreated. It said only that nothing was restarted.
-- **A Console Log Outside The Volume**: a pipe that nobody empties loses the text and holds no run and no update request up, also after the terminal was closed. The note about a failed update makes a missing folder for the log, and leaves a link or a file of yours with that name alone.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
+
+## v1.13.3b2
+
+- **A Console Log Of Your Own**: `--log-file` may name a pipe. What the pipe has no room for is lost, and a run or its failure note never waits for the reader. A link or a file of yours at the name of the log's folder is left alone.
 
 ## v1.13.3b1
 
