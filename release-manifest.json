@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
-  "version": "1.14.0b1",
-  "summary": "Composer 1.14.0, first beta. Composer's code is rebuilt in small parts, with the same commands and the same files, and many faults found on the way are fixed. A repair from the Operations card says what it repaired and what is still open. Repairs touch each service once, at the end. An update that waits says why.",
+  "version": "1.14.0b2",
+  "summary": "Composer 1.14.0, second beta. Composer's code is rebuilt in small parts, with the same commands and the same files, and many faults found on the way are fixed. A repair from the Operations card says what it repaired and what is still open. Repairs touch each service once, at the end. An update that waits says why.",
   "highlights": [
     "Operations: a repair that worked no longer shows as failed because another problem is still open.",
     "check --fix writes the files first and restarts or recreates services once, at the end.",
     "An update that waits for PyPI says why and for how long.",
     "Updates: no update is offered any more only because Docker did not answer.",
     "Relay: large pages in Arabic come through whole.",
+    "The beta channel no longer falls back to an older stable release when Docker Hub fails for a moment.",
     "More failures say their cause in one line.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.14.0b1"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.14.0b2"
 }

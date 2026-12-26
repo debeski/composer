@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.14.0b2
 
 - **A Slow Docker Is Not A Missing One**: when Docker or its Compose plugin takes longer than 10 seconds to answer, `check` waits up to 30 more. If there is still no answer it says so; it called Docker "not available" and advised to install it.
 - **The Beta Channel Never Falls Back To Stable By Itself**: when Docker Hub did not answer for `:beta` but did for `:latest`, `check --beta` pinned the stable release, an older one, without a word. The channel's own tag must answer now, and is asked twice; if it does not, nothing changes and Composer says so.
