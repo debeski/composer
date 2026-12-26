@@ -82,7 +82,7 @@ _CAUSES = (
     ),
     (
         # Not a name that only ends in it, as in what DjangoLux says of its other keys.
-        re.compile(r"(?<![A-Za-z0-9_])SECRET_KEY\b"),
+        re.compile(r"(?<![A-Za-z0-9_])(?:DJANGO_)?SECRET_KEY\b"),
         lambda m, svc: "its settings are incomplete: check the secrets file (.secrets/.env).",
     ),
     (

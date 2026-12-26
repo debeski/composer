@@ -244,6 +244,7 @@ class FailureHintTests(unittest.TestCase):
             "PermissionError: [Errno 13] Permission denied: '/app/media/x'": "app-permissions",
             "django.core.exceptions.ImproperlyConfigured: The SECRET_KEY setting must not be empty.": "settings are incomplete",
             "KeyError: 'SECRET_KEY'": "settings are incomplete",
+            "KeyError: 'DJANGO_SECRET_KEY'": "settings are incomplete",
             "django.core.exceptions.ImproperlyConfigured: original='x' must name a FileField.": "ImproperlyConfigured line",
         }
         for log, expected in cases.items():
