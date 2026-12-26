@@ -223,6 +223,36 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(self.runtime.read_generation(), 1)
         self.assertEqual(self.runtime.generation_file.stat().st_mode & 0o777, 0o664)
 
+    def test_a_release_put_aside_when_composer_was_stopped_comes_back(self):
+        """Between the two renames of a second staging the version has no folder."""
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        (self.runtime.release_path("1.8.0") / "first").touch()
+        self.runtime.activate("1.8.0")
+        rename = os.rename
+
+        def killed(source, target, **kwargs):
+            if str(target) == "1.8.0":
+                raise KeyboardInterrupt
+            return rename(source, target, **kwargs)
+
+        with patch.object(os, "rename", killed), self.assertRaises(KeyboardInterrupt):
+            self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"), overwrite=True)
+        self.assertEqual(self.runtime.staged_versions(), [])
+        with self.runtime.releases_folder() as releases:
+            self.runtime.bring_back(releases)
+        self.assertEqual(os.listdir(self.runtime.releases), ["1.8.0"])
+        self.assertTrue((self.runtime.release_path("1.8.0") / "first").exists())
+        self.assertEqual(self.runtime.read_active()["version"], "1.8.0")
+
+    def test_what_was_put_aside_never_replaces_a_release_that_is_there(self):
+        self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
+        for name in (f".replaced-1.8.0-{'a' * 32}", f".replaced-..-{'b' * 32}", ".replaced-1.7.0"):
+            (self.runtime.releases / name / "old").mkdir(parents=True)
+        with self.runtime.releases_folder() as releases:
+            self.runtime.bring_back(releases)
+        self.assertEqual(self.runtime.staged_versions(), ["1.8.0"])
+        self.assertFalse((self.runtime.release_path("1.8.0") / "old").exists())
+
     def test_a_pointer_nobody_can_use_can_be_set_aside(self):
         self.runtime.stage_release("1.8.0", _stage_source(self.root, "1.8.0"))
         self.runtime.activate("1.8.0")

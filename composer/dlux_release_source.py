@@ -725,26 +725,35 @@ def _member_path(member: zipfile.ZipInfo) -> PurePosixPath:
     return PurePosixPath(posixpath.normpath(member.filename))
 
 
-def unpack(wheel_path, destination) -> Path:
+def unpack(wheel_path, destination, *, parent: Optional[int] = None) -> Path:
     """Extract a wheel's ``dlux`` package into a fresh directory.
 
     Refused, with nothing left behind: a path that escapes the target, a
     top-level entry other than ``dlux/`` and its ``django_lux-*.dist-info/`` (a
     ``sitecustomize.py`` beside the package would run in every app process), an
     archive that unpacks to more than ``MAX_UNPACKED_BYTES``, and one the volume
-    has no room for, with ``UNPACK_SPACE_MARGIN`` to spare.
+    has no room for, with ``UNPACK_SPACE_MARGIN`` to spare. With ``parent``, the
+    descriptor of its folder, ``destination`` is made there, whatever its path leads to.
     """
     destination = Path(destination)
-    if destination.exists():
-        shutil.rmtree(destination)
-    destination.mkdir(parents=True)
-    folder = open_folder(destination)
+    name = destination if parent is None else destination.name
+    if parent is None:
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    os.mkdir(name, dir_fd=parent)
+    folder = open_folder(name, parent)
     try:
         with zipfile.ZipFile(wheel_path) as archive:
             members = archive.infolist()
             size = 0
+            files = set()
             for member in members:
                 relative = _member_path(member)
+                if not member.is_dir():
+                    if relative in files:
+                        raise ReleaseSourceError(f"The wheel lists {member.filename!r} twice.")
+                    files.add(relative)
                 if relative.is_absolute() or ".." in relative.parts:
                     raise ReleaseSourceError(f"The wheel contains an unsafe path: {member.filename}")
                 if not relative.parts or not _allowed_top_level(relative.parts[0]):
@@ -772,10 +781,10 @@ def unpack(wheel_path, destination) -> Path:
                 else:
                     with archive.open(member) as data, new_file(folder, names) as unpacked:
                         shutil.copyfileobj(data, unpacked)
-        if not (destination / "dlux").is_dir():
+        if "dlux" not in os.listdir(folder):
             raise ReleaseSourceError("The wheel does not contain a 'dlux' package.")
     except BaseException:
-        shutil.rmtree(destination, ignore_errors=True)
+        shutil.rmtree(name, ignore_errors=True, dir_fd=parent)
         raise
     finally:
         os.close(folder)

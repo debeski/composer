@@ -1,12 +1,9 @@
-import json
 import os
-import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
+from . import safe_files
 from .agent_protocol import redact_text
-from .app_permissions import SHARED_FILE_MODE
 from .failure_hints import public_text
 
 
@@ -75,18 +72,7 @@ class StatusWriterMixin:
             payload.update(extra)
 
         try:
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(
-                prefix=f".{target.name}.",
-                suffix=".tmp",
-                dir=str(target.parent),
-            )
-            os.fchmod(fd, SHARED_FILE_MODE)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, sort_keys=True)
-                handle.write("\n")
-            os.replace(tmp, target)
+            safe_files.atomic_write_json(path, payload)
         except Exception:
             # Status reporting must never break a deployment.
             pass

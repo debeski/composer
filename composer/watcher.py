@@ -43,6 +43,7 @@ from .registry import (
 )
 from .safe_files import read_stack_text
 from .service_selection import join_service_list, parse_service_list
+from .volume_files import for_children, volume_of
 
 
 DEFAULT_RELEASE_MANIFEST_LABEL = "org.dlux.project.release-manifest"
@@ -618,6 +619,8 @@ class WatchRuntime:
         # The triggers live in <runtime root>/state/, and staging a wheel needs
         # the root itself (downloads/ sits beside state/).
         self.runtime_root = self.package_trigger.parent.parent
+        volume_of(self.package_trigger.parent)
+        self.env.update(for_children(self.package_trigger.parent))
 
     def apply_check_policy(self):
         """Follow the interval DjangoLux publishes; --check-interval is the fallback.

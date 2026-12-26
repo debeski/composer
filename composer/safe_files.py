@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Tuple, Union
 
 from .app_permissions import SHARED_FILE_MODE
+from .volume_files import open_file, write_file
 
 PathLike = Union[str, os.PathLike]
 
@@ -330,31 +331,13 @@ def replace_stack_file(path: PathLike, data: Union[str, bytes], *, root: Optiona
 
 
 def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_MODE) -> Path:
-    """Write ``data`` to a fresh random temp file beside ``path``, then rename it over.
+    """Write ``data`` to a new file beside ``path``, then rename it over.
 
     The rename replaces whatever ``path`` was, a planted symlink included,
     without following it. For the runtime volume; host stack files go through
     ``rewrite_stack_file``.
     """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
-    )
-    try:
-        os.fchmod(descriptor, mode)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
-    return target
+    return write_file(path, data, mode=mode)
 
 
 def atomic_write_text(path: PathLike, text: str, *, mode: int = SHARED_FILE_MODE) -> Path:
@@ -372,10 +355,7 @@ def read_bounded(path: PathLike, limit: int = MAX_DOCUMENT_BYTES) -> bytes:
     Raises ``OSError`` for every refusal, so callers that already treat an
     unreadable file as absent need no new branch.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0)
-    descriptor = os.open(path, flags)
-    with os.fdopen(descriptor, "rb") as stream:
+    with os.fdopen(open_file(path), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise OSError(f"{path} is not a regular file")
@@ -389,10 +369,7 @@ def read_bounded(path: PathLike, limit: int = MAX_DOCUMENT_BYTES) -> bytes:
 
 def read_tail(path: PathLike, limit: int) -> bytes:
     """The last ``limit`` bytes of a regular file, refusing a symlink."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0)
-    descriptor = os.open(path, flags)
-    with os.fdopen(descriptor, "rb") as stream:
+    with os.fdopen(open_file(path), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise OSError(f"{path} is not a regular file")

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.13.2b3
+
+- **One Way To Open The Runtime Volume**: documents, requests and their answers, the relay's folders, the maintenance page, the access grant and the wheels go through `composer/volume_files.py` like the releases since 1.13.2b2: every folder on the way is opened from the one before it.
+- **A Wheel Is Read Once**: the agent downloads and checks a release in a folder of its own and puts it on the volume afterwards, and the executor unpacks the bytes it checked.
+- **After A Run That Was Stopped**: the next update or rollback gives a release its name back that was put aside, and removes half copies before they take the space it needs. A full volume is named in the message.
+- **Folders Composer May Not Use**: one below `state/` that Composer has to write in and cannot is renamed to `<name>.refused` and made anew, where the agent used to stop. For `state/`, `releases/` and `failed/` themselves the message names `check --fix`. Folders of your own beside a state folder elsewhere are left alone.
+- **`app-permissions`**: the grant and its revert change the very files they looked at. The version gate and the downgrade guard read the volume the same way, and never wait for something that is no file.
+
 ## v1.13.2b2
 
 - **The Runtime Volume's Folders**: `releases/`, `staging/`, `failed/`, `downloads/` and the relay folders are used only when they are folders of the volume itself. Anything else named `releases/` refuses an update and a rollback at once, until somebody moves it away on the volume; the others are renamed to `<name>.refused` and made anew. So are `state/`, and `state/agent/` with its folders when the agent starts.

@@ -22,6 +22,7 @@ from .service_selection import (
     parse_service_list,
 )
 from .version import read_composer_version
+from .volume_files import volume_folder, volume_of, volume_root
 from .watcher import WatchRuntime
 
 #: How often the agent puts the published maintenance page back as it should be.
@@ -71,8 +72,10 @@ class ComposerAgent:
         )
         self.bridge_requests = self.bridge_dir / "requests"
         self.bridge_results = self.bridge_dir / "results"
+        volume_of(trigger.parent)
+        volume_root(self.bridge_dir)
         for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
-            request_files.volume_folder(folder)
+            volume_folder(folder)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )

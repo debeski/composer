@@ -21,6 +21,7 @@ by the contract's ``schema_version`` (``CONTRACT_SCHEMA_VERSION``).
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -32,10 +33,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from . import request_files, safe_files
+from . import safe_files
 from .app_permissions import SHARED_FILE_MODE
 from .versions import try_parse
-from .volume_files import clear, move_folder, open_folder, opened_folder, replace_file
+from .volume_files import (
+    clear, move_folder, open_file, open_folder, opened_folder, reached, replace_file, volume_folder, volume_root, write_file,
+)
 
 CONTRACT_SCHEMA_VERSION = 1
 #: Names in ``releases/`` that are no versions: a release on its way in, and the copy it replaces.
@@ -100,8 +103,7 @@ def _atomic_write(path: Path, text: str) -> None:
     in flight. A partial ``active.json`` would send the next container start to a
     release that does not exist.
     """
-    with opened_folder(request_files.volume_folder(path.parent)) as folder:
-        replace_file(folder, path.name, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
+    write_file(path, text.encode("utf-8", "replace"), mode=SHARED_FILE_MODE)
 
 
 def normalize_version(value) -> str:
@@ -124,6 +126,7 @@ class DluxRuntime:
 
     def __init__(self, root="/opt/dlux-runtime"):
         self.root = Path(root).expanduser().resolve()
+        volume_root(self.root)
         self.releases = self.root / "releases"
         self.staging = self.root / "staging"
         self.downloads = self.root / "downloads"
@@ -156,13 +159,9 @@ class DluxRuntime:
 
     def new_staging_folder(self) -> Path:
         """A new name for a folder under ``staging/``; what killed runs left there is removed."""
-        staging = request_files.volume_folder(self.staging)
-        opened = open_folder(staging)
-        try:
-            clear(opened, "unpacked", "incoming")
-        finally:
-            os.close(opened)
-        return staging / f"unpacked-{uuid.uuid4().hex}"
+        with reached(self.staging, write=True) as staging:
+            clear(staging, "unpacked", "incoming")
+        return self.staging / f"unpacked-{uuid.uuid4().hex}"
 
     def staged_versions(self) -> list:
         """Staged releases, oldest first — by version, not by string.
@@ -245,17 +244,19 @@ class DluxRuntime:
         DjangoLux reads a missing pointer under a new generation as a return to the
         image: it records the baked release and writes no pointer back.
         """
-        if not (self.active_file.exists() or self.active_file.is_symlink()):
-            return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = self.state_dir / f"{self.active_file.name}.unusable-{stamp}"
-        suffix = 1
-        while target.exists() or target.is_symlink():
-            suffix += 1
-            target = self.state_dir / f"{self.active_file.name}.unusable-{stamp}-{suffix}"
-        os.replace(self.active_file, target)
+        name = self.active_file.name
+        with reached(self.state_dir) as state:
+            names = set(os.listdir(state))
+            if name not in names:
+                return None
+            kept = stamped = f"{name}.unusable-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+            suffix = 1
+            while kept in names:
+                suffix += 1
+                kept = f"{stamped}-{suffix}"
+            os.rename(name, kept, src_dir_fd=state, dst_dir_fd=state)
         self.bump_generation()
-        return target
+        return self.state_dir / kept
 
     def write_active(self, version, *, source="volume", generation=None) -> dict:
         version = normalize_version(version)
@@ -278,6 +279,17 @@ class DluxRuntime:
 
     # -- staging --------------------------------------------------------
 
+    @staticmethod
+    def bring_back(releases: int) -> None:
+        """Clean up after a run that was stopped: a release it had put aside gets its name again, half copies go."""
+        names = set(os.listdir(releases))
+        for name in sorted(names):
+            earlier = re.fullmatch(rf"{re.escape(REPLACED)}(.+)-[0-9a-f]{{32}}", name)
+            if earlier and earlier[1] not in names and _VERSION_DIR_RE.fullmatch(earlier[1]):
+                os.rename(name, earlier[1], src_dir_fd=releases, dst_dir_fd=releases)
+                names.add(earlier[1])
+        clear(releases, INCOMING, REPLACED)
+
     def stage_release(self, version, source_dir, *, overwrite=False) -> Path:
         """Move an unpacked release into ``releases/<version>/``.
 
@@ -298,8 +310,8 @@ class DluxRuntime:
         with self.releases_folder() as releases:
             if os.path.lexists(target) and not overwrite:
                 return target
-            clear(releases, INCOMING)
-            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{uuid.uuid4().hex}"
+            self.bring_back(releases)
+            incoming, replaced = f"{INCOMING}{uuid.uuid4().hex}", f"{REPLACED}{version}-{uuid.uuid4().hex}"
             here = {"src_dir_fd": releases, "dst_dir_fd": releases}
             try:
                 move_folder(source, incoming, folder=releases)
@@ -370,7 +382,7 @@ class DluxRuntime:
         release = self.release_path(version)
         if not release.is_dir():
             return None
-        target = request_files.volume_folder(self.failed) / version
+        target = volume_folder(self.failed) / version
         self.set_aside_quarantine(version)
         with self.releases_folder() as releases, opened_folder(self.failed) as failed:
             if stat.S_ISLNK(os.stat(version, dir_fd=releases, follow_symlinks=False).st_mode):
@@ -448,10 +460,10 @@ class DluxRuntime:
 
         path = self.state_dir / PACKAGE_LOCK_FILENAME
         try:
-            request_files.volume_folder(self.state_dir)
+            volume_folder(self.state_dir)
             # flock needs no write access; O_NOFOLLOW refuses a symlink planted
             # by another writer of this volume, O_NONBLOCK never waits on a pipe.
-            fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
+            fd = open_file(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, SHARED_FILE_MODE)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 os.close(fd)
                 raise OSError(errno.EINVAL, "it is not a regular file")
@@ -501,8 +513,8 @@ class DluxRuntime:
         """
         generation = self.bump_generation()
         if not previous:
-            if self.active_file.exists():
-                self.active_file.unlink()
+            with reached(self.state_dir) as state, contextlib.suppress(FileNotFoundError):
+                os.unlink(self.active_file.name, dir_fd=state)
             return {}
         return self.write_active(
             previous["version"],
