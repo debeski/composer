@@ -7,7 +7,7 @@ sides read the same three spellings: ``DLUX_STACK_SCHEMA: "N"`` in compose.yml,
 ``LABEL org.dlux.stack-schema="N"`` in the Dockerfile, and a
 ``dlux stack schema N`` header comment elsewhere.
 
-A file may carry more than one stamp: Decrees' and CRM gov's compose.yml have a
+A file may carry more than one stamp: some projects' compose.yml has a
 ``# dlux stack schema N`` comment above the ``DLUX_STACK_SCHEMA`` value DjangoLux
 reads. ``read_stamps`` returns every one and ``restamp`` rewrites every one, so a
 schema step can never leave half a file behind; ``read_stamp`` keeps DjangoLux's

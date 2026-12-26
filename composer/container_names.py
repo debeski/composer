@@ -1,4 +1,4 @@
-"""Names and labels of the containers Composer starts itself, such as ``decrees-composer-version-4f2a1c``.
+"""Names and labels of the containers Composer starts itself, such as ``shop-composer-version-4f2a1c``.
 
 Docker invents a name (``priceless_wescoff``) for one without, and nobody knows whose it is. The
 wrappers name the deployer by the same rule. The random ending is what makes a name safe: two
