@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.13.3b1
+
+- **A Working Celery Service Is Kept**: `check` reads every form of app name Celery accepts, `package.module.attribute` too. It took such an app for missing, and `check --fix` offered to remove a `celery` service that works.
+- **A Docker Failure Is Not A Proxy Fault**: when Docker times out or the host is in trouble (a full disk, no memory) while a proxy file is validated, `proxy-config` warns that the file was not judged, and a start says so and goes on. It used to say that the proxy rejects the file, and refuse the start. A proxy that Docker cannot start as the Compose files define it (its user, command or mounts) is still refused, and named as such.
+- **The Runtime Volume's Folders**: the start of the agent, of an update and of a rollback makes `staging/`, `downloads/` and `failed/` folders again when they are none, and keeps what was there as `<name>.refused`. The Updates card then offers updates again.
+- **The Console Log**: on the runtime volume it is always a regular file. A run of your own elsewhere follows your link and writes to a device such as `/dev/stdout`.
+- **Closing The Terminal In The Middle Of A Line**: a run that was printing at that moment ended with `reentrant call`. It goes on now.
+- **Release Manifests**: the check before a deploy skips one it cannot read and goes on with the others.
+- **A State Folder Of Your Own**: the agent and the commands it starts keep to what the folder was when the agent started.
+
 ## v1.13.2
 
 - **Stable 1.13.2**: Promote the published and accepted 1.13.2b1, 1.13.2b2 and 1.13.2b3: a DjangoLux update that cannot finish stops before anything changes, a request that cannot be run is answered, the repairs of Redis and the proxy keep every setting, and Composer uses the runtime volume only by the folders it opened there (security). No change in code since 1.13.2b3. **After the update, look at the `command:` of `redis` in your `compose.yml`**: where it was a plain text over several lines, an earlier `check --fix` may have dropped options from it, a password (`--requirepass`) among them, and the update does not put them back. The files from before a repair are in `.xclude/composer-check/<time>/redis-persistence/`.

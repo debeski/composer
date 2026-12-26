@@ -19,7 +19,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterable, Optional, Tuple
 
-from .volume_files import log_refusal, PathLike, reached, refuse, set_aside_in
+from .volume_files import is_on_a_volume, log_refusal, open_file, PathLike, reached, refuse, set_aside_in
 
 #: The ceiling for one request, trigger or acknowledgement.
 MAX_REQUEST_BYTES = 65536
@@ -142,28 +142,75 @@ def writable(text) -> str:
     return str(text or "").encode("utf-8", "replace").decode("utf-8")
 
 
-def append_text(path: PathLike, text: str) -> bool:
-    """Append ``text`` to a regular file, never through a link and never blocking.
+def is_device(path: PathLike) -> bool:
+    """A name under ``/dev/`` or ``/proc/``, such as ``/dev/stdout``: an operator gave it, for no service can put it there."""
+    name = os.path.normpath(os.fspath(path))
+    return name.startswith(("/dev/", "/proc/")) and not name.startswith("/dev/shm/")
+
+
+def _regular_append(path: PathLike, extra: int) -> Optional[int]:
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | extra
+    try:
+        descriptor = open_file(path, flags, 0o664)
+    except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        # A pipe somebody reads or a device: their own choice, written to as before.
+        os.set_blocking(descriptor, True)
+    return descriptor
+
+
+def _open_append(path: PathLike) -> Optional[int]:
+    """A descriptor that appends to a regular file, or None. Never through a link and never blocking.
 
     A FIFO opened for writing with no reader would hang the caller; a symlink
-    would send Composer's bytes elsewhere. Both are refused (False).
+    would send Composer's bytes elsewhere. Both are refused and set aside.
     """
-    path = Path(path)
     flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
              | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
-        with reached(path.parent) as folder:
-            descriptor = os.open(path.name, flags, 0o664, dir_fd=folder)
+        descriptor = open_file(path, flags, 0o664)
     except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
-            refuse(path, "it is not a regular file", aside=True)
-        return False
-    with os.fdopen(descriptor, "ab") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            refuse(path, "it is not a regular file", aside=True)
-            return False
-        stream.write(text.encode("utf-8", "replace"))
-    return True
+        if exc.errno in (errno.ELOOP, errno.ENXIO):
+            refuse(path, "it is not a regular file")
+        return None
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        refuse(path, "it is not a regular file")
+        return None
+    return descriptor
+
+
+def open_log(path: PathLike) -> Optional[int]:
+    """A descriptor that appends to the console log, or None when it cannot be written.
+
+    On a runtime volume a link or a pipe is set aside and the log starts again under
+    its name; an operator's own link is followed. A device is opened as it is. A folder is left alone, and no missing folder is made.
+    """
+    if is_device(path):
+        try:
+            return os.open(path, os.O_WRONLY | os.O_APPEND | getattr(os, "O_CLOEXEC", 0))
+        except OSError:
+            return None
+    if os.path.isdir(path) and not (os.path.islink(path) and is_on_a_volume(path)):
+        return None
+    if not is_on_a_volume(path):
+        # An operator's own file: a link of theirs is followed, and nothing of theirs is renamed.
+        return _regular_append(path, 0)
+    descriptor = _open_append(path)
+    return _open_append(path) if descriptor is None else descriptor
+
+
+def append_log(path: PathLike, text: str) -> None:
+    """Append ``text`` to the console log; a log that cannot be written never stops what it tells about."""
+    descriptor = open_log(path)
+    if descriptor is None:
+        return
+    try:
+        with os.fdopen(descriptor, "ab") as stream:
+            stream.write(text.encode("utf-8", "replace"))
+    except OSError:
+        pass
 
 
 def is_regular(path: PathLike) -> bool:

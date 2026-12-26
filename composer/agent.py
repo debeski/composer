@@ -16,13 +16,14 @@ from .app_permissions import SHARED_UMASK, share_runtime_dirs
 from .agent_protocol import MAX_EVENT_TEXT, ProtocolError, redact_text, utc_now, validate_command
 from .agent_store import AgentStore
 from .control_client import ControlPlaneClient, ControlPlaneError
+from .dlux_runtime import folders_again
 from .service_selection import (
     PROTECTED_RESTART_SERVICES,
     join_service_list,
     parse_service_list,
 )
 from .version import read_composer_version
-from .volume_files import volume_folder, volume_of, volume_root
+from .volume_files import for_children, volume_folder, volume_of, volume_root
 from .watcher import WatchRuntime
 
 #: How often the agent puts the published maintenance page back as it should be.
@@ -76,6 +77,8 @@ class ComposerAgent:
         volume_root(self.bridge_dir)
         for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
             volume_folder(folder)
+        if trigger.parent.name == "state":
+            folders_again(trigger.parent.parent)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )
@@ -471,7 +474,7 @@ class ComposerAgent:
             return True
 
     def _child_env(self, operation_id: str) -> dict:
-        env = os.environ.copy()
+        env = {**os.environ, **for_children(Path(self.args.trigger_file).parent)}
         env["COMPOSER_OPERATION_ID"] = operation_id
         excluded = parse_service_list(env.get("COMPOSER_EXCLUDE_SERVICES"))
         for service in ("composer-agent", "composer-updater", "docker-socket-proxy"):
