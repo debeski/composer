@@ -154,9 +154,8 @@ def _regular_append(path: PathLike, extra: int) -> Optional[int]:
         descriptor = open_file(path, flags, 0o664)
     except OSError:
         return None
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-        # A pipe somebody reads or a device: their own choice, written to as before.
-        os.set_blocking(descriptor, True)
+    # A device or a pipe somebody reads is their own choice. A pipe nobody empties loses the text and holds nothing up.
+    os.set_blocking(descriptor, not stat.S_ISFIFO(os.fstat(descriptor).st_mode))
     return descriptor
 
 

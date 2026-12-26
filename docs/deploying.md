@@ -213,8 +213,10 @@ With `--status-file` (or `--log-file PATH`), each update run also writes a clean
 ANSI-free console log (`deploy-log.txt` beside the status file, fresh per run). It is
 on the runtime volume always a regular file: an update run replaces a link or a pipe at
 its name, and any other run renames it to `<name>.refused`. A run of your own elsewhere
-follows your link, and writes to a device such as `/dev/stdout` as it is. A name that is a
-folder gives such a run no log, and only an update run makes a missing folder for it.
+follows your link, and writes to a pipe you read or to a device such as `/dev/stdout` as it
+is; what a pipe has no room for is lost. A name that is a folder gives such a run no log.
+A missing folder for it is made by an image update, and by the note about an update or a
+rollback that failed.
 Together with the deploy status, a proxy can render a live progress page and console
 while the app is being recreated and unreachable.
 

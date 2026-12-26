@@ -44,7 +44,7 @@ from .registry import (
 )
 from .safe_files import read_stack_text
 from .service_selection import join_service_list, parse_service_list
-from .volume_files import for_children, volume_folder, volume_of
+from .volume_files import for_children, reached, volume_of
 
 
 DEFAULT_RELEASE_MANIFEST_LABEL = "org.dlux.project.release-manifest"
@@ -532,8 +532,8 @@ def _append_terminal_failure(log_file: Optional[str], error: str):
     """Like the status file, this log is served to anyone."""
     if not log_file:
         return
-    with contextlib.suppress(OSError):
-        volume_folder(Path(log_file).parent)
+    with contextlib.suppress(OSError), reached(Path(log_file).parent):
+        pass  # A missing folder is made.
     request_files.append_log(log_file, f"\nUpdate failed: {public_text(redact_text(error))}\n")
 
 

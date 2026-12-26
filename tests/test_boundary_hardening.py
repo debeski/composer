@@ -20,7 +20,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -232,9 +232,25 @@ class RequestFileTests(StateDirTestCase):
             launcher.log_file = str(pipe)
             launcher.append_console("said")
             self.assertEqual(os.read(reader, 100), b"said\n")
-            log = Path(elsewhere, "missing", "log.txt")
-            _append_terminal_failure(str(log), "boom")
-            self.assertIn("Update failed: boom", log.read_text())
+            writer = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, writer)
+            with suppress(BlockingIOError):
+                while os.write(writer, b"x"):
+                    pass
+            _within(lambda: _append_terminal_failure(str(pipe), "nobody empties it"))
+
+    def test_the_failure_note_makes_a_missing_log_folder_and_renames_nothing_of_the_operators(self):
+        from composer.watcher import _append_terminal_failure
+
+        with tempfile.TemporaryDirectory() as elsewhere:
+            base = Path(elsewhere)
+            (base / "link").symlink_to("away")
+            (base / "file").touch()
+            for name in ("missing", "link", "file"):
+                _append_terminal_failure(str(base / name / "log.txt"), "boom")
+            self.assertIn("Update failed: boom", (base / "missing" / "log.txt").read_text())
+            self.assertEqual(sorted(os.listdir(base)), ["file", "link", "missing"])
+            self.assertTrue((base / "link").is_symlink())
 
     def test_an_operators_own_log_may_be_a_link_and_nothing_of_theirs_is_renamed(self):
         """On a command-line run, outside the runtime volume."""
