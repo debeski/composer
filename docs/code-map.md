@@ -38,7 +38,7 @@ file says what it is for; this page says which file to open.
 | `secrets_manager`, `config`, `env_file` | The secrets file and the variables the Compose files need |
 | `health_monitor`, `post_start_hooks`, `failure_hints` | After `up`: waiting for health, the post-start command, naming the cause of a failure |
 | `rendering`, `progress`, `output_utils`, `status_writer`, `public_text`, `package_report` | The screen, the console log and the status file, what either may say to anyone, with the steps and the result of a DjangoLux update |
-| `check_lock`, `session`, `subprocess_runner`, `constants` | One operation at a time, surviving a closed terminal, running commands, the words they share |
+| `check_lock`, `session`, `subprocess_runner`, `container_names`, `constants` | One operation at a time, surviving a closed terminal, running commands, the names of the containers Composer starts, the words they share |
 
 ## `check` and `check --fix`
 
@@ -84,7 +84,7 @@ subject, below.
 | `dlux_release_source/` | PyPI: the index, the choice, the attestation, the wheel, its manifest |
 | `dlux_runtime/`, `dlux_runtime_access` | The runtime volume, and reaching it |
 | `dlux_package_update/`, `dlux_package_stage`, `dlux_snapshot` | Applying and rolling back a release |
-| `dlux_package_cli/`, `dlux_upgrade_path/`, `dlux_channel` | The `dlux` commands, the release to step over, the channel |
+| `dlux_package_cli/`, `dlux_upgrade_path/`, `old_dlux`, `dlux_channel` | The `dlux` commands, the release to step over, the way up from before 1.16, the channel |
 | `versions` | Comparing versions. Nothing else compares them |
 
 ## The resident pair

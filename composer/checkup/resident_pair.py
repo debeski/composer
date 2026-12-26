@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from .. import agent_temp, maintenance_migration, stack_lifecycle
 from ..agent_installer import version_text
+from ..versions import at_least
 from .dlux_release import DLUX_COMPOSER_UPDATER_MIN
 from .findings import _result, FAIL, OK, WARN
 
@@ -164,7 +165,8 @@ class ResidentPairMixin:
             WARN,
             "versions",
             f"Version drift: deploying composer {deployer}, deployment executor {resident}.",
-            fix="Update the deployment executor's image so both match, if that matters for the change you're shipping.",
+            fix="Run './start.sh agent update' to bring the resident pair to its channel's release."
+            if at_least(deployer, resident) else "Run './start.sh update self' to update the deployer.",
         )
 
     def _agent_running(self) -> bool:

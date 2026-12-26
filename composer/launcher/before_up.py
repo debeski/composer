@@ -2,7 +2,9 @@
 
 from typing import List, Optional, Tuple
 
-from .. import orphan_containers
+from .. import old_dlux, orphan_containers
+from ..agent_installer import parse_dlux_version, version_text
+from ..container_names import container_flags
 from ..service_selection import scoped_service_list
 
 #: Start of a Compose temporary name: ``<12 hex>_<project>-<service>-<n>`` (a recreate in progress).
@@ -105,8 +107,8 @@ class BeforeUpMixin:
             if OCR_COMMAND not in text or not image:
                 continue
             ok, out, _ = self.run_command(
-                ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "python",
-                 image, "-I", "-c", OCR_PROBE, *OCR_MODULES],
+                ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("ocr-check"),
+                 "--entrypoint", "python", image, "-I", "-c", OCR_PROBE, *OCR_MODULES],
                 timeout=60,
             )
             if ok and "ocr-engine: missing" in (out or ""):
@@ -119,6 +121,46 @@ class BeforeUpMixin:
                 f"COMPOSER_EXCLUDE_SERVICES={name} to the secrets file to say so."
             ))
         return held
+
+    def warn_old_dlux(self) -> None:
+        """Name the way up on a stack whose image has a DjangoLux from before 1.16; its card cannot go there."""
+        if self.gate_enabled() or not old_dlux.runs_celery_only(".", self._maintenance_compose_files()):
+            return
+        image, _services = self.app_image_target()
+        version = parse_dlux_version(self.image_requirements(image).get("version")) if image else None
+        if old_dlux.is_old(version):
+            self.warn_operator(
+                f"DjangoLux {version_text(version)} is from before 1.16, and its Updates card cannot bring it up to date. "
+                f"To do it, {old_dlux.way_up('.')}."
+            )
+
+    def leave_out_celery_without_celery(self) -> List[str]:
+        """Leave out a ``celery`` whose image has no Celery, once ``worker`` runs DjangoLux's tasks, and stop it.
+
+        An image from DjangoLux 1.16 on has none. The start that adds ``worker`` keeps
+        ``celery`` for the project's own tasks; it then restarted for good, and a deploy
+        that had worked ended as failed. ``check --fix`` removes it from the files. Not where the
+        image is still to be built, where only celery was asked for, or where another service needs
+        it: then the health check judges it. An app the image alone does not show may still be there.
+        """
+        if self.dev_mode or self.build_images or not {"worker", "celery"} <= set(self.services or ()):
+            return []
+        scoped = scoped_service_list(self.up_service)
+        if scoped and ("celery" not in scoped or set(scoped) == {"celery"}):
+            return []
+        defined = (self.compose_config_json() or {}).get("services") or {}
+        if any("celery" in ((spec or {}).get("depends_on") or ()) for name, spec in defined.items() if name in self.services):
+            return []
+        if not self._celery_unusable() or not self._celery_missing:
+            return []
+        self.run_docker_compose(["stop", "celery"], timeout=120)
+        if scoped:
+            self.up_service = [name for name in scoped if name != "celery"]
+        self._leave_out(["celery"], (
+            "celery was left out and stopped: the project image has no Celery, and worker runs DjangoLux's tasks. "
+            "'./start.sh check --fix' removes celery from the stack files."
+        ))
+        return ["celery"]
 
     def services_up_reaches(self) -> Optional[List[str]]:
         """The services ``launch_containers`` creates or starts: the ones it names and what they depend on. None: all."""

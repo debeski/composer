@@ -4,6 +4,7 @@ import json
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from .. import versions
+from ..container_names import container_flags
 from .runtime_volume import RUNTIME_ROOT
 
 # Runs in a throwaway container of an app image (``--network none``, read-only):
@@ -150,7 +151,7 @@ class ShippedMigrationsMixin:
         ]
         if volume:
             argv += ["-v", f"{volume}:{RUNTIME_ROOT}:ro"]
-        argv += ["--entrypoint", "python", image, "-I", "-c", MIGRATIONS_SCRIPT]
+        argv += [*container_flags("migrations-check"), "--entrypoint", "python", image, "-I", "-c", MIGRATIONS_SCRIPT]
         argv += (["--only"] if only else []) + list(extra)
         ok, out, _ = self.run_command(argv, timeout=120)
         if not ok:

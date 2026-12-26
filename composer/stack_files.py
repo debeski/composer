@@ -64,7 +64,7 @@ REPAIRS: Dict[str, str] = {
 FINDINGS = frozenset({
     "admin-pass-default", "celery", "dlux-key", "docker-proxy", "front-proxy", "https", "maintenance-page",
     "proxy-routes", "redis-persistence", "registry-login", "relay-env", "removed-services", "resident-commands", "scaffold-drift",
-    "send-files", "signin-env", "stack-schema", "stored-files", "task-worker", "topology", "update-policy",
+    "send-files", "signin-env", "site-closed", "stack-schema", "stored-files", "task-worker", "topology", "update-policy",
 })
 #: Of those, the ones that can also ask for a change by hand in a proxy file.
 PROXY_FINDINGS = frozenset({"proxy-routes", "send-files", "stored-files"})

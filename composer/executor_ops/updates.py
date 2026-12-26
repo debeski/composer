@@ -5,6 +5,7 @@ import sys
 from typing import Dict, Tuple
 
 from .. import package_report
+from ..container_names import container_flags
 from . import child_process
 from .child_process import _capture
 
@@ -87,7 +88,7 @@ def _run_check_fix(operation_id: str, payload: Dict) -> Tuple[int, str]:
         "-v", f"{project_dir}:{project_dir}:rw",
         "-v", "/var/run/docker.sock:/var/run/docker.sock",
         "-w", project_dir,
-        *secret_flags(project_dir=project_dir),
+        *secret_flags(project_dir=project_dir), *container_flags("check-fix", project_dir),
         self_image(_capture), "check", "--fix", "-y", "--resident-apply",
     ]
     return child_process._run(argv, child_process._op_env(operation_id))
@@ -145,7 +146,7 @@ def _run_agent_update(operation_id: str, payload: Dict) -> Tuple[int, str]:
         "-w", os.getcwd(),
         "-e", f"OPS_TOKEN={payload['token']}",
         "-e", "COMPOSER_ASSUME_YES=1",
-        "--entrypoint", "sh",
+        *container_flags("agent-update", os.getcwd()), "--entrypoint", "sh",
         self_image(_capture), "-c", _AGENT_UPDATE_SCRIPT,
     ])
     if not ok:

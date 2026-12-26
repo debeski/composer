@@ -172,8 +172,8 @@ case "$1" in
     if [ -s "$DOCKER_IMAGE_ID_FILE" ]; then cat "$DOCKER_IMAGE_ID_FILE"; echo; fi
     ;;
   run)
-    if [ "$3" = --entrypoint ]; then
-      image="$5"
+    if [ "$3" = --name ] && [ "$5" = --entrypoint ]; then
+      image="$7"
       if [ "$image" = "$COMPOSER_SELF_IMAGE" ]; then image="$(cat "$DOCKER_IMAGE_ID_FILE" 2>/dev/null)"; fi
       echo "v-$image"
     fi

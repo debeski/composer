@@ -1,4 +1,4 @@
-"""Removes celery from the Compose files once worker exists. A project image without Celery (Decrees 2.2) cannot run it: the container crash-loops for good."""
+"""Removes celery from the Compose files once worker exists. A project image without Celery cannot run it: the container crash-loops for good."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from .worker_service import _RESTART_ENV, migrate_dev_override
 
 # --- Retiring celery ----------------------------------------------------------
 # Schema 5 keeps celery for the project's own tasks. A project image without
-# Celery (Decrees 2.2) cannot run it: the container crash-loops for good. Once
+# Celery cannot run it: the container crash-loops for good. Once
 # worker exists, ``check --fix`` removes celery from the Compose files instead.
 
 

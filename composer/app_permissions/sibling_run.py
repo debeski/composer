@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timezone
 from typing import Collection, List, Optional, Tuple
 
+from ..container_names import container_flags
 from .access_rule import APP_GID, APP_UID
 from .app_mounts import discover_targets, Target
 from .data_walk import SIBLING_MANIFEST
@@ -82,7 +83,7 @@ def sibling_command(
     spec = {"uid": uid, "gid": gid, "depth": depth, "targets": specs}
     if manifest_name:
         spec["manifest"] = manifest_name
-    command += [image, "app-permissions", action, "--spec", json.dumps(spec, sort_keys=True)]
+    command += [*container_flags(f"permissions-{action}"), image, "app-permissions", action, "--spec", json.dumps(spec, sort_keys=True)]
     return command
 
 

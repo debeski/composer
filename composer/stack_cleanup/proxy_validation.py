@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..container_names import container_flags
 from ..proxy_cleanup import PROXY_ROUTE_FILES
 from .compose_model import _compose_args, _compose_model, _run
 from .service_blocks import StackCleanupError
@@ -108,7 +109,7 @@ def proxy_validation_command(
         mount = f"type={volume['type']},source={source},target={mounted}"
         argv += ["--mount", mount + (",readonly" if volume.get("read_only") else "")]
     argv += ["-v", f"{candidate}:{target}:ro"]
-    argv += limits
+    argv += [*limits, *container_flags("proxy-check")]
     environment = spec.get("environment") if isinstance(spec.get("environment"), dict) else {}
     keys = sorted(str(key) for key, value in environment.items() if value is not None)
     for key in keys:

@@ -24,7 +24,7 @@ Both carry a marker (line 2 of `start.sh`, after the shebang; line 1 of
 `start.ps1`):
 
 ```bash
-# composer-wrapper: 9
+# composer-wrapper: 10
 ```
 
 It is a plain integer, bumped only when the wrapper bytes change, deliberately
@@ -426,6 +426,10 @@ descriptor.
   (`--network none`, `--pull never`) whether it ships the engine; when it does not,
   the service is left out of the run and stopped, with a warning. Build the image
   with the extra, or add `COMPOSER_EXCLUDE_SERVICES=ocr` to the secrets file.
+- **`celery` without Celery**: once a stack has `worker`, a `celery` whose image has no
+  Celery, or not the app its command names, is left out of the run and stopped in the
+  same way, with a warning. `./start.sh check --fix` removes it from the files
+  ([`celery`](check.md#celery)).
 - **The dev overlay's project**: with `-d`, `compose.dev.yml` must not name another
   Compose project (`name:`) than `compose.yml`. The last `name:` wins in Compose, so
   it would start a second stack with fresh volumes beside the real one; the run is
@@ -550,6 +554,17 @@ not pass unchecked uses the flag.
   `deployer_version`. Every other service (`db`, `redis`, the proxy,
   `smtp-relay`, `composer-executor`) gets nothing from it, so a Composer upgrade
   leaves their configuration unchanged and Compose does not recreate them for it.
+- **Container names**: each container Composer starts for itself is named after the project,
+  "composer", what it does and six random characters: `shop-composer-check-4f2a1c` for
+  `./start.sh check`, `shop-composer-proxy-check-91be07` for the short helper that tries a
+  proxy file. The project is found as Compose finds it: `COMPOSE_PROJECT_NAME` in the secrets
+  file, the Compose file's `name:`, or the folder's name with only its Latin letters, digits,
+  `_` and `-`; without any the name starts at `composer`. The command is one of Composer's own
+  words, never something else from the command line. Two commands can run at once, so do
+  not rely on a whole name: `docker ps --filter name=shop-composer-` lists them, with the
+  resident pair (`shop-composer-agent-1`, `shop-composer-executor-1`, named by Compose).
+  They do not count as the stack's: Compose's labels, which an image it built hands on, are blank
+  on them, so `down`, `orphan-containers` and Compose itself pass them over.
 - **Runtime override**: the generated Compose override is a private system-temp
   file, not a project-root file, so Composer supports host-owned and read-only
   project mounts without extra Linux capabilities. It names only services the

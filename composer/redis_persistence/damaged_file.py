@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
+from ..container_names import container_flags
 from .redis_command import _option, command_tokens, RedisPersistenceError, SERVICE
 
 ARCHIVE_DIR = "aof-archive"
@@ -59,7 +60,7 @@ def move_aside_argv(volume: str, image: str, stamp: str, target: str, tokens) ->
         raise RedisPersistenceError(f"Unexpected archive name {stamp!r}.")
     return [
         "docker", "run", "--rm", "--network", "none", "--pull", "never", "--entrypoint", "sh",
-        "-v", f"{volume}:{target}", image,
+        "-v", f"{volume}:{target}", *container_flags("redis-repair"), image,
         "-c", MOVE_ASIDE, "sh", target, stamp, directory, filename,
     ]
 
