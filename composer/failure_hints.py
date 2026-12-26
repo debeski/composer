@@ -81,8 +81,16 @@ _CAUSES = (
         lambda m, svc: "the disk is full.",
     ),
     (
-        re.compile(r"ImproperlyConfigured|SECRET_KEY", re.I),
+        # Not a name that only ends in it, as in what DjangoLux says of its other keys.
+        re.compile(r"(?<![A-Za-z0-9_])SECRET_KEY\b"),
         lambda m, svc: "its settings are incomplete: check the secrets file (.secrets/.env).",
+    ),
+    (
+        re.compile(r"\bImproperlyConfigured\b"),
+        lambda m, svc: (
+            "Django refused a setting, which the ImproperlyConfigured line of its log names. What the project's "
+            "settings do not set themselves comes from the secrets file (.secrets/.env)."
+        ),
     ),
     (
         re.compile(r"Permission denied", re.I),
@@ -95,7 +103,13 @@ _CAUSES = (
 
 
 def likely_cause(service: str, logs: str, exit_code: Optional[str] = None) -> str:
-    """One sentence on why ``service`` failed, or "" when nothing matches."""
+    """One sentence on why ``service`` failed, or "" when nothing matches.
+
+    A log that ends with a refused system check says it itself: a word in it is no sign of anything else.
+    """
+    check = _check_error([_clean(line) for line in (logs or "").splitlines()])[1]
+    if check and error_line(logs) == check:
+        return f"Likely cause: Django's system check refused it: {check}"
     for pattern, explain in _CAUSES:
         match = pattern.search(logs or "")
         if match:

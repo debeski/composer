@@ -242,10 +242,24 @@ class FailureHintTests(unittest.TestCase):
             "redis.exceptions.ConnectionError: Error 111 connecting to redis:6379. Connection refused.": "cannot reach Redis",
             'psycopg.errors.UndefinedTable: relation "dlux_task" does not exist': "schema does not match",
             "PermissionError: [Errno 13] Permission denied: '/app/media/x'": "app-permissions",
+            "django.core.exceptions.ImproperlyConfigured: The SECRET_KEY setting must not be empty.": "settings are incomplete",
+            "KeyError: 'SECRET_KEY'": "settings are incomplete",
+            "django.core.exceptions.ImproperlyConfigured: original='x' must name a FileField.": "ImproperlyConfigured line",
         }
         for log, expected in cases.items():
             with self.subTest(log=log):
                 self.assertIn(expected, likely_cause("svc", log))
+
+    def test_a_refused_system_check_is_the_cause_whatever_words_it_uses(self):
+        # DjangoLux 1.21: a check that named DLUX_TOTP_SECRET_KEY sent people to the secrets file.
+        from composer.failure_hints import likely_cause
+
+        said = "2 stored secret(s) are locked with DLUX_TOTP_SECRET_KEY, which DjangoLux no longer reads."
+        log = ("worker-1  | SystemCheckError: System check identified some issues:\nworker-1  | \nworker-1  | ERRORS:\n"
+               f"worker-1  | ?: (dlux.E501) {said}\nworker-1  | \tHINT: Permission denied is not meant here.\n")
+        self.assertEqual(likely_cause("worker", log), f"Likely cause: Django's system check refused it: dlux.E501: {said}")
+        self.assertIn("cannot reach the database", likely_cause("worker", log + "django.db.utils.OperationalError: gone\n"))
+        self.assertEqual(likely_cause("worker", f"note: {said}"), "")
 
     def test_exit_137_is_named_and_unknown_logs_say_nothing(self):
         from composer.failure_hints import likely_cause
