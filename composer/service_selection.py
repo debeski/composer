@@ -1,3 +1,5 @@
+"""Lists of service names, from the command line and the environment."""
+
 from typing import List, Optional
 
 

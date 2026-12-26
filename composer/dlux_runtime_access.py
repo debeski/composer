@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Iterator, List, Tuple
 
 from .constants import INHERITED_SECRET_KEYS_ENV
+from .container_names import container_flags
 from .secrets_manager import PLAINTEXT_ENV_CANDIDATES
 
 DOCKER_SOCKET = "/var/run/docker.sock"
@@ -146,6 +147,7 @@ def build_delegated_command(
         command.extend(["-v", f"{socket_path}:{socket_path}"])
     command.extend(["-v", f"{project_dir}:{project_dir}", "-w", project_dir])
     command.extend(secret_flags(env=env, project_dir=project_dir))
+    command.extend(container_flags(f"dlux-{action}", project_dir))
     command.append(image)
     command.extend(["dlux", action, *argv])
     # Appended last so they win over anything the caller typed: the child must

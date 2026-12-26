@@ -5,12 +5,14 @@ happy path: an updater that accepts an unverified, oversized, mis-digested or
 path-traversing artifact is worse than one that does not run at all.
 """
 
+import contextlib
 import hashlib
 import io
 import json
 import os
 import sys
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -232,9 +234,9 @@ class DownloadTests(unittest.TestCase):
             return real_download(candidate_, destination, opener=_opener_for(payload), sleep=kwargs.get("sleep"))
 
         with (
-            patch.object(source, "resolve_candidate", return_value=candidate),
-            patch.object(source, "download_wheel", side_effect=download),
-            patch.object(source, "verify_attestation", side_effect=verify),
+            patch.object(source.fetching, "resolve_candidate", return_value=candidate),
+            patch.object(source.fetching, "download_wheel", side_effect=download),
+            patch.object(source.fetching, "verify_attestation", side_effect=verify),
         ):
             with self.assertRaises(ReleaseSourceError):
                 source.obtain("1.8.0", workdir=self.root / "work", sleep=lambda _s: None)
@@ -253,6 +255,87 @@ class DownloadTests(unittest.TestCase):
         found = source.fetch_index(opener=opener, sleep=sleeps.append)
         self.assertEqual([c.version for c in found], ["1.8.0"])
         self.assertEqual(sleeps, [source.RETRY_DELAYS[0]])
+
+
+class WaitingIsToldTests(unittest.TestCase):
+    """Every wait for PyPI says why, and for how long, before it starts."""
+
+    CANDIDATE = ReleaseCandidate("1.8.0", "django_lux-1.8.0-py3-none-any.whl", "https://files.pythonhosted.org/x.whl", "a" * 64)
+
+    def setUp(self):
+        self.told = []
+
+    def waits(self, act, **kwargs):
+        """What ``act`` said and did, in order; the refusal at its end does not matter here."""
+        self.told.clear()
+        with contextlib.suppress(ReleaseSourceError):
+            act(sleep=self.told.append, say=self.told.append, **kwargs)
+        return list(self.told)
+
+    @staticmethod
+    def unanswered(_request, timeout=None):
+        raise OSError("Name or service not known")
+
+    def expected(self, why, delays=source.RETRY_DELAYS):
+        return [entry for delay in delays for entry in (f"{why}. Trying again in {delay} seconds", delay)]
+
+    def test_the_index_and_the_wheel(self):
+        reason = "(OSError: Name or service not known)"
+        self.assertEqual(self.waits(source.fetch_index, opener=self.unanswered),
+                         self.expected(f"Could not read the DjangoLux release index {reason}"))
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(
+                self.waits(lambda **kw: source.download_wheel(self.CANDIDATE, Path(tmp) / "x.whl", **kw), opener=self.unanswered),
+                self.expected(f"Could not download the DjangoLux update wheel {reason}"))
+
+    def test_the_attestation(self):
+        def failed(*_args, **_kwargs):
+            return type("Completed", (), {"returncode": 1, "stdout": "", "stderr": "Error downloading file: Read timed out.\n"})()
+
+        def late(*_args, **_kwargs):
+            raise source.attestation.subprocess.TimeoutExpired("pypi_attestations", 120)
+
+        for runner, why in ((failed, " (Error downloading file: Read timed out.)"), (late, ": the verifier did not finish in time")):
+            with self.subTest(why), patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
+                self.assertEqual(self.waits(lambda **kw: source.verify_attestation(self.CANDIDATE, runner=runner, **kw)),
+                                 self.expected(f"Could not check the wheel's PyPI attestation{why}"))
+
+    def test_a_list_that_lags_behind(self):
+        lagging = _PyPI(["1.16.5"], published=[]).opener
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate("1.16.6", opener=lagging, **kw)),
+                         self.expected("PyPI does not list DjangoLux 1.16.6 yet", source.INDEX_RETRY_DELAYS))
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate(expected="1.16.6", opener=lagging, **kw)),
+                         self.expected("PyPI does not list DjangoLux 1.16.6 yet, which the last check found", source.INDEX_RETRY_DELAYS))
+
+    def test_both_journeys_pass_it_on_to_every_step(self):
+        given = {}
+        steps = {"resolve_candidate": self.CANDIDATE, "download_wheel": "x.whl", "verify_attestation": None}
+        for journey in (source.describe, source.obtain):
+            with contextlib.ExitStack() as patched, contextlib.suppress(ReleaseSourceError):
+                for name, answer in steps.items():
+                    patched.enter_context(patch.object(
+                        source.fetching, name, side_effect=lambda *_a, _n=name, _r=answer, **kw: given.update({_n: kw["say"]}) or _r))
+                journey("1.8.0", say=self.told.append)
+            self.assertEqual(given, dict.fromkeys(steps, self.told.append))
+            given.clear()
+
+    def test_nobody_waits_for_a_listed_release_the_channel_does_not_allow(self):
+        """`dlux check --version` on stable publishes the beta it was asked for."""
+        listed = _PyPI(["1.19.4", "1.20.0b1"], published=[]).opener
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate(expected="1.20.0b1", opener=listed, **kw)), [])
+
+    def test_a_console_that_is_gone_ends_nothing(self):
+        index = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
+        for gone in (BrokenPipeError("Broken pipe"), ValueError("I/O operation on closed file")):
+            answers = [OSError("reset"), _Response(index, source.PYPI_SIMPLE_URL)]
+            opener = unittest.mock.Mock(side_effect=answers)
+            found = source.fetch_index(opener=opener, sleep=lambda _s: None, say=unittest.mock.Mock(side_effect=gone))
+            self.assertEqual([candidate.version for candidate in found], ["1.8.0"])
+
+    def test_an_answer_at_once_says_nothing(self):
+        index = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
+        self.assertEqual(self.waits(source.fetch_index, opener=lambda *_a, **_k: _Response(index, source.PYPI_SIMPLE_URL)), [])
+
 
 class TemporaryFolderTests(unittest.TestCase):
     """The agent checks every 15 minutes: each check left a 4 MB wheel in /tmp
@@ -282,8 +365,8 @@ class TemporaryFolderTests(unittest.TestCase):
 
         with (
             patch("tempfile.tempdir", str(self.temp)),
-            patch.object(source, "resolve_candidate", return_value=candidate),
-            patch.object(source, "verify_attestation", side_effect=verify),
+            patch.object(source.fetching, "resolve_candidate", return_value=candidate),
+            patch.object(source.fetching, "verify_attestation", side_effect=verify),
         ):
             return call("1.8.0", opener=opener or _opener_for(self.payload if payload is None else payload),
                         sleep=lambda _s: None, **kwargs)
@@ -359,9 +442,9 @@ class TemporaryFolderTests(unittest.TestCase):
             "migrations": {"effect": "none", "rollback_compatible": True}, "install": {"inline": "allowed"},
         })
         memory = source.WheelMemory()
-        with patch.object(source, "read_composer_version", return_value="1.12.0"):
+        with patch.object(source.release_manifest, "read_composer_version", return_value="1.12.0"):
             self.assertTrue(self._run(source.describe, memory=memory)["inline_safe"])
-        with patch.object(source, "read_composer_version", return_value="0.9.0"):
+        with patch.object(source.release_manifest, "read_composer_version", return_value="0.9.0"):
             with self.assertRaises(source.ComposerFloorError):
                 self._run(source.describe, memory=memory, opener=self._offline)
 
@@ -405,7 +488,7 @@ class AttestationTests(unittest.TestCase):
 
     def test_missing_verifier_refuses_rather_than_passes(self):
         """Fail closed: no verifier must never mean 'unsigned is fine'."""
-        with patch.object(source.importlib.util, "find_spec", return_value=None):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=None):
             with self.assertRaises(ReleaseSourceError) as ctx:
                 source.verify_attestation(self.CANDIDATE)
         self.assertIn("unverified", str(ctx.exception).lower())
@@ -415,7 +498,7 @@ class AttestationTests(unittest.TestCase):
             returncode = 1
             stdout = stderr = ""
 
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError):
                 source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
 
@@ -425,7 +508,7 @@ class AttestationTests(unittest.TestCase):
             stdout = ""
 
         _Completed.stderr = stderr
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
                 source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
         return str(ctx.exception)
@@ -459,9 +542,9 @@ class AttestationTests(unittest.TestCase):
 
     def test_a_verifier_timeout_says_so(self):
         def runner(*_a, **_k):
-            raise source.subprocess.TimeoutExpired("pypi_attestations", 120)
+            raise source.attestation.subprocess.TimeoutExpired("pypi_attestations", 120)
 
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
                 source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=runner)
         self.assertIn("did not finish in time", str(ctx.exception))
@@ -471,7 +554,7 @@ class AttestationTests(unittest.TestCase):
             returncode = 0
             stdout = stderr = ""
 
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             source.verify_attestation(self.CANDIDATE, sleep=self.sleeps.append, runner=lambda *a, **k: _Completed())
 
 
@@ -491,14 +574,14 @@ class AttestationTests(unittest.TestCase):
             (1, "Error trying to get information for 'django-lux' from PyPI: 503\n"),
             (0, "OK: django_lux-1.8.0-py3-none-any.whl\n"),
         )
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
         self.assertEqual(len(calls), 3)
         self.assertEqual(self.sleeps, list(source.RETRY_DELAYS))
 
     def test_an_invalid_attestation_is_never_tried_again(self):
         runner, calls = self._scripted((1, "Verification failed for x.whl: wrong repository\n"))
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
                 source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
         self.assertEqual(len(calls), 1)
@@ -507,7 +590,7 @@ class AttestationTests(unittest.TestCase):
 
     def test_a_check_that_never_runs_refuses_after_the_last_try(self):
         runner, calls = self._scripted(*[(1, "Error downloading file: Read timed out.\n")] * 3)
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             with self.assertRaises(ReleaseSourceError) as ctx:
                 source.verify_attestation(self.CANDIDATE, runner=runner, sleep=self.sleeps.append)
         self.assertEqual(len(calls), 3)
@@ -517,7 +600,7 @@ class AttestationTests(unittest.TestCase):
         """The verifier must not fetch the wheel a second time over a slow link (C3)."""
         runner, calls = self._scripted((0, ""))
         wheel = Path("/tmp/django_lux-1.8.0-py3-none-any.whl")
-        with patch.object(source.importlib.util, "find_spec", return_value=object()):
+        with patch.object(source.attestation.importlib.util, "find_spec", return_value=object()):
             source.verify_attestation(self.CANDIDATE, wheel, runner=runner, sleep=self.sleeps.append)
         self.assertEqual(calls, [str(wheel)])
 
@@ -721,9 +804,9 @@ class StaleIndexRetryTests(unittest.TestCase):
 
         sleeps = []
         with (
-            patch.object(source, "fetch_index", side_effect=lambda **_k: next(stale)),
-            patch.object(source, "fetch_release", return_value=None),
-            patch.object(source, "download_wheel", side_effect=capture),
+            patch.object(source.release_index, "fetch_index", side_effect=lambda **_k: next(stale)),
+            patch.object(source.release_index, "fetch_release", return_value=None),
+            patch.object(source.fetching, "download_wheel", side_effect=capture),
         ):
             with self.assertRaises(self._Selected):
                 source.obtain(channel="beta", sleep=sleeps.append, **kwargs)
@@ -859,9 +942,48 @@ class CdnLagTests(unittest.TestCase):
         self.assertEqual(found.version, "1.16.5")
 
 
+class YankedReleaseTests(unittest.TestCase):
+    """PyPI keeps a yanked release in the index and marks it `data-yanked` (PEP 592)."""
+
+    def _resolve(self, *args, yanked="1.8.1", **kwargs):
+        index = _index([(c.filename, c.sha256) for c in SelectionTests._candidates("1.8.0", "1.8.1")]).decode()
+        link = f'<a href="https://files.pythonhosted.org/django_lux-{yanked}-py3-none-any.whl'
+        self.assertIn(link, index)
+        for mark in ('data-yanked="corrupted migration"', 'data-yanked=""', "data-yanked"):
+            page = index.replace(link, link.replace("<a ", f'<a {mark} data-requires-python="&gt;=3.12" ')).encode()
+
+            def opener(request, timeout=None):
+                if request.full_url != source.PYPI_SIMPLE_URL:
+                    raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+                return _Response(page, request.full_url)
+
+            self.slept = []
+            yield mark, source.resolve_candidate(*args, opener=opener, sleep=self.slept.append, **kwargs).version
+
+    def test_the_newest_release_choice_skips_it(self):
+        for mark, version in self._resolve():
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.0")
+
+    def test_the_last_check_named_it_and_nobody_waits_for_it(self):
+        for mark, version in self._resolve(expected="1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual((version, self.slept), ("1.8.0", []))
+
+    def test_a_pin_still_finds_it(self):
+        for mark, version in self._resolve("1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.1")
+
+    def test_a_stack_that_runs_it_is_not_moved_to_an_older_release(self):
+        for mark, version in self._resolve(installed="1.8.1"):
+            with self.subTest(mark=mark):
+                self.assertEqual(version, "1.8.1")
+
+
 class ReleasePageTests(unittest.TestCase):
     def _fetch(self, payload, url="https://pypi.org/pypi/django-lux/1.16.6/json"):
-        return source.fetch_release("1.16.6", opener=_opener_for(payload, url))
+        return source.release_index.fetch_release("1.16.6", opener=_opener_for(payload, url))
 
     def test_reads_the_wheel_and_its_digest(self):
         found = self._fetch(_release_page("1.16.6"))

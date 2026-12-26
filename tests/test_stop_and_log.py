@@ -91,7 +91,7 @@ class StopCommandTests(unittest.TestCase):
         stream = io.StringIO()
 
         with patch.dict(os.environ, {}, clear=True):
-            with patch("composer.launcher.confirm", return_value=False) as prompt:
+            with patch("composer.confirmation.confirm", return_value=False) as prompt:
                 self.assertFalse(launcher.confirm_stop())
             self.assertFalse(prompt.call_args.kwargs["assume_yes"])
 
@@ -105,7 +105,7 @@ class StopCommandTests(unittest.TestCase):
             with self.subTest(command=command):
                 launcher = DockerComposeLauncher()
                 launcher.configure_stop(["-v"], command=command)
-                with patch("composer.launcher.confirm", return_value=True) as prompt:
+                with patch("composer.confirmation.confirm", return_value=True) as prompt:
                     launcher.confirm_stop()
                 self.assertEqual(prompt.call_args.args[0].split(" --")[0], expected)
 

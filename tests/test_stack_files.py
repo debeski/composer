@@ -105,6 +105,18 @@ class RepairTests(unittest.TestCase):
         same = {"name": "app-permissions", "files": [], "diff": "", "note": "n"}
         self.assertEqual(stack_files.for_the_repository(same), same)
 
+    def test_no_name_of_a_repair_reads_as_committing_a_value(self):
+        self.assertLessEqual(set(stack_files.IN_THE_FILES), set(stack_files.REPAIRS))
+        self.assertEqual(stack_files.describe(["dlux_key_files"]), "DLUX_KEY")
+        self.assertEqual(stack_files.describe(["dlux_key_files", "redis_files"], repository=True),
+                         "the lines that pass DLUX_KEY; the redis command")
+
+    def test_advice_that_names_the_repository_already_is_left_alone(self):
+        fix = f"{stack_files.IN_THE_REPOSITORY} And more."
+        results = [{"name": "dlux-key", "level": WARN, "message": "", "fix": fix, "manual": "m"}]
+        stack_files.redirect(results)
+        self.assertEqual((results[0]["fix"], results[0]["manual"]), (fix, "m"))
+
     def test_an_updated_pin_says_how_long_it_lasts(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

@@ -48,6 +48,8 @@ LOG_LINES_MAX = 1000
 
 REQUEST_FIELDS = frozenset({"protocol_version", "operation_id", "op", "payload"})
 RESULT_STATES = frozenset({"succeeded", "failed", "rejected"})
+#: The exit code of ``check_fix`` when every repair worked and a problem is left that `check --fix` does not repair.
+FINDINGS_REMAIN = 4
 
 _SERVICE_RE = re.compile(r"[A-Za-z0-9_-]+")
 # Mirrors dlux_release_source's wheel and version shapes. A filename cannot

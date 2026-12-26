@@ -34,6 +34,7 @@ from . import (
     dlux_key_env,
     edge,
     media_migration,
+    old_dlux,
     relay_env,
     send_files,
     signin_env,
@@ -43,7 +44,7 @@ from . import (
 )
 from .post_check import RESIDENT_MARKERS
 from .service_selection import scoped_service_list
-from .stack_cleanup import StackCleanupError
+from .stack_cleanup import NOT_JUDGED, StackCleanupError
 
 ENV_KEY = "COMPOSER_PRE_CHECK"
 ON, REPORT, OFF = "on", "report", "off"
@@ -89,7 +90,7 @@ def _worker_files(launcher) -> List[str]:
 
 
 def _header_files(launcher) -> List[str]:
-    state = media_migration.inspect(Path("."))
+    state = media_migration.inspect(Path("."), _compose(launcher))
     # Closing public stored files is the operator's decision: check --fix says what it hides.
     return [] if state["exposed"] else state["hardenable"]
 
@@ -126,7 +127,14 @@ _REFUSALS = (OSError, ValueError, KeyError, StackCleanupError)
 #: Steps that can change a schema stamp. On a stack whose database shares the app's
 #: ``x-environment`` block (DjangoLux before 1.15.4), that recreates Postgres.
 _RESTAMPING = frozenset({"needs_worker", "send_files", "stamp_repair"})
+#: Steps that add lines to that block, which carries no stamp before DjangoLux 1.11.
+_SHARING = frozenset({"relay_env_files"})
 DATABASE = "db"
+
+
+def _left_undone(pending, mode: str) -> str:
+    return (f"Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
+            "'./start.sh check --fix' does it.")
 
 
 class PreCheckMixin:
@@ -157,7 +165,41 @@ class PreCheckMixin:
         """
         services = (self.compose_config_json() or {}).get("services") or {}
         shared = (services.get(DATABASE) or {}).get("environment") or {}
-        if "DLUX_STACK_SCHEMA" not in shared:
+        return "DLUX_STACK_SCHEMA" in shared and self._start_leaves_database_running()
+
+    def shared_block_restarts_database(self) -> bool:
+        """The same for a new line in ``x-environment``: does the database merge that block?"""
+        config = self.compose_config_json() or {}
+        block = config.get("x-environment") or {}
+        environment = ((config.get("services") or {}).get(DATABASE) or {}).get("environment") or {}
+        return bool(block) and set(block) <= set(environment) and self._start_leaves_database_running()
+
+    def _restarts_database(self, key: str, judged: Dict[str, bool]) -> bool:
+        """Would this step do that? ``judged`` keeps the answers of one run, because each asks Docker.
+
+        A missing ``worker`` that the image about to run needs is not held back for it: without
+        ``worker`` that image has nothing to run its tasks, and the database is back in seconds.
+        """
+        if key == "needs_worker" and self._image_needs_worker(judged):
+            return False
+        if key in _RESTAMPING:
+            if "stamp" not in judged:
+                judged["stamp"] = self.restamp_restarts_database()
+            return judged["stamp"]
+        if key in _SHARING:
+            if "block" not in judged:
+                judged["block"] = self.shared_block_restarts_database()
+            return judged["block"]
+        return False
+
+    def _image_needs_worker(self, judged: Dict[str, bool]) -> bool:
+        if "image" not in judged:
+            judged["image"] = old_dlux.runs_celery_only(".", _compose(self)) and bool(self.stack_gate_finding())
+        return judged["image"]
+
+    def _start_leaves_database_running(self) -> bool:
+        if getattr(self, "guard_started_db", "") == DATABASE:
+            # The downgrade guard started it a moment ago, from these files, to read it: nobody uses it yet.
             return False
         ok, out, _ = self.run_docker_compose(["ps", "-q", DATABASE], timeout=15)
         containers = (out or "").split() if ok else []
@@ -193,17 +235,14 @@ class PreCheckMixin:
         done: Dict[str, List[str]] = {}
         refused: List[str] = []
         held: List[str] = []
-        keep_database: Optional[bool] = None
+        judged: Dict[str, bool] = {}
         for step in _STEPS:
             try:
                 if not step.files(self):
                     continue
-                if step.key in _RESTAMPING:
-                    if keep_database is None:
-                        keep_database = self.restamp_restarts_database()
-                    if keep_database:
-                        held.append(step.key)
-                        continue
+                if self._restarts_database(step.key, judged):
+                    held.append(step.key)
+                    continue
                 outcome = step.apply(self)
             except _REFUSALS as exc:
                 refused.append(f"{stack_files.describe([step.key])}: {exc}")
@@ -219,6 +258,8 @@ class PreCheckMixin:
         proxy = self._check_proxy_config()
         if proxy is not None and proxy["level"] == "fail":
             stops.append(f"{proxy['message']} {proxy.get('fix') or ''}".strip())
+        elif proxy is not None and NOT_JUDGED in proxy["message"]:
+            warnings.append(proxy["message"])
         behind = self.stack_gate_finding()
         if behind and not getattr(self, "force", False):
             layout, _why = stack_layout.layout_schema(Path("."), self._maintenance_compose_files())
@@ -259,11 +300,15 @@ class PreCheckMixin:
             pending = self.safe_repairs()
             if pending:
                 self.warn_operator(
-                    f"The repository owns the stack files and lacks {stack_files.describe(pending)}. "
+                    f"The repository owns the stack files and lacks {stack_files.describe(pending, repository=True)}. "
                     f"{stack_files.IN_THE_REPOSITORY}"
                 )
+        elif mode == REPORT and not resident and not scoped_service_list(self.up_service):
+            pending = self.safe_repairs()
+            if pending:
+                self.warn_operator(_left_undone(pending, mode))
         stops, warnings = self.certain_failures()
-        if held:
+        if _RESTAMPING & set(held):
             # The running image on the files it runs on now: no reason to refuse it.
             warnings += [stop for stop in stops if stop.startswith("Stack gate")]
             stops = [stop for stop in stops if not stop.startswith("Stack gate")]
@@ -276,7 +321,7 @@ class PreCheckMixin:
                 self.warn_operator(stop)
             return True, ""
         return False, (
-            "Not started, because it is certain to fail. What runs now was left as it is.\n"
+            "Not started, because it is certain to fail. What runs now was left as it is:\n"
             + "\n".join(f"   ✖ {stop}" for stop in stops)
             + "\n   './start.sh pre-check' repeats this check without starting; --no-pre-check starts anyway."
         )
@@ -309,16 +354,15 @@ class PreCheckMixin:
                 print(f"Fetching {image}, which is not here yet...")
                 self.run_docker_compose(["pull", "--quiet", services[0]], timeout=900)
             pending = self.safe_repairs()
-            keep_database = bool(_RESTAMPING & set(pending)) and self.restamp_restarts_database()
+            judged: Dict[str, bool] = {}
+            later = [key for key in pending if self._restarts_database(key, judged)]
             stops, warnings = self.certain_failures()
         repository = stack_files.in_repository(".")
         if pending and repository:
-            print(f"⚠ The repository lacks {stack_files.describe(pending)}. {stack_files.IN_THE_REPOSITORY}")
+            print(f"⚠ The repository lacks {stack_files.describe(pending, repository=True)}. {stack_files.IN_THE_REPOSITORY}")
         elif pending and mode != ON:
-            print(f"⚠ Not up to date: {stack_files.describe(pending)}. A start leaves it so while {ENV_KEY} is {mode}; "
-                  "'./start.sh check --fix' does it.")
+            print(f"⚠ {_left_undone(pending, mode)}")
         elif pending:
-            later = [key for key in pending if key in _RESTAMPING and keep_database]
             now = [key for key in pending if key not in later]
             if now:
                 print(f"🔧 The start brings these up to date first: {stack_files.describe(now)}.")

@@ -1,3 +1,5 @@
+"""The guard before a step that changes or destroys something: what it does, and the word to type."""
+
 import os
 import sys
 from typing import List, Optional, Sequence

@@ -1,4 +1,6 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -11,6 +13,7 @@ from composer.agent_installer import (
     _transform_to_hardened,
     enable_executor,
 )
+from composer.cli import parse_enable_executor_args
 
 # A legacy composer-updater stack. `agent enable` (_transform_compose) takes it
 # straight to the hardened topology.
@@ -186,6 +189,12 @@ class EnableExecutorTests(unittest.TestCase):
             self.assertEqual(result["command"], "./start.sh")
             self.assertIn("composer-executor", result["diff"])
 
+    def test_the_help_says_what_happens_to_the_proxy(self):
+        wide = patch.dict("os.environ", {"COLUMNS": "300"})
+        with wide, redirect_stdout(io.StringIO()) as shown, self.assertRaises(SystemExit):
+            parse_enable_executor_args(["--help"])
+        self.assertIn("remove docker-socket-proxy", " ".join(shown.getvalue().split()))
+
     def test_apply_validates_backs_up_and_writes(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -241,7 +250,7 @@ class EnableExecutorTests(unittest.TestCase):
                 root = Path(tmp)
                 text = "name: demo_project\nservices:\n  web:\n    image: demo:latest\n"
                 self._project(root, text)
-                with patch("composer.agent_installer.shutil.which", return_value="docker"), \
+                with patch("composer.agent_installer.dev_override.shutil.which", return_value="docker"), \
                         self.assertRaisesRegex(AgentInstallError, name + ".*nothing was written"):
                     _apply_stack_migration(
                         str(root), compose_file="", transform=lambda contents, _slug: contents.replace(old, new),

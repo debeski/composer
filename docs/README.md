@@ -33,5 +33,6 @@ Start with the [README](../README.md) for what Composer is and a quick start.
 
 ## Maintaining Composer
 
+- [The code](code-map.md): which file to open, and the rules that keep the modules apart.
 - [Releasing](RELEASING.md): cutting a release, stable and beta channels, CI.
 - [CHANGELOG](../CHANGELOG.md): what changed in each release.

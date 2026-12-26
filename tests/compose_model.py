@@ -64,6 +64,8 @@ def _service(body, environ):
             str(item).partition("=")[0]: str(item).partition("=")[2] if "=" in str(item) else environ.get(str(item))
             for item in variables
         }
+    if isinstance(body.get("labels"), list):
+        body["labels"] = {str(item).partition("=")[0]: str(item).partition("=")[2] for item in body["labels"]}
     if isinstance(body.get("volumes"), list):
         body["volumes"] = [_mount(item) for item in body["volumes"]]
     return body

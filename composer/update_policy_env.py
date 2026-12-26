@@ -44,7 +44,8 @@ _ORDER = ("web", "worker", "celery", "composer-agent", "composer-executor")
 _RESIDENT_ANCHORS = ("COMPOSER_REGISTRY_HOST", "WEB_IMAGE")
 _SERVICE_NAMES = re.compile(r"(?m)^  ([A-Za-z0-9_.-]+):[ \t]*$")
 _ENV_HEADER = re.compile(r"(?m)^    environment:[ \t]*([^\n]*)\n")
-_ENV_END = re.compile(r"(?m)^(?!      |[ \t]*(?:#.*)?$)")
+# A list may stand at its key's own indentation.
+_ENV_END = re.compile(r"(?m)^(?!      |    - |[ \t]*(?:#.*)?$)")
 _ALIAS = re.compile(r"\*([A-Za-z0-9_.-]+)")
 _SHARED_BLOCK = "x-environment"
 _SHARED_ANCHORS = ("DLUX_INLINE_UPDATES_ENABLED", "DLUX_UPDATE_RUNTIME_ROOT", "DLUX_UPDATE_CHECK_INTERVAL")

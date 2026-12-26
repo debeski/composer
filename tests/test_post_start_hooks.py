@@ -1,7 +1,10 @@
+import shlex
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock
+
+import yaml
 
 from tests.compose_model import docker_ok
 from composer.agent_installer import (
@@ -156,6 +159,55 @@ class PostStartDiscoveryTests(unittest.TestCase):
             commands, _ = launcher.parse_post_start_commands()
         self.assertEqual(commands, [("web", MIGRATOR)])
 
+    def _run_native(self, resolved, *files):
+        """What Composer runs for these files, given web's hooks as `docker compose config` resolves them."""
+        with TemporaryDirectory() as tmp:
+            paths = []
+            for number, text in enumerate(files):
+                paths.append(str(Path(tmp) / f"compose{number}.yml"))
+                Path(paths[-1]).write_text(text)
+            hooks = [{"command": argv} for argv in resolved]
+            launcher = FakeLauncher({"services": {"web": {"post_start": hooks}}}, compose_files=paths)
+            self.assertEqual(launcher.run_post_start_hooks(), (True, ""))
+        return [args[3:] for args in launcher.executed]
+
+    def test_a_native_hook_written_as_a_list_runs_as_the_command_compose_resolved(self):
+        for value, argv in (
+            ('["python", "manage.py", "warm up"]  # after start', ["python", "manage.py", "warm up"]),
+            ('["warm", "--to=${TARGET}", "$$HOME"]', ["warm", "--to=real", "$$HOME"]),
+            ('["python",  # the interpreter\n          "manage.py"]', ["python", "manage.py"]),
+        ):
+            with self.subTest(value=value):
+                text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {value}")
+                self.assertEqual(self._run_native([argv], text), [[item.replace("$$", "$") for item in argv]])
+
+    def test_spaces_after_command_change_nothing(self):
+        # Two of them, and the list on the lines below, ended a healthy deploy in a traceback.
+        for spaces in ("", " ", "  ", "     "):
+            with self.subTest(len(spaces)):
+                text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command:{spaces}\n          - echo\n          - one")
+                self.assertEqual(self._run_native([["echo", "one"]], text), [])
+
+    def test_a_list_hook_is_found_by_its_place_among_the_hooks(self):
+        listed = LEGACY_COMPOSE.replace(
+            f"      - command: {MIGRATOR}\n",
+            "      # - command: [echo, off]\n      - user: root\n        command: chown x\n      - command: echo one\n      - command: [echo, two]\n"
+            "    pre_stop:\n      - command: [echo, bye]\n",
+        )
+        override = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, three]")
+        resolved = [["chown", "x"], ["echo", "one"], ["echo", "two"], ["echo", "three"]]
+        self.assertEqual(self._run_native(resolved, listed, override), resolved[1:])
+
+    def test_a_list_hook_repeated_by_an_override_runs_once(self):
+        # Compose drops the repeated hook too.
+        text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, one]")
+        self.assertEqual(self._run_native([["echo", "one"]], text, text), [["echo", "one"]])
+
+    def test_a_list_hook_that_cannot_be_placed_is_left_to_compose(self):
+        # For example an override file with `post_start: !override`.
+        text = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", "command: [echo, one]")
+        self.assertEqual(self._run_native([["echo", "one"], ["echo", "two"]], text), [])
+
 
 class MigratorFlagTests(unittest.TestCase):
     def test_bare_run_passes_no_flags(self):
@@ -242,6 +294,53 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         self.assertIn('org.dlux.restart: "safe"', updated)
         self.assertIn("  celery:", updated)
 
+    def test_a_hook_written_as_a_list_becomes_the_same_command(self):
+        listed = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", 'command: ["sh", "-c", "echo $$HOME"]')
+        self.assertNotEqual(listed, LEGACY_COMPOSE)
+        updated = _transform_post_start_to_label(listed, "demo")
+        self.assertNotIn("post_start:", updated)
+        self.assertIn("""org.dlux.post-start: "sh -c 'echo $$HOME'\"""", updated)
+        quoted = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", """command: ["echo", "it's \\"so\\""]""")
+        label = next(line for line in _transform_post_start_to_label(quoted, "demo").splitlines() if "org.dlux.post-start" in line)
+        self.assertEqual(shlex.split(yaml.safe_load(label)["org.dlux.post-start"]), ["echo", 'it\'s "so"'])
+
+    def test_a_hook_with_more_than_a_plain_command_keeps_it(self):
+        """A label holds no user or environment, and nothing but one line is read."""
+        for written in ("command: python x\n        user: root",
+                        'command: ["sh", "-c", "id"]\n        environment:\n          STEP: collect',
+                        "command:\n          - sh\n          - -c\n          - id", "command: >-\n          python x",
+                        "command: python x\n          --flag", "user: root\n        command: python x", "command: &same python x"):
+            with self.subTest(written):
+                hook = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", written)
+                self.assertNotEqual(hook, LEGACY_COMPOSE)
+                self.assertEqual(_transform_post_start_to_label(hook, "demo"), hook)
+                updater = hook.replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+                self.assertEqual(_transform_post_start_to_label(updater, "demo"), updater, "no second runner")
+
+    def test_a_quoted_command_becomes_the_same_words(self):
+        for written, words in (('"python x --name \\"a b\\""', ["python", "x", "--name", "a b"]),
+                               ("'python x ''a b'' y'", ["python", "x", "a b", "y"]),
+                               ('sh -c "echo $$HOME"  # why', ["sh", "-c", "echo $$HOME"])):
+            with self.subTest(written):
+                updated = _transform_post_start_to_label(
+                    LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {written}"), "demo")
+                label = next(line for line in updated.splitlines() if "org.dlux.post-start" in line)
+                self.assertEqual(shlex.split(yaml.safe_load(label)["org.dlux.post-start"]), words)
+
+    def test_the_escape_of_a_dollar_sign_in_a_label_is_undone(self):
+        from composer.launcher import DockerComposeLauncher
+
+        config = {"services": {"web": {"labels": {"org.dlux.post-start": "sh -c 'echo $${X:-none}'"}}}}
+        self.assertEqual(DockerComposeLauncher().parse_post_start_labels(config), [("web", "sh -c 'echo ${X:-none}'")])
+
+    def test_a_list_that_cannot_be_read_here_keeps_its_hook(self):
+        for command in ("[python, manage.py]", '["python",  # why'):
+            with self.subTest(command):
+                listed = LEGACY_COMPOSE.replace(f"command: {MIGRATOR}", f"command: {command}")
+                self.assertEqual(_transform_post_start_to_label(listed, "demo"), listed)
+                updater = listed.replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+                self.assertEqual(_transform_post_start_to_label(updater, "demo"), updater, "no second runner")
+
     def test_already_labelled_compose_is_left_alone(self):
         self.assertEqual(
             _transform_post_start_to_label(LABELLED_COMPOSE, "demo"), LABELLED_COMPOSE
@@ -272,6 +371,20 @@ class PostStartLabelMigrationTests(unittest.TestCase):
         )
         updated = _transform_post_start_to_label(missing, "demo")
         self.assertIn("python -m tools.dlux_runtime_supervisor --no-watch", updated)
+
+    def test_labels_written_as_a_list_stay_a_list(self):
+        hook = LEGACY_COMPOSE.replace('      org.dlux.restart: "safe"\n', '      - "org.dlux.restart=safe"\n')
+        self.assertNotEqual(hook, LEGACY_COMPOSE)
+        none = hook.replace(
+            "    post_start:\n      # keep collectstatic on the runtime-active release\n"
+            f"      - command: {MIGRATOR}\n",
+            "",
+        ).replace("  db:\n", "  dlux-updater:\n    image: demo:latest\n  db:\n", 1)
+        for source, command in ((hook, MIGRATOR), (none, DEFAULT_MIGRATOR_COMMAND)):
+            updated = _transform_post_start_to_label(source, "demo")
+            self.assertIn(
+                f'    labels:\n      - "org.dlux.post-start={command}"\n      - "org.dlux.restart=safe"\n', updated)
+            self.assertEqual(_transform_post_start_to_label(updated, "demo"), updated)
 
     def test_transform_is_idempotent(self):
         once = _transform_post_start_to_label(LEGACY_COMPOSE, "demo")

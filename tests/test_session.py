@@ -72,6 +72,59 @@ class HangupGuardTests(unittest.TestCase):
             self.assertIn("stderr after hangup", logged)
 
     @POSIX_ONLY
+    def test_a_hangup_in_the_middle_of_a_line_does_not_end_the_run(self):
+        """Python refuses a second write to a stream while the first one is still going on."""
+        script = textwrap.dedent(
+            """
+            import os, signal, sys, threading
+            sys.path.insert(0, sys.argv[1])
+            from composer.session import install_hangup_guard, terminal_detached
+
+            reader, writer = os.pipe()
+            os.dup2(writer, 1)
+            install_hangup_guard()
+            threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGHUP)).start()
+            threading.Timer(0.8, os.read, (reader, 1 << 20)).start()
+            print("x" * (1 << 17), flush=True)
+            assert terminal_detached()
+            print("after hangup", flush=True)
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "detached.log")
+            result = subprocess.run([sys.executable, "-c", script, str(REPO_ROOT)], stderr=subprocess.PIPE, text=True,
+                                    env=dict(os.environ, COMPOSER_DETACH_LOG=log_path), timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            logged = Path(log_path).read_text(encoding="utf-8")
+            self.assertIn("keeps running detached", logged)
+            self.assertIn("after hangup", logged)
+
+    @POSIX_ONLY
+    def test_a_pipe_as_the_console_log_ends_no_run_whose_terminal_closed(self):
+        """Whoever reads it may be gone with the terminal, or stop reading."""
+        script = textwrap.dedent(
+            """
+            import os, signal, sys
+            sys.path.insert(0, sys.argv[1])
+            from composer.session import install_hangup_guard
+
+            install_hangup_guard()
+            os.kill(os.getpid(), signal.SIGHUP)
+            print("x" * (1 << 18), flush=True)
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = os.path.join(tmp, "pipe")
+            os.mkfifo(pipe)
+            reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, reader)
+            env = {**os.environ, "COMPOSER_LOG_FILE": pipe}
+            env.pop("COMPOSER_DETACH_LOG", None)
+            result = subprocess.run([sys.executable, "-c", script, str(REPO_ROOT)], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @POSIX_ONLY
     def test_ctrl_c_still_cancels_after_the_guard_is_installed(self):
         script = textwrap.dedent(
             """
@@ -117,8 +170,8 @@ class HangupGuardTests(unittest.TestCase):
                 launcher = DockerComposeLauncher()
                 with (
                     patch.object(sys, "argv", ["composer"] + argv),
-                    patch("composer.launcher.install_hangup_guard") as guard,
-                    patch("composer.launcher.parse_args", side_effect=SystemExit(0)),
+                    patch("composer.launcher.routing.install_hangup_guard") as guard,
+                    patch("composer.launcher.pipeline_settings.parse_args", side_effect=SystemExit(0)),
                     patch.object(
                         DockerComposeLauncher, "handle_log", return_value=None
                     ),

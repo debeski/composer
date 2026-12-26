@@ -1,3 +1,5 @@
+"""The agent's memory across restarts: its credentials, the events it still has to send, and the commands it has seen. SQLite, on its own volume."""
+
 import json
 import os
 import sqlite3

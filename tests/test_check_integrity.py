@@ -13,6 +13,8 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -305,6 +307,15 @@ class ServiceStateTests(unittest.TestCase):
         self.assertTrue(DockerComposeLauncher._crash_looping(looping))
         self.assertFalse(DockerComposeLauncher._crash_looping(settled))
 
+    def test_a_loop_is_seen_whatever_digits_docker_prints(self):
+        # Docker drops the trailing zeros of StartedAt.
+        now = datetime(2026, 12, 25, 12, 0, 30, tzinfo=timezone.utc)
+        for digits in range(10):
+            started = "2026-12-25T12:00:00" + ("." + "123456789"[:digits] if digits else "") + "Z"
+            entry = {"state": "running", "restarts": 9, "started_at": started}
+            with self.subTest(started):
+                self.assertTrue(DockerComposeLauncher._crash_looping(entry, now=now))
+
     def test_a_healthy_stack_passes(self):
         now = datetime.now(timezone.utc).isoformat()
         result = self._states(
@@ -408,6 +419,28 @@ class CeleryProbeTests(unittest.TestCase):
         self.assertEqual(reason, "")
         self.assertIsNone(check)
 
+    def test_the_probe_reads_every_form_of_the_app_celery_accepts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in (
+                ("celery.py", ""),
+                ("proj/__init__.py", ""),
+                ("proj/celery.py", "app = object()\n"),
+                ("strict/__init__.py", ""),
+                ("strict/celery.py", "raise RuntimeError('no settings here')\n"),
+                ("shop/__init__.py", "queue = object()\n"),
+            ):
+                path = Path(folder, name)
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            found = {}
+            for app in ("proj", "proj.celery", "proj.celery:app", "proj.celery.app", "strict.celery.app", "shop.queue",
+                        "shop.celery", "shop.celery.app", "gone", "gone.celery", "gone.celery.app"):
+                run = subprocess.run([sys.executable, "-B", "-c", DockerComposeLauncher.CELERY_PROBE, app],
+                                     cwd=folder, capture_output=True, text=True, check=True)
+                found[app] = json.loads(run.stdout)["app"]
+        self.assertEqual([app for app, there in found.items() if not there],
+                         ["shop.celery", "shop.celery.app", "gone", "gone.celery", "gone.celery.app"])
+
 
 class CeleryRemovalTests(_Project):
     """#4: `--fix` removes celery once worker exists and the image cannot run it."""
@@ -433,7 +466,7 @@ class CeleryRemovalTests(_Project):
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"services": {s: {} for s in services}}), stderr="")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        with patch("composer.worker_migration.shutil.which", return_value="/usr/bin/docker"):
+        with patch("composer.worker_migration.celery_removal.shutil.which", return_value="/usr/bin/docker"):
             outcome = wm.retire_celery(str(self.root), ["compose.yml"], command_runner=runner)
         self.assertTrue(outcome["applied"])
         self.assertEqual(outcome["files"], ["compose.dev.yml", "compose.yml"])
@@ -514,6 +547,52 @@ class CheckFixLockTests(_Project):
         collect.assert_not_called()
         self.assertEqual([(r["level"], r["name"]) for r in results], [(FAIL, "check-fix")])
         self.assertEqual(fixed, [])
+
+    def test_a_channel_switch_is_refused_while_another_operation_runs(self):
+        for flags in ({"beta": True}, {"stable": True}):
+            launcher = DockerComposeLauncher()
+            with self.subTest(flags=flags), _in(self.root), check_lock.hold(".", command="composer update"), \
+                    patch.object(launcher, "_collect_checkup") as collect:
+                results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, **flags))
+            collect.assert_not_called()
+            self.assertEqual([(r["level"], r["name"]) for r in results], [(FAIL, "composer-channel-switch")])
+            self.assertIn("'composer update'", results[0]["message"])
+            self.assertEqual(fixed, [])
+
+    def test_a_channel_switch_holds_the_lock_and_reports_an_interrupted_run(self):
+        launcher = DockerComposeLauncher()
+        lock = self.root / check_lock.LOCK_PATH
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps({"pid": 4242, "host": "abc", "command": "composer update", "started": 1764056000}))
+        held = []
+
+        def collect(args):
+            held.append(json.loads(lock.read_text())["command"])
+            with self.assertRaises(check_lock.CheckFixLockError):
+                with check_lock.hold("."):
+                    pass
+            return [], []
+
+        with _in(self.root), patch.object(launcher, "_collect_checkup", side_effect=collect):
+            _results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, beta=True))
+            launcher.collect_checkup(SimpleNamespace(fix=True, beta=True))
+        self.assertEqual(held, ["check --beta", "check --fix"])
+        self.assertEqual(fixed[0]["name"], "check-fix")
+        self.assertIn("The previous operation ('composer update'", fixed[0]["message"])
+
+    def test_a_plain_check_runs_beside_another_operation(self):
+        launcher = DockerComposeLauncher()
+        with _in(self.root), check_lock.hold("."), \
+                patch.object(launcher, "_collect_checkup", return_value=(["read"], [])):
+            self.assertEqual(launcher.collect_checkup(SimpleNamespace(fix=False)), (["read"], []))
+
+    def test_a_disk_that_stops_a_channel_switch_names_that_command(self):
+        launcher = DockerComposeLauncher()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with _in(self.root), patch.object(launcher, "_collect_checkup", side_effect=[full, ([], [])]):
+            _results, fixed = launcher.collect_checkup(SimpleNamespace(fix=False, beta=True, stable=False))
+        self.assertEqual(fixed[0]["level"], FAIL)
+        self.assertIn("'./start.sh check --beta' again", fixed[0]["fix"])
 
     def test_check_fix_reports_an_interrupted_run(self):
         launcher = DockerComposeLauncher()
@@ -712,10 +791,11 @@ class SteppingStoneTests(_Project):
         return Path(destination)
 
     @contextmanager
-    def _index(self, image=None):
+    def _index(self, image=None, yanked=()):
         """The PyPI index of RELEASES; ``image`` gives every release that ``baked_image`` floor."""
         index = [
-            release_source.ReleaseCandidate(version, f"django_lux-{version}-py3-none-any.whl", "https://x", "0" * 64)
+            release_source.ReleaseCandidate(version, f"django_lux-{version}-py3-none-any.whl", "https://x", "0" * 64,
+                                            yanked=version in yanked)
             for version in RELEASES
         ]
 
@@ -731,13 +811,32 @@ class SteppingStoneTests(_Project):
         ):
             yield
 
-    def _find(self, running, image=None, **kwargs):
-        with self._index(image):
-            return dlux_upgrade_path.stepping_stone(running, **kwargs)
+    def _find(self, running, image=None, yanked=(), **kwargs):
+        with self._index(image, yanked):
+            return dlux_upgrade_path.stone_search.stepping_stone(running, **kwargs)
 
     def test_the_newest_release_this_stack_takes_inline(self):
         self.assertEqual(self._find("1.15.1", below="1.16.5"), "1.15.5")
-        self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+        self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
+
+    def test_a_long_index_gets_as_many_reads_as_it_needs(self):
+        """Six were not enough from 64 releases on, and the operator was told that there is none."""
+        releases = {f"1.15.{number}": None if number <= 90 else 5 for number in range(1, 201)}
+        for newest_inline in (1, 2, 63, 90, 127, 199):
+            with self.subTest(newest_inline=newest_inline), patch.dict(RELEASES, clear=True):
+                RELEASES.update({version: None if index < newest_inline else 5 for index, version in enumerate(releases)})
+                self.probed = []
+                self.assertEqual(self._find("1.15.0"), f"1.15.{newest_inline}")
+                self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
+
+    def test_reads_that_ran_out_are_not_told_as_none(self):
+        with self._index(), self.assertRaises(release_source.ReleaseSourceError):
+            dlux_upgrade_path.stone_search.stepping_stone("1.15.1", limit=1)
+
+    def test_a_yanked_release_is_never_the_stone(self):
+        found = self._find("1.15.1", below="1.16.5", yanked=["1.15.5"])
+        self.assertNotIn(found, (None, "1.15.5"))
+        self.assertNotIn("1.15.5", self.probed)
 
     def test_a_second_check_downloads_no_release_again(self):
         memory = release_source.WheelMemory()
@@ -779,7 +878,7 @@ class SteppingStoneTests(_Project):
         self.assertTrue(advice.startswith("Run './start.sh check --fix' first"))
 
     def test_the_update_command_prints_the_way_out(self):
-        from composer.dlux_package_cli import stack_schema_way_out
+        from composer.dlux_package_cli.availability import stack_schema_way_out
 
         runtime = SimpleNamespace(
             exists=lambda: True,
@@ -788,7 +887,7 @@ class SteppingStoneTests(_Project):
         )
         message = ("DjangoLux 1.16.5 needs stack schema 5 (this stack is on 3): run "
                    "'./start.sh check --fix' with Composer 1.10 or later, first.")
-        with patch("composer.dlux_upgrade_path.stepping_stone", return_value="1.15.5") as stone:
+        with patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value="1.15.5") as stone:
             text = stack_schema_way_out(message, runtime, channel="stable")
         self.assertTrue(text.startswith("DjangoLux 1.16.5 needs stack schema 5 (this stack is on 3)."))
         self.assertIn("--version 1.15.5", text)
@@ -797,13 +896,14 @@ class SteppingStoneTests(_Project):
 
     def test_the_stored_files_check_names_the_stone(self):
         launcher = DockerComposeLauncher()
-        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True}
+        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True,
+                   "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             _in(self.root),
-            patch("composer.checkup.media_migration.inspect", return_value=exposed),
+            patch("composer.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 1)),
             patch.object(launcher, "_baked_dlux_release", return_value="1.15.1"),
-            patch("composer.dlux_upgrade_path.stepping_stone", return_value="1.15.5"),
+            patch("composer.dlux_upgrade_path.stone_search.stepping_stone", return_value="1.15.5"),
         ):
             result = launcher._check_media_privacy()
         self.assertEqual(result["level"], FAIL)
@@ -819,7 +919,7 @@ class SteppingStoneTests(_Project):
             found = dlux_upgrade_path.find_stone((1, 11, 0), baked="1.11.0")
         self.assertIsNone(found.stone)
         self.assertEqual((found.held, found.baked), ("1.15.0b1", "1.11.0"))
-        self.assertLessEqual(len(self.probed), dlux_upgrade_path.MAX_PROBES)
+        self.assertLessEqual(len(self.probed), len(RELEASES).bit_length() + dlux_upgrade_path.SPARE_PROBES)
         advice = dlux_upgrade_path.media_way_out(running=(1, 11, 0), stamp=None, **found._asdict())
         self.assertNotIn("dlux update --version", advice)
         self.assertIn("bakes DjangoLux 1.11.0", advice)
@@ -873,8 +973,8 @@ class SteppingStoneTests(_Project):
     def test_the_panel_advises_the_image_on_an_old_image(self):
         reason = self._panel_reason(lambda: "1.11.0")
         self.assertNotIn("dlux update --version", reason)
-        self.assertIn("bakes DjangoLux 1.11.0", reason)
-        self.assertIn("project image on DjangoLux 1.16.0 or later", reason)
+        self.assertIn("image on DjangoLux 1.16.0 or later", reason)
+        self.assertIn("'./start.sh update'", reason)
 
     def test_the_panel_keeps_the_stone_on_an_image_that_meets_the_floor(self):
         reason = self._panel_reason(lambda: "1.15.0")
@@ -896,7 +996,7 @@ class SteppingStoneTests(_Project):
         with (
             patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
             patch("composer.executor_client.reads_via_executor", return_value=True),
-            patch("composer.dlux_package_cli.read_baked_dlux", side_effect=AssertionError("the agent ran docker")),
+            patch("composer.dlux_package_cli.image_version.read_baked_dlux", side_effect=AssertionError("the agent ran docker")),
             patch("composer.executor_client.read", return_value={"baked_dlux_version": "1.15.0"}) as read,
         ):
             self.assertEqual(cli.resident_baked_probe()(), "1.15.0")
@@ -914,7 +1014,7 @@ class SteppingStoneTests(_Project):
         with (
             patch.dict(os.environ, {"WEB_IMAGE": "acme/app:latest"}),
             patch("composer.executor_client.reads_via_executor", return_value=False),
-            patch("composer.dlux_package_cli.read_baked_dlux", return_value="1.15.0b2") as read,
+            patch("composer.dlux_package_cli.image_version.read_baked_dlux", return_value="1.15.0b2") as read,
         ):
             self.assertEqual(cli.resident_baked_probe()(), "1.15.0b2")
         read.assert_called_once_with("acme/app:latest")
@@ -938,10 +1038,11 @@ class SteppingStoneTests(_Project):
         from composer import guidance
 
         launcher = DockerComposeLauncher()
-        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True}
+        exposed = {"files": {".proxy/Caddyfile": "legacy"}, "custom": [], "exposed": True,
+                   "rewritable": [".proxy/Caddyfile"], "old": []}
         with (
             self._index(image=">=1.15.0b1"),
-            patch("composer.checkup.media_migration.inspect", return_value=exposed),
+            patch("composer.media_migration.inspect", return_value=exposed),
             patch.object(launcher, "_running_dlux_version", return_value=(1, 11, 0)),
             patch.object(launcher, "_baked_dlux_release", return_value="1.11.0"),
         ):
@@ -971,8 +1072,8 @@ class OperationsPreviewTests(_Project):
         previous = os.getcwd()
         os.chdir(self.root)
         try:
-            with patch.object(ops, "_PREVIEWABLE", ()), \
-                    patch.multiple(ops, **{name: (lambda _launcher, value=value: value) for name, value in quiet.items()}):
+            with patch.object(ops.deployment_check, "_PREVIEWABLE", ()), \
+                    patch.multiple(ops.deployment_check, **{name: (lambda _launcher, value=value: value) for name, value in quiet.items()}):
                 repairs, _digest = ops._dry_run_repairs(launcher, SimpleNamespace(file=None))
         finally:
             os.chdir(previous)

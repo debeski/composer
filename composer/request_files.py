@@ -15,19 +15,16 @@ import errno
 import json
 import os
 import stat
-import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Iterable, Optional, Tuple, Union
+from typing import Any, Iterable, Optional, Tuple
 
-PathLike = Union[str, os.PathLike]
+from .volume_files import is_on_a_volume, log_refusal, open_file, PathLike, reached, refuse, set_aside_in
 
 #: The ceiling for one request, trigger or acknowledgement.
 MAX_REQUEST_BYTES = 65536
-#: A refused entry is renamed to ``<name>.refused`` beside it.
-REFUSED_SUFFIX = ".refused"
-#: The same refusal is logged again only after this many seconds.
-LOG_REPEAT_SECONDS = 300.0
+#: ``RecentTokens`` keeps this much of one; DjangoLux writes a UUID.
+MAX_TOKEN = 128
 
 _OPEN_FLAGS = (
     os.O_RDONLY
@@ -35,8 +32,6 @@ _OPEN_FLAGS = (
     | getattr(os, "O_NONBLOCK", 0)
     | getattr(os, "O_CLOEXEC", 0)
 )
-_logged: "OrderedDict[Tuple[str, str], float]" = OrderedDict()
-_LOGGED_MAX = 256
 
 
 def _kind(info: os.stat_result) -> str:
@@ -62,46 +57,6 @@ def _refusal(info: os.stat_result, limit: int) -> Optional[str]:
     return None
 
 
-def _log(path: Path, reason: str, aside: bool) -> None:
-    key = (str(path), reason)
-    now = time.monotonic()
-    last = _logged.get(key)
-    if last is not None and now - last < LOG_REPEAT_SECONDS:
-        return
-    _logged[key] = now
-    _logged.move_to_end(key)
-    while len(_logged) > _LOGGED_MAX:
-        _logged.popitem(last=False)
-    print(f"⚠ refused {path}: {reason}; {'set aside, ' if aside else ''}not read", flush=True)
-
-
-def set_aside(path: PathLike) -> Optional[Path]:
-    """Rename ``path`` out of the way without opening or following it.
-
-    ``<name>.refused`` is reused, so repeated plants do not pile up; a planted
-    directory under that name falls back to a unique one. None when the rename
-    is not possible (the entry is still never read).
-    """
-    source = Path(path)
-    for name in (f"{source.name}{REFUSED_SUFFIX}", f"{source.name}{REFUSED_SUFFIX}-{time.time_ns()}"):
-        target = source.with_name(name)
-        try:
-            os.replace(source, target)
-            return target
-        except FileNotFoundError:
-            return None
-        except OSError:
-            continue
-    return None
-
-
-def refuse(path: PathLike, reason: str, *, aside: bool = True) -> None:
-    path = Path(path)
-    if aside:
-        set_aside(path)
-    _log(path, reason, aside)
-
-
 def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
                aside: bool = True) -> Optional[Tuple[bytes, os.stat_result]]:
     """``(data, fstat)`` for a regular file of at most ``limit`` bytes, else None.
@@ -113,13 +68,23 @@ def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
     """
     path = Path(path)
     try:
-        info = os.lstat(path)
+        with reached(path.parent, make=False) as folder:
+            return read_in(folder, path.name, limit, aside=aside, where=path)
+    except OSError:
+        return None
+
+
+def read_in(folder: int, name: str, limit: int = MAX_REQUEST_BYTES, *, aside: bool = True,
+            where: PathLike = "") -> Optional[Tuple[bytes, os.stat_result]]:
+    """``read_bytes`` for ``name`` in an opened folder."""
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
     except OSError:
         return None
     reason = _refusal(info, limit)
     if reason is None:
         try:
-            descriptor = os.open(path, _OPEN_FLAGS)
+            descriptor = os.open(name, _OPEN_FLAGS, dir_fd=folder)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -135,7 +100,9 @@ def read_bytes(path: PathLike, limit: int = MAX_REQUEST_BYTES, *,
                     if len(data) <= limit:
                         return data, info
                     reason = f"it is larger than {limit} bytes"
-    refuse(path, reason, aside=aside)
+    if aside:
+        set_aside_in(folder, name)
+    log_refusal(where or name, reason, aside)
     return None
 
 
@@ -158,28 +125,91 @@ def read_object(path: PathLike, limit: int = MAX_REQUEST_BYTES, *, aside: bool =
     return value if isinstance(value, dict) else {}
 
 
-def append_text(path: PathLike, text: str) -> bool:
-    """Append ``text`` to a regular file, never through a link and never blocking.
+def document_token(document: dict) -> str:
+    """The ``token`` of a request or ack, or "" when it has none that can be written as text and kept in an ack."""
+    token = str(document.get("token") or "").strip()
+    if len(token) > MAX_TOKEN:
+        return ""
+    try:
+        token.encode("utf-8")
+    except UnicodeEncodeError:
+        return ""
+    return token
+
+
+def writable(text) -> str:
+    """``text`` as it can be printed and written: half a character, which JSON can hold, becomes ``?``."""
+    return str(text or "").encode("utf-8", "replace").decode("utf-8")
+
+
+def is_device(path: PathLike) -> bool:
+    """A name under ``/dev/`` or ``/proc/``, such as ``/dev/stdout``: an operator gave it, for no service can put it there."""
+    name = os.path.normpath(os.fspath(path))
+    return name.startswith(("/dev/", "/proc/")) and not name.startswith("/dev/shm/")
+
+
+def _regular_append(path: PathLike, extra: int) -> Optional[int]:
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | extra
+    try:
+        descriptor = open_file(path, flags, 0o664)
+    except OSError:
+        return None
+    # A device or a pipe somebody reads is their own choice. A pipe nobody empties loses the text and holds nothing up.
+    os.set_blocking(descriptor, not stat.S_ISFIFO(os.fstat(descriptor).st_mode))
+    return descriptor
+
+
+def _open_append(path: PathLike) -> Optional[int]:
+    """A descriptor that appends to a regular file, or None. Never through a link and never blocking.
 
     A FIFO opened for writing with no reader would hang the caller; a symlink
-    would send Composer's bytes elsewhere. Both are refused (False).
+    would send Composer's bytes elsewhere. Both are refused and set aside.
     """
-    path = Path(path)
     flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
              | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, flags, 0o664)
+        descriptor = open_file(path, flags, 0o664)
     except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
-            refuse(path, "it is not a regular file", aside=True)
-        return False
-    with os.fdopen(descriptor, "ab") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            refuse(path, "it is not a regular file", aside=True)
-            return False
-        stream.write(text.encode("utf-8"))
-    return True
+        if exc.errno in (errno.ELOOP, errno.ENXIO):
+            refuse(path, "it is not a regular file")
+        return None
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        refuse(path, "it is not a regular file")
+        return None
+    return descriptor
+
+
+def open_log(path: PathLike) -> Optional[int]:
+    """A descriptor that appends to the console log, or None when it cannot be written.
+
+    On a runtime volume a link or a pipe is set aside and the log starts again under
+    its name; an operator's own link is followed. A device is opened as it is. A folder is left alone, and no missing folder is made.
+    """
+    if is_device(path):
+        try:
+            return os.open(path, os.O_WRONLY | os.O_APPEND | getattr(os, "O_CLOEXEC", 0))
+        except OSError:
+            return None
+    if os.path.isdir(path) and not (os.path.islink(path) and is_on_a_volume(path)):
+        return None
+    if not is_on_a_volume(path):
+        # An operator's own file: a link of theirs is followed, and nothing of theirs is renamed.
+        return _regular_append(path, 0)
+    descriptor = _open_append(path)
+    return _open_append(path) if descriptor is None else descriptor
+
+
+def append_log(path: PathLike, text: str) -> None:
+    """Append ``text`` to the console log; a log that cannot be written never stops what it tells about."""
+    descriptor = open_log(path)
+    if descriptor is None:
+        return
+    try:
+        with os.fdopen(descriptor, "ab") as stream:
+            stream.write(text.encode("utf-8", "replace"))
+    except OSError:
+        pass
 
 
 def is_regular(path: PathLike) -> bool:
@@ -217,7 +247,7 @@ class RecentTokens:
         return cls(tokens)
 
     def add(self, token: Optional[str]) -> None:
-        token = str(token or "").strip()[:128]
+        token = str(token or "").strip()[:MAX_TOKEN]
         if not token:
             return
         self._tokens[token] = None

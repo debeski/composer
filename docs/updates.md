@@ -143,10 +143,17 @@ states (`requires.stack_schema` in its release manifest). One that does not say 
 judged by the higher of its `org.dlux.stack-schema` label and the stack floor of the
 DjangoLux its `org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16
 needs schema 5); an image with neither, such as the database, needs nothing. What the
-deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an unstamped stack is
-not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
+deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`). A stack without one is
+judged only by `celery` and no `worker`, below. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
 N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
 server first, then update."
+
+A stack without a schema stamp is judged by one thing its files do say: `celery` and no
+`worker` is older than schema 5. DjangoLux from 1.16 on finishes an update in `worker`,
+so its image, taken from the Updates card of such a stack, is refused before a container
+changes, with [the way up](stack-migrations.md#a-djangolux-older-than-116); DjangoLux then
+opens the site again and shows the reason. From the shell `./start.sh update` adds
+`worker` itself.
 
 The same gate reads the oldest Composer the image's DjangoLux works with
 (`requires.services.composer` in the release manifest inside its package), in a
@@ -361,7 +368,13 @@ The newest-release choice skips releases quarantined on this deployment (below) 
 offers the next newest eligible one, or reports none available; the report lists
 them as `quarantined`, and a check pinned to one with `--version` publishes it with
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
-card does not offer a release that already failed here.
+card does not offer a release that already failed here. A release yanked on PyPI is
+not offered either.
+
+For a DjangoLux from before 1.16 whose newest release cannot be installed inline, `error`
+carries a short text beside `reason`: how far behind it is, that neither button of the
+card can help, and what to run on the server. Its card shows `error` as it is written and
+drops the green tick; `reason` it never shows.
 
 A check that fails publishes `available: false` with the reason in `error`. When the
 offered release needs a newer Composer than the one running, `error` reads
@@ -390,9 +403,12 @@ index and tops it up from release pages:
   settling for what it found.
 
 A release page gets the same trust as the index: an approved HTTPS host, a SHA-256
-digest, and then the same attestation and digest checks on the download. A yanked
-release is ignored. Finding a release this way does not choose it: the channel and
-the quarantine still decide.
+digest, and then the same attestation and digest checks on the download. Finding a
+release this way does not choose it: the channel and the quarantine still decide.
+
+A release yanked on PyPI is never chosen for an unpinned check or update, nor named as
+a step on the way to a newer one. `--version` still installs it, and a deployment that
+already runs it stays on it until a newer release is out.
 
 ### Applying a release: `dlux update`
 
@@ -412,22 +428,35 @@ the quarantine still decide.
    not run (PyPI's provenance did not download, the verifier timed out or
    crashed). A slow or dropping link is ridden out: the index read, the download
    and a check that could not run are each tried three times, 10 and 30 seconds
-   apart, before the release is refused. An invalid attestation or a digest
+   apart, before the release is refused. Every wait is told as it begins, with the
+   reason and its length: by `dlux update` and `dlux check` on the console, by an
+   update from the Updates card in its log. An invalid attestation or a digest
    mismatch is never tried again;
-3. unpacks only the `dlux` package and its `django_lux-*.dist-info` into the
-   runtime volume's `staging/`. Any other top-level entry in the wheel (a
+3. unpacks only the `dlux` package and its `django_lux-*.dist-info`: from the Updates
+   card into the runtime volume's `staging/`, from the command line into the
+   container's own temporary folder. Any other top-level entry in the wheel (a
    `sitecustomize.py`, a `.pth` file, another package) refuses the release, so
    nothing but DjangoLux reaches the app's interpreter path. So does an archive
-   that unpacks to more than 256 MB, or one the volume has no room for with 16 MB
+   that unpacks to more than 256 MB, or one that folder has no room for with 16 MB
    to spare (the message names the free space). A copy that is not staged, after
-   a refusal or a failure, is removed;
+   a refusal or a failure, is removed. A release appears in `releases/` only when it
+   is whole, so a volume that fills up on the way leaves nothing a rollback could
+   pick. A release staged again needs room for its second copy until then. The
+   volume's folders must be folders of its own: anything else named `releases/` refuses
+   an update and a rollback at once, and anything else named `staging/`, `failed/` or
+   `downloads/` is renamed to `<name>.refused` when Composer uses it. The start of an
+   update, of a rollback and of the agent makes these three folders again when they are
+   none. What a stopped run left there is cleaned up first, and a release it had put
+   aside gets its name back;
 4. refuses a release whose `requires.baked_image` floor the project image is
    below, read the way DjangoLux's supervisor reads it, before the backup: the
    supervisor would keep serving the baked DjangoLux, so activating it would only
    report a success that is not running. Composer reads the baked version as the
    rollback does ([below](#rolling-back-dlux-rollback)); when it cannot, the floor
    is not checked;
-5. takes a backup ([below](#backups));
+5. refuses, with nothing changed, when the deployment's secrets cannot be read or are
+   incomplete and step 7 needs them: to recreate a service, or to read the Compose files
+   (`${VAR:?}`, a missing `env_file`). Otherwise it takes a backup ([below](#backups));
 6. activates it under `state/active.json`;
 7. brings up the services that load DjangoLux (by default `web`, `worker` and
    `celery`, each where the stack defines it; `--restart-service` or
@@ -462,8 +491,33 @@ anyway: a healthy retry renames its record to `failed/<version>.retried-<UTC tim
 which is kept and no longer counts as a quarantine, and a retry that fails again
 sets the earlier record aside the same way before recording the new failure.
 
-Exit `3` means the rollback was also unhealthy: a deployment that needs a human, and
-one a caller must not retry.
+Exit `3` means the rollback was also unhealthy, or could not be written to the runtime
+volume: a deployment that needs a human, and one a caller must not retry. A quarantine
+that could not be recorded does not stop the rollback; the output says so.
+
+**Why it failed.** The message names the reason in one line: the failed system check
+or the exception a start-up step ended with (`worker did not start: dlux.W201: …`),
+how the step ended when it says neither (killed for memory, its exit code), Compose's
+own error, or the services that did not become healthy with what the first of them
+logged since its start. A start-up step is read from the container Compose keeps of it,
+since Compose quotes only its last ten lines. The same line is the quarantine's reason
+and what DjangoLux's card shows. The terminal prints the failed step, the services'
+state and their last log lines before it.
+
+**Reports.** With `--status-file` (the resident pair always passes it) the update
+writes two files as it works:
+
+- the status file, at every step: `kind: package`, `mode`, the DjangoLux request's
+  `request_token`, `step`, a `log` of the steps so far, and `status`. The statuses are
+  `downloading`, `checking`, `verifying`, `backing_up`, `staging`, `switching`,
+  `restarting`, `verifying_health` and `rolling_back`, then `completed`, `rolled_back`
+  or `failed` with `message` and `error`. The proxy serves this file to anyone, so it
+  never holds more than the one line on a failure, without addresses and without the
+  names and values a database error quotes;
+- `package-update-result.json` beside it, at the end: the same outcome with the line in
+  full, `rolled_back`, and the whole failure in `detail`. No proxy route leads to it.
+  DjangoLux's worker reads it (from 1.20.0b2 on; an earlier one reads the status file
+  and shows an update that was undone as failed, with the reason).
 
 ### Rolling back: `dlux rollback`
 
@@ -472,7 +526,8 @@ below the active one that is newer than the DjangoLux baked into the project ima
 else the image's own release. `--version X` names the target instead: a staged
 release below the active one, or the baked version for the image's own release.
 Any other version is refused with nothing changed, and the message lists the
-targets there are. DjangoLux's runtime supervisor runs a volume release
+targets there are. A rollback without the secrets that the restart needs is refused as
+an update is (step 5 above). DjangoLux's runtime supervisor runs a volume release
 only when it is newer than the baked one, so an older staged release would be
 activated and never run. Composer reads the baked version from the image in a fresh
 `web` container (`docker compose run --rm --no-deps`, `DLUX_BAKED_VERSION` else
@@ -598,8 +653,9 @@ pulling anything.
   manual `docker compose pull`). Between scheduled checks the watched images' local
   digests are polled every 30 s, and a moved digest re-publishes immediately, so an
   already-installed update stops being advertised within seconds instead of
-  lingering until the next check. An unreadable local digest is "unknown" and never
-  triggers a re-publish.
+  lingering until the next check. While Docker or the executor does not answer, the
+  digest read last stands in; without one the image is published as not available
+  with `local_unknown: true`, and the first digest that can be read corrects it.
 - **What the update brings.** For an available image, Composer also reads remote
   image labels once and publishes two independent, optional fields. `version` comes
   from `COMPOSER_VERSION_LABEL` (default `org.opencontainers.image.version`).
@@ -628,7 +684,8 @@ the deployment's document; `--availability-file PATH` instead writes to that pat
 the CLI's filesystem. Deployments without a configured image publisher keep
 diagnostic behavior, and outside a configured deployment, image discovery falls back
 to `COMPOSER_CHECK_IMAGE`, `WEB_IMAGE`, then the Compose agent block. A stopped
-service or unwritable runtime file returns exit `1` and a stderr diagnostic; `--json`
+service, an unwritable runtime file or a local image that cannot be read returns exit
+`1` with a diagnostic; `--json`
 still prints the checked document when publication fails. Exit codes:
 [commands](commands.md#agent-check).
 

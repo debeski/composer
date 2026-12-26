@@ -89,6 +89,17 @@ class UpdateCommandTests(unittest.TestCase):
             launcher.configure_update([])
         self.assertEqual(launcher.status_file, "env.json")
 
+    def test_the_compact_form_takes_the_version_gate_s_settings_too(self):
+        settings = {"COMPOSER_VERSION_LABEL": "org.demo.version", "COMPOSER_ACTIVE_VERSION_FILE": "active.json",
+                    "COMPOSER_ACTIVE_VERSION_KEY": "release", "COMPOSER_RUNTIME_GATE_SERVICE": "site"}
+        update, compact = DockerComposeLauncher(), DockerComposeLauncher()
+        with patch.dict(os.environ, settings, clear=True), patch.object(sys, "argv", ["composer", "-u"]):
+            update.configure_update([])
+            compact.configure_start()
+        for name in ("version_label", "active_version_file", "active_version_key", "runtime_gate_service"):
+            with self.subTest(name):
+                self.assertEqual(getattr(compact, name), getattr(update, name))
+
     def test_version_gate_scope_follows_the_named_services(self):
         launcher = DockerComposeLauncher()
         with patch.dict(os.environ, {}, clear=True):
@@ -141,6 +152,18 @@ class UpdateCommandTests(unittest.TestCase):
 
                 self.assertEqual(caught.exception.code, 2)
                 self.assertIn("composer pull", stderr.getvalue())
+
+    def test_run_passes_the_container_s_command_its_own_options(self):
+        for argv in (["web", "sort", "-uo", "/tmp/x", "/tmp/x"], ["-m", "web", "sync", "--update-only"]):
+            with self.subTest(argv=argv):
+                launcher = DockerComposeLauncher()
+                with (
+                    patch.object(sys, "argv", ["composer", "run", *argv]),
+                    patch.object(launcher, "handle_run", side_effect=SystemExit(42)) as handle,
+                    self.assertRaisesRegex(SystemExit, "42"),
+                ):
+                    launcher.run()
+                handle.assert_called_once_with(argv)
 
 
 if __name__ == "__main__":

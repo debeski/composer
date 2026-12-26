@@ -1,12 +1,12 @@
-import json
+"""The status file a deploy writes for DjangoLux and the resident agent."""
+
 import os
-import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
+from . import safe_files
 from .agent_protocol import redact_text
-from .app_permissions import SHARED_FILE_MODE
+from .public_text import public_text
 
 
 class StatusWriterMixin:
@@ -32,9 +32,12 @@ class StatusWriterMixin:
     )
 
     def write_status(self, state: str, *, error: Optional[str] = None, extra: Optional[dict] = None):
+        # The proxy serves the status and the console log to anyone.
+        error = public_text(redact_text(error))[:2000] if error else error
         # Mirror the phase (and any error) into the console log — independent of
         # the status file, so a live progress page can show a readable timeline.
         if hasattr(self, "append_console"):
+            self._console_lines = None  # a new phase, whatever stood before
             self.append_console(f"— {state} —")
             if error:
                 self.append_console(str(error))
@@ -56,7 +59,7 @@ class StatusWriterMixin:
             payload["compose_files"] = list(self.active_compose_files)
         target_images = getattr(self, "gate_images", None)
         if target_images:
-            payload["target_images"] = list(target_images)
+            payload["target_images"] = [public_text(image) for image in target_images]
         target_version = getattr(self, "gate_target_version", None)
         if target_version:
             payload["target_version"] = target_version
@@ -64,26 +67,15 @@ class StatusWriterMixin:
         if active_version:
             payload["active_version"] = active_version
         if error:
-            payload["error"] = redact_text(error)[:2000]
+            payload["error"] = error
         warnings = getattr(self, "deploy_warnings", None)
         if warnings:
-            payload["warnings"] = [redact_text(text)[:1000] for text in warnings]
+            payload["warnings"] = [public_text(redact_text(text))[:1000] for text in warnings]
         if extra:
             payload.update(extra)
 
         try:
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(
-                prefix=f".{target.name}.",
-                suffix=".tmp",
-                dir=str(target.parent),
-            )
-            os.fchmod(fd, SHARED_FILE_MODE)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, sort_keys=True)
-                handle.write("\n")
-            os.replace(tmp, target)
+            safe_files.atomic_write_json(path, payload)
         except Exception:
             # Status reporting must never break a deployment.
             pass

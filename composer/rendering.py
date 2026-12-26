@@ -1,3 +1,5 @@
+"""The panel a run draws in the terminal: its sections, the services and the error."""
+
 from typing import List
 
 from .constants import (

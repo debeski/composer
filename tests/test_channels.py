@@ -142,7 +142,7 @@ class ManifestRequirementTests(unittest.TestCase):
     def test_a_composer_beta_does_not_satisfy_a_stable_service_floor(self):
         from unittest import mock
 
-        with mock.patch("composer.dlux_release_source.read_composer_version", return_value="1.3.14b1"):
+        with mock.patch("composer.dlux_release_source.release_manifest.read_composer_version", return_value="1.3.14b1"):
             with self.assertRaises(ReleaseSourceError) as caught:
                 normalize_manifest(
                     self._manifest(services={"composer": ">=1.3.14"}), "1.8.14",
@@ -175,6 +175,13 @@ class PolicyReadingTests(unittest.TestCase):
         self.assertEqual(channel, "stable")
         self.assertTrue(error)
 
+    def test_a_policy_that_is_not_utf8_reads_stable_and_reports(self):
+        self._write("")
+        (self.state / dlux_channel.POLICY_FILENAME).write_bytes(b'{"schema_version": 1, "channel": "b\xffta"}')
+        channel, error = dlux_channel.read_policy(self.state)
+        self.assertEqual(channel, "stable")
+        self.assertIn("could not be read", error)
+
     def test_a_future_schema_stays_on_stable(self):
         self._write({"schema_version": 99, "channel": "beta"})
         channel, error = dlux_channel.read_policy(self.state)
@@ -184,6 +191,18 @@ class PolicyReadingTests(unittest.TestCase):
     def test_an_unknown_channel_name_is_not_beta(self):
         self._write({"schema_version": 1, "channel": "nightly"})
         self.assertEqual(dlux_channel.read_policy(self.state)[0], "stable")
+
+    def test_a_pipe_a_link_and_endless_brackets_read_as_stable_at_once(self):
+        policy = self.state / dlux_channel.POLICY_FILENAME
+        for plant in (lambda: os.mkfifo(policy), lambda: policy.symlink_to(self.state / "other"),
+                      lambda: policy.write_bytes(b'{"channel": "\xff"}'), lambda: policy.write_text("[" * 60000), lambda: policy.write_text("[" * 250000)):
+            with self.subTest(plant):
+                if policy.exists() or policy.is_symlink():
+                    policy.rename(self.state / f"earlier-{os.urandom(4).hex()}")
+                plant()
+                channel, error = dlux_channel.read_policy(self.state)
+                self.assertEqual(channel, "stable")
+                self.assertIn("policy", error)
 
     def test_a_request_is_pending_until_its_token_is_acknowledged(self):
         request = dlux_channel.request_channel(self.state, "beta")

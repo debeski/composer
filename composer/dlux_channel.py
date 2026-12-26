@@ -25,6 +25,7 @@ from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
 from . import safe_files
+from .volume_files import volume_folder
 
 STABLE = "stable"
 BETA = "beta"
@@ -60,14 +61,14 @@ def read_policy(state_dir) -> tuple:
     """``(channel, error)`` from the published policy. Never raises."""
     path = Path(state_dir) / POLICY_FILENAME
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = safe_files.read_bounded(path).decode("utf-8")
     except FileNotFoundError:
         return STABLE, ""
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return STABLE, f"The release channel policy could not be read ({exc})."
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return STABLE, "The release channel policy is not valid JSON."
     if not isinstance(data, dict):
         return STABLE, "The release channel policy is not an object."
@@ -95,7 +96,7 @@ def request_channel(state_dir, channel, *, requested_by="composer-cli", token=""
         "requested_at": _utc_now(),
         "requested_by": str(requested_by or "")[:150],
     }
-    _atomic_json(Path(state_dir) / REQUEST_FILENAME, payload)
+    _atomic_json(volume_folder(state_dir) / REQUEST_FILENAME, payload)
     return payload
 
 
@@ -134,8 +135,8 @@ def _utc_now() -> str:
 
 def _read_json(path) -> dict:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(safe_files.read_bounded(path))
+    except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 

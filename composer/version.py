@@ -1,3 +1,5 @@
+"""Which Composer this is, read from the release manifest beside the package."""
+
 import json
 from pathlib import Path
 

@@ -142,9 +142,9 @@ class MigrateTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _migrate(self):
+    def _migrate(self, **options):
         with patch("composer.maintenance_migration.shutil.which", return_value="/usr/bin/docker"):
-            return mm.migrate(str(self.root), ["compose.yml"], command_runner=self.docker)
+            return mm.migrate(str(self.root), ["compose.yml"], command_runner=self.docker, **options)
 
     def _commands(self):
         return [" ".join(call) for call in self.docker.calls]
@@ -165,6 +165,18 @@ class MigrateTests(unittest.TestCase):
         self.assertTrue(any("exec -T composer-agent python -m composer maintenance publish" in c for c in commands))
         self.assertTrue(any("up -d --no-deps --force-recreate caddy" in c for c in commands))
         self.assertEqual(outcome["recreated"], ["caddy"])
+
+    def test_check_fix_leaves_the_page_the_running_proxy_mounts(self):
+        """Without the file its container could not start again."""
+        page = self.root / ".proxy" / "maintenance.html"
+        page.write_bytes((FIXTURES / "maintenance-stock-1.8.html").read_bytes())
+        outcome = self._migrate(recreate=False)
+        self.assertTrue(outcome["applied"] and page.is_file())
+        self.assertEqual(outcome["recreated"], [])
+        self.assertTrue((Path(outcome["backup_root"]) / "maintenance-migration" / ".proxy" / "maintenance.html").is_file())
+        self.assertFalse(any("--force-recreate" in command for command in self._commands()))
+        mm.retire_page(self.root)
+        self.assertFalse(page.exists())
 
     def test_a_customised_page_becomes_the_override(self):
         (self.root / ".proxy" / "maintenance.html").write_text("<p>our own page</p>", encoding="utf-8")
@@ -215,6 +227,29 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(env.read_bytes(), data.replace(b"schema 2", b"schema 3", 1))
         self.assertNotIn(env, staged, "the secrets are never written to a proxy candidate")
         self.assertFalse((Path(outcome["backup_root"]) / "maintenance-migration" / ".secrets").exists())
+
+    def test_a_letter_that_is_not_utf8_stops_it_with_nothing_changed(self):
+        path = self.root / ".proxy" / "Caddyfile"
+        data = b"# caf\xe9\n" + path.read_bytes()
+        path.write_bytes(data)
+        with self.assertRaisesRegex(OSError, "Save it as UTF-8"):
+            self._migrate()
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual([entry.name for entry in (self.root / ".proxy").iterdir()], ["Caddyfile"])
+        self.assertFalse((self.root / ".xclude").exists())
+
+    def test_a_candidate_that_cannot_be_written_is_not_left_behind(self):
+        write = Path.write_text
+
+        def full(path, text, **options):
+            if path.name.endswith(".composer-maintenance.tmp"):
+                write(path, text[:20], **options)
+                raise OSError(28, "No space left on device")
+            return write(path, text, **options)
+
+        with patch.object(Path, "write_text", full), self.assertRaisesRegex(OSError, "No space left"):
+            self._migrate()
+        self.assertEqual([entry.name for entry in (self.root / ".proxy").iterdir()], ["Caddyfile"])
 
     def test_a_migrated_stack_is_left_alone(self):
         self._migrate()
@@ -280,7 +315,7 @@ class CheckFindingTests(unittest.TestCase):
         (self.root / "compose.yml").write_text((LEGACY / "compose.yml").read_text(encoding="utf-8"), encoding="utf-8")
         launcher = DockerComposeLauncher()
         launcher.services = ["web", "caddy", "composer-agent"]
-        with patch("composer.checkup.confirm", return_value=False), \
+        with patch("composer.confirmation.confirm", return_value=False), \
                 patch("composer.maintenance_migration.migrate") as migrate:
             launcher._maybe_fix(SimpleNamespace(fix=True, yes=False, file="", dry_run=False, json=False), [])
         migrate.assert_not_called()

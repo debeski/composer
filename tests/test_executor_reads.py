@@ -201,7 +201,7 @@ class ExecutorHandlerTests(unittest.TestCase):
     def test_a_compose_file_outside_the_project_is_refused(self):
         result = self._handle("services_state", {"file": "other.yml"})
         self.assertEqual(result["state"], "succeeded")  # a sibling file in the project is fine
-        with patch("composer.executor_ops._compose_runtime", return_value=None):
+        with patch("composer.executor_ops.dispatch._compose_runtime", return_value=None):
             refused = self._handle("logs_tail", {"service": "web", "lines": 5})
         self.assertEqual(refused["state"], "rejected")
 
@@ -253,23 +253,31 @@ class AgentReadsTests(unittest.TestCase):
 
     def test_the_digest_probe_asks_the_executor_not_docker(self):
         digest = "sha256:" + "b" * 64
-        with patch("composer.watcher.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
+        with patch("composer.watcher.availability.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
                 patch("composer.executor_client.read",
                       return_value={"state": "succeeded", "repo_digests": [f"acme/app@{digest}"]}) as read:
-            self.assertEqual(watcher._local_repo_digest("acme/app:latest"), digest)
+            self.assertEqual(watcher.availability._local_repo_digest("acme/app:latest"), digest)
         read.assert_called_once_with("image_digests", {"image": "acme/app:latest"})
 
     def test_an_unanswered_digest_probe_is_unknown_not_a_change(self):
-        with patch("composer.watcher.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
+        with patch("composer.watcher.availability.subprocess.run", side_effect=AssertionError("the agent ran docker")), \
                 patch("composer.executor_client.read", side_effect=ValueError("busy")):
-            self.assertIsNone(watcher._local_repo_digest("acme/app:latest"))
+            with self.assertRaises(watcher.availability.LocalImageUnknown):
+                watcher.availability._local_repo_digest("acme/app:latest")
+
+    def test_docker_down_behind_the_executor_is_a_failed_read(self):
+        gone = watcher.availability.LocalImageUnknown("Docker did not answer")
+        with patch("composer.executor_ops.reads._readable_images", return_value={"acme/app:latest"}), \
+                patch("composer.watcher._docker_repo_digests", side_effect=gone):
+            result = executor_ops.reads._read_image_digests("one", "acme/app:latest")
+        self.assertEqual((result["state"], result["detail"]), ("failed", "Docker did not answer"))
 
     def test_the_executor_itself_reads_docker_directly(self):
         with patch.dict(os.environ, {"COMPOSER_IN_EXECUTOR": "1"}), \
                 patch("composer.executor_client.read", side_effect=AssertionError("asked itself")), \
-                patch("composer.watcher.subprocess.run",
+                patch("composer.watcher.availability.subprocess.run",
                       return_value=SimpleNamespace(returncode=0, stdout='["acme/app@sha256:' + "c" * 64 + '"]')):
-            self.assertEqual(watcher._local_repo_digest("acme/app:latest"), "sha256:" + "c" * 64)
+            self.assertEqual(watcher.availability._local_repo_digest("acme/app:latest"), "sha256:" + "c" * 64)
 
     def test_an_executor_without_the_read_says_to_update_the_pair(self):
         rejected = proto.build_result(str(uuid.uuid4()), "rejected", exit_code=2,

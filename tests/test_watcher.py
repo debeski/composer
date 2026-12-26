@@ -51,7 +51,7 @@ class WatchLoopTests(unittest.TestCase):
                     patch("composer.watcher.WatchRuntime.maybe_check_availability"), \
                     patch("composer.watcher.WatchRuntime.apply_check_policy",
                           side_effect=one_iteration), \
-                    patch("composer.watcher.time.sleep", side_effect=_Slept) as sleep:
+                    patch("composer.watcher.failure_status.time.sleep", side_effect=_Slept) as sleep:
                 with self.assertRaises(_Slept):
                     run_watch(args)
             sleep.assert_called_once_with(2)
@@ -75,7 +75,7 @@ class WatcherTerminalStatusTests(unittest.TestCase):
                 self.assertEqual(kwargs["env"]["COMPOSER_OPERATION_ID"], operation_id)
                 return SimpleNamespace(returncode=1)
 
-            with patch("composer.watcher.subprocess.run", side_effect=fail_with_operation):
+            with patch("composer.watcher.availability.subprocess.run", side_effect=fail_with_operation):
                 self.assertEqual(run_watch(args), 1)
 
             status = json.loads(Path(args.status_file).read_text(encoding="utf-8"))
@@ -95,7 +95,7 @@ class WatcherTerminalStatusTests(unittest.TestCase):
             )
 
             with patch(
-                "composer.watcher.subprocess.run",
+                "composer.watcher.availability.subprocess.run",
                 return_value=SimpleNamespace(returncode=1),
             ):
                 self.assertEqual(run_watch(args), 1)
@@ -125,7 +125,7 @@ class WatcherTerminalStatusTests(unittest.TestCase):
                 )
                 return SimpleNamespace(returncode=1)
 
-            with patch("composer.watcher.subprocess.run", side_effect=fail_with_status):
+            with patch("composer.watcher.availability.subprocess.run", side_effect=fail_with_status):
                 self.assertEqual(run_watch(args), 1)
 
             status = json.loads(Path(args.status_file).read_text(encoding="utf-8"))
@@ -142,7 +142,7 @@ class WatcherTerminalStatusTests(unittest.TestCase):
             )
 
             with patch(
-                "composer.watcher.subprocess.run",
+                "composer.watcher.availability.subprocess.run",
                 side_effect=OSError("python executable unavailable"),
             ):
                 self.assertEqual(run_watch(args), 127)
@@ -185,7 +185,7 @@ class TerminalStatusDescribesOnlyItsRequestTests(unittest.TestCase):
             _stale_status(args.status_file, self.PREVIOUS_IMAGE_RUN)
             Path(args.trigger_file).write_text(json.dumps({"token": "f4"}), encoding="utf-8")
             with patch.dict(os.environ, {"DLUX_UPDATE_POLICY": "inline"}), \
-                    patch("composer.watcher.subprocess.run") as child:
+                    patch("composer.watcher.availability.subprocess.run") as child:
                 self.assertEqual(run_watch(args), 2)
             child.assert_not_called()
             status = json.loads(Path(args.status_file).read_text(encoding="utf-8"))
@@ -242,7 +242,7 @@ class TerminalStatusDescribesOnlyItsRequestTests(unittest.TestCase):
 
 
 class WatcherAvailabilityTests(unittest.TestCase):
-    @patch("composer.registry.remote_image_labels")
+    @patch("composer.registry.image_reads.remote_image_labels")
     def test_existing_remote_image_version_api_uses_shared_label_lookup(self, labels):
         labels.return_value = {
             "org.opencontainers.image.version": "2.4.0",
@@ -255,9 +255,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
             "2026.7",
         )
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_project_manifest_and_version_are_published_independently(
         self, labels, _remote, _local
     ):
@@ -289,9 +289,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
         self.assertEqual(images[0]["manifest"]["version"], "2026.7")
         self.assertEqual(images[0]["manifest"]["highlights"], ["New report", "Faster imports"])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_manifest_publishes_baked_dlux_version(self, labels, _remote, _local):
         labels.return_value = {
             "org.dlux.project.release-manifest": json.dumps({
@@ -305,9 +305,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
 
         self.assertEqual(images[0]["manifest"]["baked_dlux_version"], "1.5.3")
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_the_stack_schema_label_is_published(self, labels, _remote, _local):
         labels.return_value = {"org.dlux.stack-schema": "5"}
         with patch.dict("os.environ", {}, clear=True):
@@ -319,9 +319,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
             _available, images = check_availability(["example/app:latest"])
         self.assertNotIn("stack_schema", images[0])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_manifest_without_baked_dlux_version_omits_it(self, labels, _remote, _local):
         labels.return_value = {
             "org.dlux.project.release-manifest": json.dumps({
@@ -334,9 +334,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
 
         self.assertNotIn("baked_dlux_version", images[0]["manifest"])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_raw_json_manifest_remains_supported(self, labels, _remote, _local):
         labels.return_value = {
             "org.dlux.project.release-manifest": json.dumps({
@@ -351,9 +351,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
         self.assertTrue(available)
         self.assertEqual(images[0]["manifest"]["version"], "2.4.0")
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_invalid_manifest_does_not_hide_version_or_digest_update(
         self, labels, _remote, _local
     ):
@@ -371,9 +371,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
         self.assertEqual(images[0]["version"], "2.4.0")
         self.assertNotIn("manifest", images[0])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_invalid_base64_manifest_does_not_hide_digest_update(
         self, labels, _remote, _local
     ):
@@ -386,9 +386,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
         self.assertTrue(available)
         self.assertNotIn("manifest", images[0])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:old")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:new", ""))
-    @patch("composer.watcher.remote_image_labels", return_value=None)
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", ""))
+    @patch("composer.watcher.availability.remote_image_labels", return_value=None)
     def test_missing_all_metadata_still_publishes_digest_update(
         self, _labels, _remote, _local
     ):
@@ -399,9 +399,9 @@ class WatcherAvailabilityTests(unittest.TestCase):
         self.assertNotIn("version", images[0])
         self.assertNotIn("manifest", images[0])
 
-    @patch("composer.watcher._local_repo_digest", return_value="sha256:same")
-    @patch("composer.watcher.tag_digest", return_value=("sha256:same", ""))
-    @patch("composer.watcher.remote_image_labels")
+    @patch("composer.watcher.availability._local_repo_digest", return_value="sha256:same")
+    @patch("composer.watcher.availability.tag_digest", return_value=("sha256:same", ""))
+    @patch("composer.watcher.availability.remote_image_labels")
     def test_unchanged_digest_does_not_fetch_optional_metadata(
         self, labels, _remote, _local
     ):

@@ -66,7 +66,7 @@ class StagedCopyTests(_Project):
         source = self.root / "compose.yml"
         source.write_text("services: {}\n", encoding="utf-8")
         before = sorted(path.name for path in self.root.iterdir())
-        with patch("composer.stack_cleanup.os.fsync", side_effect=OSError(28, "No space left on device")):
+        with patch("composer.stack_cleanup.candidate_files.os.fsync", side_effect=OSError(28, "No space left on device")):
             with self.assertRaises(OSError):
                 _stage_candidate(source, "services: {web: {}}\n")
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), before)

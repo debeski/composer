@@ -1,8 +1,10 @@
+"""The secrets file: where it is, reading it, and giving its values to Compose for one run."""
+
 import os
 import shlex
 import stat
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import env_file
 from .constants import ENV_NAME_RE, INHERITED_SECRET_KEYS_ENV
@@ -145,6 +147,27 @@ class SecretsMixin(SubprocessRunnerMixin):
             "   Do not make the secrets file world-readable."
         )
 
+    def injected_compose_vars(self) -> Set[str]:
+        """The variables Composer gives Compose itself, so no file has to hold them.
+
+        ``build_compose_env`` leaves NGINX_PORT out with ``-f``. A start does not stop for that; ``check`` reports it.
+        """
+        return {"COMPOSER_VERSION", *(("NGINX_PORT", "DEBUG", "DEBUG_STATUS") if self.dev_mode else ())}
+
+    def deployed_secrets(self) -> Dict[str, str]:
+        """The values of the file a start loads (``resolve_secrets``), else of the first that has any. Loads nothing."""
+        required = self.required_compose_vars() - self.injected_compose_vars() - set(os.environ)
+        first: Dict[str, str] = {}
+        for path in self.plaintext_env_candidates():
+            try:
+                values = self.parse_env_file(path)
+            except (OSError, ValueError):
+                continue
+            if values and required <= set(values):
+                return values
+            first = first or values
+        return first
+
     def resolve_secrets(self) -> Tuple[bool, str]:
         """Resolve secrets from a plaintext env file: use the first candidate
         (``.env`` → ``secrets/.env`` → ``.secrets/.env``) that both satisfies
@@ -158,11 +181,7 @@ class SecretsMixin(SubprocessRunnerMixin):
         would then hand the deploy to those defaults (e.g. ``admin``/
         ``admin_pass``). Such a candidate is reported instead of loaded."""
         required = self.required_compose_vars()
-        injected = {"COMPOSER_VERSION"}
-        if self.dev_mode:
-            injected.add("NGINX_PORT")
-            injected.add("DEBUG")
-            injected.add("DEBUG_STATUS")
+        injected = self.injected_compose_vars()
 
         inherited_keys = self.inherited_secret_keys()
         if inherited_keys is not None:

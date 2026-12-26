@@ -1,3 +1,5 @@
+"""What the agent and the control plane say to each other: the fields of an event and a command, their limits, and the redaction of every text."""
+
 import json
 import os
 import re

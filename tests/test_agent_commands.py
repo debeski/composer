@@ -150,7 +150,7 @@ class AgentLifecycleCommandTests(unittest.TestCase):
             patch.object(sys, "argv", ["composer", "agent", "update", "-f", "compose.alt.yml"]),
             patch.object(launcher, "configure_agent_update") as configure,
             patch.object(launcher, "extract_config", side_effect=SystemExit(44)),
-            patch("composer.launcher.parse_args") as root_parser,
+            patch("composer.launcher.pipeline_settings.parse_args") as root_parser,
             self.assertRaisesRegex(SystemExit, "44"),
         ):
             launcher.run()
@@ -198,8 +198,11 @@ class UpdateSelfCommandTests(unittest.TestCase):
         self.update_pin.assert_called_once()
         self.assertEqual(pull.call_args.args[0], ["docker", "pull", _PINNED])
         self.assertIsNotNone(pull.call_args.kwargs["progress_callback"])
+        command = version.call_args.args[0]
+        name = command.index("--name")
+        self.assertRegex(command[name + 1], "-composer-version-[0-9a-f]{6}$")
         self.assertEqual(
-            version.call_args.args[0],
+            command[:name] + command[name + 6:],
             [
                 "docker",
                 "run",

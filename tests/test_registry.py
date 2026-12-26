@@ -88,7 +88,7 @@ class BlobRedirectTests(unittest.TestCase):
             seen.append((url, headers))
             return Response()
 
-        with patch.object(registry, "_open", fake_open):
+        with patch.object(registry.registry_http, "_open", fake_open):
             body = _fetch_bytes("https://registry.test/v2/x/blobs/sha256:a", "application/json",
                                 "registry-secret", 5, **kwargs)
         return body, seen

@@ -125,8 +125,8 @@ one `check --fix`.
 
 #### `celery` in an image without Celery
 
-`celery` stays for the project's own tasks. A project image without Celery (Decrees
-2.2), or without the app celery's command names, cannot run it, and the container
+`celery` stays for the project's own tasks. A project image without Celery
+(DjangoLux has none since 1.16), or without the app celery's command names, cannot run it, and the container
 restarts for good. `check` reports the loop (`services` FAIL) and the cause
 (`celery` WARN), and `check --fix` removes celery once `worker` exists, in the same
 run that adds it: the service block leaves `compose.yml` and
@@ -169,7 +169,11 @@ The word is read in any case. A file that says anything else, or cannot be read,
 With `repository`:
 
 - `check` gives the same findings. Where the repair is a file, it says to change it in
-  the repository.
+  the repository. Where a value is missing or wrong (`DLUX_KEY`, `DLUX_FRONT_PROXY`,
+  `ADMIN_PASS`, a sign-in value or Apple's key file, `CADDY_HTTPS`), it says to change it in
+  the settings the pipeline writes to the server, and never to commit it.
+  A step done by hand in a proxy file, such as closing `/media/`, is still named for the
+  server, with the same change to make in the repository.
 - `check --fix` and the Operations card make every repair of the server itself: file
   owners, the app's access to its data, leftover containers, Redis recovery, the published
   maintenance page. They name the file repairs and change none. The card still shows each
@@ -206,6 +210,11 @@ on schema 3 running DjangoLux 1.15.1, with 1.16.5 the newest release:
    `django-lux` pin and rebuild), run `./start.sh check --fix` (schema 5, `worker`),
    and deploy.
 
+Where the proxy file is one `check --fix` does not rewrite (a
+[file in `.nginx/`](proxy.md#a-proxy-file-in-nginx), or its own `/media/` rules), the
+refusal of `dlux update` names that file: it is changed by hand before `check --fix` can
+go past schema 3.
+
 When `check --fix` can reach the schema on the running DjangoLux, the advice is
 `check --fix` first. The `worker` step reads the DjangoLux of the image the stack is
 set to run, so the image comes before `check --fix`; the stored-files step changes
@@ -228,6 +237,34 @@ lowest such floor, deploy, then `check --fix`. When the baked DjangoLux cannot b
 read, the stone is still named, with its image floor and a note that Composer could
 not check it. The `stored-files` finding
 and its refusal give the same advice.
+
+## A DjangoLux older than 1.16
+
+Such a stack runs DjangoLux's tasks in `celery`, often has no schema stamp, and its Updates
+card has no way to a current release. Every release between can be skipped: one jump
+from the oldest stack to a current image works, when it is made on the server.
+
+1. Make a backup, and keep a copy of the project folder.
+2. `./start.sh self update` brings Composer up to date. (A `start.sh` from before Composer 1.9.1
+   knows only these words; `./start.sh update self` is the same in a newer one.)
+3. Where the project's new release comes with its own `compose.yml`, `.proxy/`, `start.sh`
+   and `start.ps1`, copy them over the old ones.
+4. `./start.sh update` pulls the new image, adds `worker` where it is missing, and starts it
+   (the database may restart once for that).
+   The migrations run once, in `worker`. A `celery` the new image cannot run is left out.
+5. `./start.sh check --fix` does the rest: private stored files, the maintenance page, the
+   keys and stamps, and the leftover `celery`.
+6. `./start.sh check` must end without a failed check. Stored files are private when a
+   signed-out browser gets `403` for one.
+7. Press "Check for updates" on the Updates card once: DjangoLux 1.16 and 1.17 keep the old
+   card's last message until their next check.
+
+Do not start with the image update on the old Updates card. A current Composer refuses it;
+an older one deploys the image on a stack that has nothing to finish the update, and the
+site stays closed ([`site-closed`](check.md#site-closed)). Steps 2, 4 and 5 bring it back.
+
+Where a pipeline deploys the stack files, make the change in the repository
+([who owns the stack files](#who-owns-the-stack-files)).
 
 ## Topology migrations
 
@@ -272,13 +309,14 @@ to it.
 Both commands use the same guardrails:
 
 - the default is a dry run that prints the exact Compose diff;
-- apply accepts only a recognized DLUX-generated block, validates the candidate with
+- apply accepts only a recognized DLUX-generated block, stops with exit code 2 when it
+  may not write the file, validates the candidate with
   `docker compose config` before writing, stops and removes the containers of the
   services it drops (`composer-updater`, `docker-socket-proxy`) while the file still
   names them, preserves the original under
-  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and replaces it atomically; re-runs
-  are idempotent. It recreates nothing itself and prints `./start.sh` as the step
-  that does;
+  `.xclude/dlux-agent-bootstrap/<timestamp>/`, and rewrites the file in place,
+  keeping its owner and mode; re-runs are idempotent. It recreates nothing itself
+  and prints `./start.sh` as the step that does;
 - the replacement keeps the deployment's own topology: the networks attached to the
   outgoing `docker-socket-proxy` (carried to `composer-executor`) and
   `composer-updater` services, that block's

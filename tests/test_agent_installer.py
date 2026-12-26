@@ -1,13 +1,14 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tests.compose_model import docker_ok
-from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent
-from composer.cli import parse_enable_agent_args
+from tests.compose_model import docker_ok, resolve
+from composer.agent_installer import AgentInstallError, enable_agent, run_enable_agent, run_enable_executor
+from composer.cli import parse_enable_agent_args, parse_enable_executor_args
 
 
 COMPOSE = """name: demo_project
@@ -113,7 +114,7 @@ class AgentInstallerTests(unittest.TestCase):
             (root / "compose.yml").chmod(0o600)
             runner = Mock(side_effect=docker_ok)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = enable_agent(str(root), apply=True, command_runner=runner)
 
             updated = (root / "compose.yml").read_text(encoding="utf-8")
@@ -141,7 +142,7 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertEqual(validation.args[0][-5:], ["-f", "-", "config", "--format", "json"])
             self.assertEqual(validation.kwargs["input"], updated)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 repeated = enable_agent(str(root), apply=True, command_runner=runner)
             self.assertTrue(repeated["applied"])
             self.assertEqual(repeated["files"], [])
@@ -153,7 +154,7 @@ class AgentInstallerTests(unittest.TestCase):
             root = Path(temp_dir)
             create_project(root)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 enable_agent(str(root), apply=True, command_runner=Mock(side_effect=docker_ok))
 
             updated = (root / "compose.yml").read_text(encoding="utf-8")
@@ -207,12 +208,58 @@ class AgentInstallerTests(unittest.TestCase):
                 )
             )
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 with self.assertRaisesRegex(AgentInstallError, "no project files were changed"):
                     enable_agent(str(root), apply=True, command_runner=runner)
 
             self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
             self.assertFalse((root / ".xclude").exists())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes read-only files")
+    def test_a_read_only_file_stops_apply_before_a_container_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            create_project(root)
+            (root / "compose.yml").chmod(0o444)
+            runner = Mock(side_effect=docker_ok)
+
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
+                with self.assertRaisesRegex(PermissionError, "compose.yml"):
+                    enable_agent(str(root), apply=True, command_runner=runner)
+
+            self.assertEqual([call.args[0] for call in runner.call_args_list if "rm" in call.args[0]], [])
+            self.assertFalse((root / ".xclude").exists())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes read-only folders")
+    def test_an_archive_that_cannot_be_written_stops_apply_before_a_container_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            create_project(root)
+            (root / ".xclude").mkdir()
+            (root / ".xclude").chmod(0o555)
+            before = (root / "compose.yml").read_text(encoding="utf-8")
+            runner = Mock(side_effect=docker_ok)
+            try:
+                with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+                        self.assertRaises(OSError):
+                    enable_agent(str(root), apply=True, command_runner=runner)
+            finally:
+                (root / ".xclude").chmod(0o755)
+            self.assertEqual([call.args[0] for call in runner.call_args_list if "rm" in call.args[0]], [])
+            self.assertEqual((root / "compose.yml").read_text(encoding="utf-8"), before)
+
+    def test_a_file_that_cannot_be_written_is_a_message_and_exit_2(self):
+        for run, parse, name in (
+            (run_enable_agent, parse_enable_agent_args, "enable_agent"),
+            (run_enable_executor, parse_enable_executor_args, "enable_executor"),
+        ):
+            with self.subTest(command=name), patch(
+                f"composer.agent_installer.migrations.{name}", side_effect=PermissionError("compose.yml is read-only")
+            ), patch("builtins.print") as output:
+                self.assertEqual(run(parse(["--apply"])), 2)
+                self.assertIn("compose.yml is read-only", output.call_args.args[0])
+                self.assertEqual(run(parse(["--apply", "--json"])), 2)
+                self.assertEqual(json.loads(output.call_args.args[0]), {"error": "compose.yml is read-only"})
 
     def test_apply_refuses_an_old_or_unverified_dlux_bridge(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -233,7 +280,7 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertEqual(dry_run["files"], ["compose.yml"])
             self.assertIn("No dependency manifest", dry_run["warnings"][0])
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = enable_agent(str(root), apply=True, command_runner=runner)
 
             self.assertTrue(result["applied"])
@@ -248,7 +295,7 @@ class AgentInstallerTests(unittest.TestCase):
             "backup_root": "",
             "warnings": [],
         }
-        with patch("composer.agent_installer.enable_agent", return_value=result), patch(
+        with patch("composer.agent_installer.migrations.enable_agent", return_value=result), patch(
             "builtins.print"
         ) as output:
             self.assertEqual(run_enable_agent(args), 0)
@@ -280,6 +327,35 @@ volumes:
         self.assertIn('      org.dlux.restart: "safe"\n      existing: "kept"', updated)
         self.assertNotIn("custom:\n    labels:", updated)
         self.assertEqual(_ensure_restart_labels(updated, "demo"), updated)
+
+    def test_labels_written_as_a_list_stay_a_list(self):
+        from composer.agent_installer import normalize_restart_labels
+
+        source = """name: demo
+services:
+  web:
+    image: demo:latest
+    labels:
+      # for the proxy
+      - "traefik.enable=true"
+  worker:
+    image: demo:latest
+    labels:
+    - own=1
+  db:
+    image: postgres:17
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "compose.yml"
+            path.write_text(source, encoding="utf-8")
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
+                normalize_restart_labels(
+                    temp_dir, apply=True, allow_unverified_dlux=True, command_runner=Mock(side_effect=docker_ok))
+            services = resolve([path])["services"]
+            self.assertEqual(normalize_restart_labels(temp_dir)["files"], [])
+        self.assertEqual(services["web"]["labels"], {"org.dlux.restart": "safe", "traefik.enable": "true"})
+        self.assertEqual(services["worker"]["labels"], {"org.dlux.restart": "safe", "own": "1"})
+        self.assertEqual(services["db"]["labels"], {"org.dlux.restart": "protected"})
 
 
 DEV_OVERRIDE_LEGACY = """name: demo
@@ -356,7 +432,7 @@ volumes:
             (root / "compose.dev.yml").write_text(DEV_OVERRIDE_LEGACY, encoding="utf-8")
             runner = Mock(side_effect=docker_ok)
 
-            with patch("composer.agent_installer.shutil.which", return_value="/usr/bin/docker"):
+            with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"):
                 result = migrate_dlux_dev_override(str(root), apply=True, command_runner=runner)
 
             self.assertTrue(result["applied"])
@@ -415,6 +491,60 @@ class DluxUpdaterMigrationTests(unittest.TestCase):
         # Idempotent — no double reconcile, no re-rename.
         self.assertEqual(_migrate_dlux_updater_command(migrated, "demo_project"), migrated)
         self.assertEqual(migrated.count("dlux_reconcile"), 1)
+
+    def test_dropping_a_mount_keeps_the_keys_after_it(self):
+        from composer.agent_installer import _migrate_dlux_updater_command
+
+        after = """    command: ["python", "-m", "dlux.smtp_relay"]
+    restart: unless-stopped
+    x-note.local: kept
+"""
+        source = """name: demo
+
+services:
+  smtp-relay:
+    image: demo:latest
+    volumes:
+      - ./tools:/app/tools:ro
+""" + after
+        self.assertEqual(
+            _migrate_dlux_updater_command(source, "demo"),
+            source.replace("    volumes:\n      - ./tools:/app/tools:ro\n", ""),
+        )
+        kept = source.replace("    volumes:\n", "    volumes:\n      - data:/data\n")
+        self.assertEqual(
+            _migrate_dlux_updater_command(kept, "demo"), kept.replace("      - ./tools:/app/tools:ro\n", "")
+        )
+
+    def test_dropping_a_mount_keeps_the_comments_after_it(self):
+        from composer.agent_installer import _migrate_dlux_updater_command
+
+        source = """name: demo
+
+services:
+  web:
+    image: demo:latest
+    command: |
+      serve
+    volumes:
+      # the old package
+      - ./tools:/app/tools:ro
+    # why it restarts
+    restart: always
+  smtp-relay:
+    image: demo:latest
+    volumes:
+      - ./tools:/app/tools:ro
+  # DjangoLux Composer agent start
+  composer-agent:
+    image: composer:latest
+  # DjangoLux Composer agent end
+"""
+        dropped = "    volumes:\n      - ./tools:/app/tools:ro\n"
+        self.assertEqual(
+            _migrate_dlux_updater_command(source, "demo"),
+            source.replace("      # the old package\n", "").replace(dropped, ""),
+        )
 
     def test_floor_tracks_the_highest_retired_module(self):
         from composer.agent_installer import (

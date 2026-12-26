@@ -275,6 +275,17 @@ class StackGateTests(unittest.TestCase):
         _gate, (ok, _message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.15.5")}, 4, enabled=False)
         self.assertTrue(ok)
 
+    def test_what_the_image_states_beats_its_label_and_the_label_counts_when_it_cannot_be_asked(self):
+        # The Updates card offers an image by the floor of the DjangoLux it names; the gate has the last word.
+        labels = {"org.dlux.stack-schema": "6", "org.dlux.project.release-manifest": _manifest_label("1.21.0")}
+        for answer, needed in (((True, '{"version": "1.21.0", "stack_schema": ">=5"}', ""), 5),
+                               ((True, '{"version": "1.21.0", "stack_schema": ">=7"}', ""), 7),
+                               ((False, "", "timed out"), 6)):
+            gate = _StackGate(labels, label="1.21.0")
+            gate.run_command = lambda command, timeout=None, answer=answer: answer
+            with self.subTest(needed=needed):
+                self.assertEqual(gate.image_stack_schema("registry.example/demo:latest"), needed)
+
     def test_the_floor_table_matches_djangolux(self):
         from composer.version_gate import STACK_SCHEMA_FLOORS
 
@@ -368,7 +379,7 @@ class StackGateDeployPathTests(unittest.TestCase):
             captured.update(argv=argv, env=env)
             return 0, ""
 
-        with mock.patch.dict(os.environ, _RESIDENT_ENV), mock.patch.object(executor_ops, "_run", run):
+        with mock.patch.dict(os.environ, _RESIDENT_ENV), mock.patch.object(executor_ops.child_process, "_run", run):
             executor_ops._run_recovery("op-1", False)
         self.assertEqual(captured["argv"][-1], "update")
         self.assertEqual(captured["env"]["COMPOSER_OPERATION_ID"], "op-1")
@@ -494,7 +505,7 @@ class PlainStartStackGateTests(unittest.TestCase):
         order = []
         with mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
                 mock.patch("sys.argv", ["composer", *argv]), \
-                mock.patch("composer.launcher.install_hangup_guard"), \
+                mock.patch("composer.launcher.routing.install_hangup_guard"), \
                 redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
             launcher = DockerComposeLauncher()
             launcher.services = ["web"]

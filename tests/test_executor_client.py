@@ -124,6 +124,11 @@ class ExecutorClientTests(unittest.TestCase):
         self.assertEqual(code, 127)
         self.assertIn("failed", detail.lower())
 
+    def test_run_operation_reports_a_request_that_does_not_validate(self):
+        code, detail = executor_client.run_operation("restart", {"service": "web", "extra": 1}, str(uuid.uuid4()))
+        self.assertEqual(code, 127)
+        self.assertIn("Unsupported payload field: extra", detail)
+
 
 class AgentDelegationTests(unittest.TestCase):
     def _command(self, action, payload):
@@ -153,7 +158,7 @@ class AgentDelegationTests(unittest.TestCase):
             agent = ComposerAgent(_agent_args(Path(tmp)))
             cmd = self._command("composer.restart", {"service": "web"})
             with patch.dict(os.environ, {"COMPOSER_EXECUTOR_SOCKET": served.socket_path}):
-                with patch("composer.agent.subprocess.run") as legacy_run:
+                with patch("composer.agent.remote_commands.subprocess.run") as legacy_run:
                     code, detail = agent._run_child(cmd)
         self.assertEqual(code, 0)
         self.assertEqual(seen["op"], "restart")
@@ -184,7 +189,7 @@ class AgentDelegationTests(unittest.TestCase):
             with patch.dict(os.environ, env_without_socket, clear=True):
                 os.environ["COMPOSER_AGENT_RESTART_SERVICES"] = "web"
                 with patch(
-                    "composer.agent.subprocess.run",
+                    "composer.agent.remote_commands.subprocess.run",
                     return_value=SimpleNamespace(returncode=0),
                 ) as legacy_run:
                     code, _ = agent._run_child(cmd)

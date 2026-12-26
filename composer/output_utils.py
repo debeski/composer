@@ -1,10 +1,14 @@
+"""What a command printed, made readable: terminal codes removed, the cause of a failure picked out, and the console log."""
+
 import json
 import re
 from typing import Dict, List, Optional
 
+from . import request_files
 from .agent_protocol import redact_text
-
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
+from .failure_hints import hook_output, start_reason
+from .public_text import PublicLines
 from .session import plain_output
 
 #: Terminal control sequences: OSC (titles, links), CSI (colours, ``ESC[2K``
@@ -74,6 +78,22 @@ class OutputUtilsMixin:
             details.append("Docker Compose did not return a detailed error.")
         return "\n\n".join(details)
 
+    def failure_detail(self, stdout: str = "", stderr: str = "", diagnostics: str = "") -> str:
+        """A failed Compose command in full, with the reason on the first line.
+
+        The reason is read from the whole output. A failed start-up step follows
+        with what it said, any other failure with a summary of the output. A
+        streamed command has everything in ``stdout``, so a caller passes both
+        and never ``stderr`` alone.
+        """
+        said = f"{stdout}\n{stderr}"
+        reason, step = start_reason(said), hook_output(said)
+        if step:
+            detail = "\n\n".join(part for part in (step, diagnostics.strip()) if part)
+        else:
+            detail = self.build_failure_detail(stdout, stderr, diagnostics)
+        return detail if not reason or detail.splitlines()[0].strip() == reason else f"{reason}\n\n{detail}"
+
     def parse_compose_json_output(self, text: str) -> List[Dict[str, str]]:
         payload = self.sanitize_output(text).strip()
         if not payload:
@@ -121,12 +141,10 @@ class OutputUtilsMixin:
         path = getattr(self, "log_file", None)
         if not path:
             return
-        try:
-            with open(path, "a", encoding="utf-8") as handle:
-                for line in str(text).splitlines() or [""]:
-                    handle.write(redact_text(line.rstrip()) + "\n")
-        except OSError:
-            pass
+        lines = str(text).splitlines() or [""]
+        # The proxy serves this file to anyone while the app is down. A streamed value can go on in the next call.
+        self._console_lines = getattr(self, "_console_lines", None) or PublicLines()
+        request_files.append_log(path, "".join(self._console_lines.line(redact_text(line.rstrip())) + "\n" for line in lines))
 
     def emit_progress(self, label: str, raw_line: str):
         message = self.extract_progress_message(raw_line)

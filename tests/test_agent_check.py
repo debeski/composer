@@ -76,7 +76,7 @@ class AgentCheckCommandTests(unittest.TestCase):
             ["example/web:latest", "example/worker:latest"],
         )
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_json_output_reports_update_without_using_failure_exit(self, build):
         build.return_value = payload(
             available=True,
@@ -95,7 +95,7 @@ class AgentCheckCommandTests(unittest.TestCase):
         self.assertEqual(json.loads(stdout.getvalue()), build.return_value)
         build.assert_called_once_with(["registry.example/dlux/app:latest"])
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_web_image_is_the_inline_dlux_default(self, build):
         build.return_value = payload()
         args = parse_agent_check_args(["--json"])
@@ -122,7 +122,7 @@ class AgentCheckCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no image to check", stderr.getvalue())
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_compose_agent_block_is_the_deployment_default(self, build):
         build.return_value = payload()
         args = parse_agent_check_args(["--json", "--no-publish"])
@@ -137,7 +137,7 @@ class AgentCheckCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         build.assert_called_once_with(["registry.example/dlux/app:latest"])
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_compose_interpolation_resolves_defaults_and_environment(self, build):
         build.return_value = payload()
         compose = (
@@ -178,7 +178,7 @@ class AgentCheckCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no image to check", stderr.getvalue())
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_alternate_compose_file_flag_scopes_discovery(self, build):
         build.return_value = payload()
 
@@ -203,7 +203,7 @@ class AgentCheckCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("mutable tag references", stderr.getvalue())
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_unknown_registry_result_is_not_reported_as_success(self, build):
         build.return_value = payload(remote=None, local="sha256:local")
         args = parse_agent_check_args(
@@ -215,7 +215,7 @@ class AgentCheckCommandTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
 
-    @patch("composer.watcher.availability_payload")
+    @patch("composer.watcher.availability.availability_payload")
     def test_availability_file_matches_stdout_document(self, build):
         build.return_value = payload()
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -239,3 +239,15 @@ class AgentCheckCommandTests(unittest.TestCase):
                 json.loads(stdout.getvalue()),
             )
             self.assertFalse(target.with_name(f".{target.name}.tmp").exists())
+
+
+class UnreadLocalImageTests(unittest.TestCase):
+    def test_it_is_said_and_the_exit_code_is_that_of_an_unread_registry(self):
+        found = payload(local=None)
+        found["images"][0]["local_unknown"] = True
+        out = io.StringIO()
+        with patch("composer.watcher.availability.availability_payload", return_value=found), redirect_stdout(out):
+            code = run_agent_check(parse_agent_check_args(["--no-publish", "registry.example/dlux/app:latest"]))
+        self.assertEqual(code, 1)
+        self.assertIn("the local image could not be read", out.getvalue())
+        self.assertNotIn("update available", out.getvalue())

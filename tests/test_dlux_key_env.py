@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from composer import dlux_key_env, guidance
+from composer import dlux_key_env, guidance, stack_files
 from composer import worker_migration as wm
 from composer.checkup import FAIL, OK, WARN
 from composer.confirmation import confirm  # noqa: F401 - patched where checkup imports it
@@ -125,6 +125,86 @@ class CheckTests(_Stack):
         quoted = self.check_with(f"DLUX_KEY='{KEY}'\n")
         self.assertEqual(quoted["level"], FAIL, "the containers get the quotes")
         self.assertIn("Remove the quotes", quoted["fix"])
+
+
+class RepositoryTests(CheckTests):
+    """The same findings where a pipeline writes the secrets file. The inherited tests pin the server's wording."""
+
+    def advice(self, text=""):
+        self.write(stack_files.FILENAME, "repository\n")
+        result = self.check_with(text)
+        stack_files.redirect([result])
+        self.assertNotIn(KEY, json.dumps(result))
+        self.assertNotIn("in the secrets file", result["fix"] + result["manual"])
+        return result
+
+    def without_lines(self, *services):
+        self.write("compose.yml", COMPOSE)
+        for name in services:
+            del self.model["services"][name]["environment"]["DLUX_KEY"]
+
+    def test_an_empty_value_goes_into_the_pipelines_settings(self):
+        result = self.advice()
+        self.assertIn("to the settings the pipeline writes to this server, keep a copy outside the server, then deploy",
+                      result["fix"])
+        self.assertIn("Never commit", result["fix"])
+        self.assertNotIn("check --fix", result["fix"])
+        self.assertNotIn("in the repository", result["fix"] + result["manual"])
+        for declined in (False, True):
+            with self.subTest(declined=declined):
+                closing = dict(guidance.summary([result], [], [], declined=declined)["still"])
+                self.assertEqual(closing["dlux-key"], result["manual"])
+        self.assertIn("add DLUX_KEY", result["manual"])
+
+    def test_missing_lines_are_a_change_in_the_repository(self):
+        self.without_lines(*READERS)
+        result = self.advice(f"DLUX_KEY={KEY}\n")
+        self.assertEqual(result["fix"], stack_files.IN_THE_REPOSITORY)
+        self.assertEqual(result["manual"], "in the repository, then deploy")
+
+    def test_both_missing_names_both_places(self):
+        self.without_lines(*READERS)
+        result = self.advice()
+        self.assertTrue(result["fix"].startswith(stack_files.IN_THE_REPOSITORY))
+        self.assertIn("Add DLUX_KEY (at least 32 random characters) to the settings", result["fix"])
+        self.assertIn("is not set either", result["message"])
+        self.assertIn("in the repository, add DLUX_KEY", result["manual"])
+        for declined in (False, True):
+            closing = dict(guidance.summary([result], [], [], declined=declined)["still"])
+            self.assertEqual(closing["dlux-key"], result["manual"])
+
+    def test_a_line_only_a_person_can_add_is_still_named(self):
+        self.without_lines("web")
+        with patch("composer.dlux_key_env.preview", return_value={"services": []}):
+            result = self.advice(f"DLUX_KEY={KEY}\n")
+        self.assertTrue(result["fix"].startswith("Change it in the repository, not here, and deploy. Add the line"))
+        self.assertNotIn("check --fix", result["fix"])
+
+    def test_a_short_lost_or_quoted_key_is_corrected_in_the_settings(self):
+        self.assertIn("a longer random DLUX_KEY in the settings", self.advice("DLUX_KEY=short\n")["fix"])
+        self.state = locked()
+        lost = self.advice()
+        self.assertIn("this stack had back in the settings", lost["fix"])
+        self.assertIn("creates none", lost["fix"])
+        self.assertIn("quotes around DLUX_KEY in the settings", self.advice(f"DLUX_KEY='{KEY}'\n")["fix"])
+
+    def test_the_card_says_where_the_value_goes(self):
+        self.without_lines(*READERS)
+        self.write(stack_files.FILENAME, "repository\n")
+        for text, named in (("", True), (f"DLUX_KEY={KEY}\n", False)):
+            self.secrets(text)
+            with _in(self.root):
+                entry = next(e for e in self._preview() if e["name"] == "dlux-key")
+            self.assertEqual(entry["files"], [])
+            self.assertIn("In the repository: compose.yml", entry["note"])
+            self.assertEqual("Add DLUX_KEY" in entry["note"], named)
+
+    def _preview(self):
+        from types import SimpleNamespace
+
+        from composer import ops
+
+        return ops._dry_run_repairs(self.launcher, SimpleNamespace(file=""))[0]
 
 
 class QuestionTests(_Stack):

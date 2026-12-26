@@ -71,7 +71,9 @@ changes and at least every `heartbeat_seconds` (60) while it runs, with a fresh
 the trigger file and, on each new request (a changed `token`, or the file's `mtime`),
 runs the full `composer update` pipeline (pull → version gate → downgrade guard →
 recreate → health → post_start). The processed token and child exit code are recorded in
-`<trigger-file>.ack`, so a request is applied once and survives a restart.
+`<trigger-file>.ack`, so a request is applied once and survives a restart. A
+request that cannot be run is acknowledged as a failed one. The trigger's folder may be
+a link of your own when the watcher starts; one put there later is not followed.
 
 - `--status-file PATH` has each run publish [deploy status](deploying.md#deploy-status);
   if the child exits before publishing its own terminal failure, the watcher

@@ -2,7 +2,7 @@
 
 A stamp says which stack schema a file was written for; the layout says which
 schema the stack actually follows. They part when a migration restamps half a
-file (Composer 1.10 and earlier rewrote only the first stamp, so Decrees'
+file (Composer 1.10 and earlier rewrote only the first stamp, so a project's
 compose.yml kept ``DLUX_STACK_SCHEMA: "3"`` under a ``# dlux stack schema 5``
 header after two steps). ``layout_schema`` reads the layout from the files, step
 by step, and ``plan_repair`` restamps every file whose own stamps disagree to
@@ -59,7 +59,7 @@ def layout_schema(project_root: Path, compose_files: Sequence[str]) -> Tuple[Opt
         return 1, "it still runs the retired tools/ runtime modules"
     if maintenance_migration.inspect(project_root, compose_files)["legacy"]:
         return 2, "the proxy still serves the project's maintenance page"
-    media = media_migration.inspect(project_root)
+    media = media_migration.inspect(project_root, compose_files)
     if media["exposed"]:
         return 3, "the proxy still serves stored files without authorization"
     if media["custom"]:

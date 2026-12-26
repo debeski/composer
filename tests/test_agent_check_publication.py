@@ -43,7 +43,7 @@ class AgentCheckPublicationTests(unittest.TestCase):
 
     def run_check(self, *extra):
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch("composer.watcher.availability_payload", return_value=self.payload) as build:
+        with patch("composer.watcher.availability.availability_payload", return_value=self.payload) as build:
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 code = run_agent_check(self.args(*extra))
         return code, stdout.getvalue(), stderr.getvalue(), build

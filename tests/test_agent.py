@@ -1,5 +1,7 @@
+import io
 import json
 import os
+import socket
 import stat
 import tempfile
 import threading
@@ -156,6 +158,28 @@ class AgentProtocolTests(unittest.TestCase):
         ControlPlaneClient("http://localhost:8000", allow_http_localhost=True)
         ControlPlaneClient("https://control.example.com")
 
+    def test_a_broken_http_answer_is_a_control_plane_error(self):
+        answers = {
+            "cut short": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"a\"",
+            "not HTTP": b"bad gateway\r\n\r\n",
+        }
+        for name, answer in answers.items():
+            with self.subTest(name), socket.create_server(("127.0.0.1", 0)) as server:
+                def serve():
+                    connection, _address = server.accept()
+                    with connection:
+                        connection.recv(65536)
+                        connection.sendall(answer)
+
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+                client = ControlPlaneClient(
+                    f"http://127.0.0.1:{server.getsockname()[1]}", allow_http_localhost=True
+                )
+                with self.assertRaises(ControlPlaneError):
+                    client.next_command({"agent_id": "agent-id", "secret": "agent-secret"}, wait_seconds=0)
+                thread.join(timeout=5)
+
     def test_control_client_rejects_redirect_without_forwarding_credentials(self):
         received_headers = []
 
@@ -311,7 +335,7 @@ class ComposerAgentTests(unittest.TestCase):
             value = command("composer.restart", {"service": "web"})
             agent.store.enqueue_command(value)
             agent.execute_received_command()
-            with patch("composer.agent.subprocess.run") as run:
+            with patch("composer.agent.remote_commands.subprocess.run") as run:
                 agent.flush_outbox()
                 agent.execute_received_command()
             run.assert_not_called()
@@ -332,8 +356,8 @@ class ComposerAgentTests(unittest.TestCase):
             agent.client = client = Client()
             agent.store.save_credentials("agent-id", "agent-secret")
             agent.publish_capabilities()
-            with patch("composer.agent.random.random", return_value=0.0), \
-                    patch("composer.agent.time.monotonic") as clock:
+            with patch("composer.agent.control_plane.random.random", return_value=0.0), \
+                    patch("composer.agent.control_plane.time.monotonic") as clock:
                 clock.return_value = 100.0
                 agent.flush_outbox()
                 agent.flush_outbox()
@@ -429,7 +453,7 @@ class ComposerAgentTests(unittest.TestCase):
             value = command("composer.restart", {"service": "db"})
             agent.store.enqueue_command(value)
             with patch.dict(os.environ, {"COMPOSER_AGENT_RESTART_SERVICES": "web,db"}, clear=True), patch(
-                "composer.agent.subprocess.run"
+                "composer.agent.remote_commands.subprocess.run"
             ) as run:
                 agent.execute_received_command()
             run.assert_not_called()
@@ -445,7 +469,7 @@ class ComposerAgentTests(unittest.TestCase):
                 {"COMPOSER_AGENT_RESTART_SERVICES": "web,db,dlux-updater"},
                 clear=True,
             ), patch(
-                "composer.agent.subprocess.run",
+                "composer.agent.remote_commands.subprocess.run",
                 return_value=SimpleNamespace(returncode=0),
             ) as run:
                 agent.execute_received_command()
@@ -463,7 +487,7 @@ class ComposerAgentTests(unittest.TestCase):
                 {"force": True, "reason": "DLUX cannot start"},
             )
             agent.store.enqueue_command(value)
-            with patch("composer.agent.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            with patch("composer.agent.remote_commands.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                 agent.execute_received_command()
             argv = run.call_args.args[0]
             self.assertIn("update", argv)
@@ -544,7 +568,7 @@ class AgentPairingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             agent = ComposerAgent(agent_args(Path(temp_dir)))
             clock = [1000.0]
-            with patch.object(agent_module.time, "monotonic", side_effect=lambda: clock[0]):
+            with patch.object(agent_module.control_plane.time, "monotonic", side_effect=lambda: clock[0]):
                 agent.publish_agent_status()
                 first = json.loads(agent.agent_status_path.read_text())
                 self.assertEqual(first["heartbeat_seconds"], 60)
@@ -787,3 +811,171 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
             op.assert_not_called()
             ack = json.loads(Path(f"{agent.watch.package_trigger}.ack").read_text(encoding="utf-8"))
             self.assertEqual(ack["exit_code"], 1, "the request is acked, not left pending")
+
+    def test_a_request_that_cannot_be_run_is_acked_and_reported_as_failed(self):
+        for executor in (True, False):
+            for kind in ("image", "package"):
+                if executor and kind == "image":
+                    continue  # the executor runs that one
+                for operation_id in ("x", "\ud800", "a\0b"):
+                    with self.subTest(executor=executor, kind=kind, operation_id=ascii(operation_id)), \
+                         tempfile.TemporaryDirectory() as temp_dir:
+                        agent = self._agent(Path(temp_dir))
+                        agent.watch.child = ["composer-is-not-installed-here"]
+                        trigger = agent.watch.trigger if kind == "image" else agent.watch.package_trigger
+                        trigger.write_text(json.dumps({
+                            "token": "req-1", "operation_id": operation_id, "payload": {"mode": "rollback"},
+                        }), encoding="utf-8")
+                        with patch("composer.executor_client.executor_configured", return_value=executor), \
+                             patch("composer.watcher.update_requests.sys.executable", "not-installed-here"), \
+                             patch.dict(os.environ, {"COMPOSER_EXECUTOR_SOCKET": str(Path(temp_dir) / "no.sock")}):
+                            agent.process_local_update()
+
+                        ack = json.loads(Path(f"{trigger}.ack").read_text(encoding="utf-8"))
+                        self.assertEqual(ack["token"], "req-1")
+                        self.assertNotEqual(ack["exit_code"], 0)
+                        [item] = agent.store.pending_outbox()
+                        self.assertEqual(item["body"]["state"], "failed")
+
+    def test_the_executors_ack_is_reported_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text(
+                json.dumps({"token": "img-1", "exit_code": 0, "operation_id": "\ud800"}), encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+                agent.process_local_update()
+
+            self.assertEqual(agent.store.get_meta("last_reported_ack_token"), "img-1")
+            self.assertEqual(len(agent.store.pending_outbox()), 1)
+
+    def test_a_request_without_a_readable_token_is_acked_by_its_time(self):
+        for name in ("trigger", "package_trigger"):
+            with self.subTest(trigger=name), tempfile.TemporaryDirectory() as temp_dir:
+                agent = self._agent(Path(temp_dir))
+                agent.watch.child = ["composer-is-not-installed-here"]
+                trigger = getattr(agent.watch, name)
+                trigger.write_text(json.dumps({"token": "\ud800", "payload": {"mode": "rollback"}}), encoding="utf-8")
+                with patch("composer.executor_client.executor_configured", return_value=False), \
+                     patch("composer.watcher.update_requests.sys.executable", "not-installed-here"):
+                    agent.process_local_update()
+
+                ack = json.loads(Path(f"{trigger}.ack").read_text(encoding="utf-8"))
+                self.assertEqual(ack["token"], f"mtime:{trigger.stat().st_mtime_ns}")
+
+    def test_an_ack_without_a_readable_token_is_not_reported(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text(json.dumps({"token": "\ud800"}), encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+
+            self.assertEqual(agent.store.get_meta("last_reported_ack_token"), "img-0")
+            self.assertEqual(agent.store.pending_outbox(), [])
+
+    def test_a_reason_that_cannot_be_written_as_text_is_acked_all_the_same(self):
+        for status_file in ("deploy-status.json", None):
+            with self.subTest(status_file), tempfile.TemporaryDirectory() as temp_dir:
+                agent = self._agent(Path(temp_dir))
+                state = agent.watch.package_trigger.parent
+                agent.watch.args.status_file = str(state / status_file) if status_file else None
+                agent.watch.log_file = str(state / "log.txt")
+                (state / "deploy-status.json").write_text(
+                    json.dumps({"status": "failed", "request_token": "req-1", "error": "a\ud800b"}), encoding="utf-8")
+                agent.watch.package_trigger.write_text(json.dumps({"token": "req-1"}), encoding="utf-8")
+                agent.watch.run_package_child = lambda *a, said="" if status_file else "a\ud800b": (1, said)
+                with patch("composer.executor_client.executor_configured", return_value=False), \
+                     patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                    agent.process_local_update()
+                self.assertEqual(agent.watch.read_package_ack()["token"], "req-1")
+                self.assertIn("a?b", (state / "log.txt").read_text())
+
+    def test_an_endless_exit_code_and_interval_stop_nothing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            agent.store.set_meta("last_reported_ack_token", "img-0")
+            Path(f"{agent.watch.trigger}.ack").write_text('{"token": "img-1", "exit_code": Infinity}', encoding="utf-8")
+            agent.watch.check_policy_file.write_text(
+                '{"schema_version": 1, "interval_seconds": 1' + "0" * 400 + "}", encoding="utf-8")
+            with patch("composer.executor_client.executor_configured", return_value=True):
+                agent.process_local_update()
+            interval = agent.watch.check_interval
+            agent.watch.apply_check_policy()
+            self.assertEqual(agent.watch.check_interval, interval)
+            [item] = agent.store.pending_outbox()
+            self.assertEqual(item["body"]["state"], "failed")
+
+    def test_a_very_long_token_counts_as_none(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            agent = self._agent(Path(temp_dir))
+            trigger = agent.watch.package_trigger
+            trigger.write_text(json.dumps({"token": "é" * 30000}, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(agent.watch.pending_package_request()["token"], f"mtime:{trigger.stat().st_mtime_ns}")
+
+    def test_the_agent_starts_whatever_stands_at_the_names_of_its_folders(self):
+        for name, plant in (
+            (".", lambda path: path.touch()), (".", lambda path: path.symlink_to(path.parent / "nowhere")),
+            ("requests", lambda path: path.touch()), ("results", lambda path: path.symlink_to("nowhere")),
+            ("agent-status.json", lambda path: path.mkdir()),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"):
+                planted = self._agent(Path(temp_dir)).bridge_dir / name
+                if planted.exists():
+                    planted.rename(planted.with_name(f"{planted.name}-before"))
+                plant(planted)
+                agent = self._agent(Path(temp_dir))
+                agent.publish_agent_status(force=True)
+                self.assertTrue(agent.agent_status_path.is_file())
+                self.assertTrue(agent.bridge_requests.is_dir() and agent.bridge_results.is_dir())
+
+    def test_the_agent_starts_when_its_state_folder_is_something_else(self):
+        for plant in (lambda path: path.touch(), lambda path: path.symlink_to("nowhere")):
+            with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"), \
+                 patch("composer.agent.ComposerAgent._build_client", return_value=None):
+                state = Path(temp_dir) / "volume" / "state"
+                state.parent.mkdir()
+                plant(state)
+                args = agent_args(Path(temp_dir))
+                args.trigger_file, args.bridge_dir, args.status_file = str(state / "image-update-request.json"), None, None
+                self.assertTrue(ComposerAgent(args).bridge_requests.is_dir())
+                self.assertFalse(state.is_symlink())
+
+    def _on_a_volume(self, base):
+        """An agent's arguments on a volume of its own, and the volume."""
+        volume = base / "volume"
+        (volume / "state").mkdir(parents=True, exist_ok=True)
+        args = agent_args(base)
+        args.trigger_file, args.bridge_dir, args.status_file = str(volume / "state" / "image-update-request.json"), None, None
+        return args, volume
+
+    @patch("composer.agent.ComposerAgent._build_client", return_value=None)
+    def test_the_agent_makes_the_folders_an_update_needs_again(self, _client):
+        for plant in (lambda path: path.symlink_to("nowhere"), lambda path: path.symlink_to("n" * 300), lambda path: path.touch()):
+            with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"):
+                args, volume = self._on_a_volume(Path(temp_dir))
+                ComposerAgent(args)
+                self.assertEqual(os.listdir(volume), ["state"], "none is made where there was none")
+                (volume / "failed" / "1.0.0").mkdir(parents=True)
+                for name in ("staging", "downloads"):
+                    plant(volume / name)
+                ComposerAgent(args)
+                for name in ("staging", "downloads"):
+                    self.assertTrue((volume / name).is_dir() and not (volume / name).is_symlink(), name)
+                    self.assertTrue(os.path.lexists(volume / f"{name}.refused"), "what stood there is kept")
+                self.assertTrue((volume / "failed" / "1.0.0").is_dir(), "a folder stays as it is")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write everywhere")
+    @patch("composer.agent.ComposerAgent._build_client", return_value=None)
+    def test_a_folder_that_cannot_be_put_right_does_not_stop_the_agent(self, _client):
+        with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout", new_callable=io.StringIO) as said:
+            args, volume = self._on_a_volume(Path(temp_dir))
+            (volume / "staging").symlink_to("nowhere")
+            (volume / "state" / "agent").mkdir()
+            volume.chmod(0o555)
+            try:
+                self.assertTrue(ComposerAgent(args).bridge_requests.is_dir())
+            finally:
+                volume.chmod(0o755)
+            self.assertIn("staging: it is not a folder, and it could not be renamed", said.getvalue())

@@ -374,7 +374,7 @@ class FakeDocker:
 class MigrateTests(unittest.TestCase):
     def setUp(self):
         self.root = _copy(SCHEMA_4, self)
-        which = patch("composer.relay_env.shutil.which", return_value="/usr/bin/docker")
+        which = patch("composer.relay_env.repair.shutil.which", return_value="/usr/bin/docker")
         which.start()
         self.addCleanup(which.stop)
 
@@ -402,6 +402,12 @@ class MigrateTests(unittest.TestCase):
         outcome = self._migrate(again)
         self.assertEqual((outcome["applied"], outcome["files"], again.calls), (False, [], []))
 
+    def test_check_fix_has_the_file_written_and_no_container_touched(self):
+        docker = FakeDocker(self.root)
+        outcome = re_.migrate(str(self.root), ["compose.yml"], environment={}, command_runner=docker, recreate=False)
+        self.assertEqual((outcome["files"], outcome["recreated"]), (["compose.yml"], []))
+        self.assertFalse([call for call in docker.calls if "up" in call])
+
     def test_a_schema_5_stack_recreates_its_worker_too(self):
         from composer import worker_migration
 
@@ -428,7 +434,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual((outcome["applied"], outcome["recreated"]), (True, []))
 
     def test_a_rejected_config_changes_nothing(self):
-        with self.assertRaises(re_.StackCleanupError):
+        with self.assertRaises(re_.repair.StackCleanupError):
             self._migrate(FakeDocker(self.root, config=1))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
         self.assertFalse((self.root / ".xclude").exists())
@@ -455,7 +461,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("cannot start web", str(caught.exception))
 
     def test_docker_is_required(self):
-        with patch("composer.relay_env.shutil.which", return_value=None):
+        with patch("composer.relay_env.repair.shutil.which", return_value=None):
             with self.assertRaises(re_.RelayEnvError):
                 self._migrate(FakeDocker(self.root))
         self.assertEqual((self.root / "compose.yml").read_text(encoding="utf-8"), COMPOSE)
@@ -603,9 +609,9 @@ class CheckFixTests(unittest.TestCase):
                    "backup_root": "/x"}
         with (
             patch.object(launcher, "build_compose_env", return_value={}),
-            patch("composer.checkup.confirm", return_value=confirmed) as confirm,
+            patch("composer.confirmation.confirm", return_value=confirmed) as confirm,
             patch("composer.wrappers.inspect_wrappers", return_value=[]),
-            patch("composer.checkup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
+            patch("composer.proxy_cleanup.inspect_legacy_proxy_routes", return_value={"recognized": [], "unsupported": []}),
             patch("composer.agent_installer.enable_post_start_label", return_value={"files": []}),
             patch("composer.agent_installer.migrate_dlux_updater", return_value={"files": []}),
             patch("composer.agent_installer.enable_executor", return_value={"files": []}),
@@ -622,14 +628,15 @@ class CheckFixTests(unittest.TestCase):
         shown = json.dumps(confirm.call_args.args if confirm.called else []) + stdout.getvalue()
         return fixes, migrate, shown
 
-    def test_the_fix_runs_and_reports_the_recreate(self):
+    def test_the_fix_writes_the_file_and_leaves_the_containers_to_the_end_of_the_run(self):
         fixes, migrate, printed = self._fix()
         migrate.assert_called_once()
         self.assertEqual(migrate.call_args.args[1], ["compose.yml"])
         self.assertEqual(migrate.call_args.kwargs["environment"], {})
         entry = [fix for fix in fixes if fix["name"] == "fix:relay-env"][0]
         self.assertEqual(entry["level"], OK)
-        self.assertIn("recreated web, smtp-relay", entry["message"])
+        self.assertIs(migrate.call_args.kwargs["recreate"], False)
+        self.assertNotIn("recreated", entry["message"])
         self.assertIn("Share the SMTP relay's host, port, encryption and user", printed)
 
     def test_the_fix_gets_the_secrets_so_a_recreate_never_runs_on_defaults(self):

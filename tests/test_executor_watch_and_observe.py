@@ -88,12 +88,15 @@ class ExecutorWatchLoopTests(unittest.TestCase):
 
             # The update child is Docker work; stub it so the loop is testable.
             with patch(
-                "composer.watcher.subprocess.run",
+                "composer.watcher.availability.subprocess.run",
                 return_value=SimpleNamespace(returncode=0),
             ) as child:
                 t = threading.Thread(target=_run_watch_loop, args=(watch, lease, stop), daemon=True)
                 t.start()
-                trigger.write_text(json.dumps({"token": "tok-1", "operation_id": ""}), encoding="utf-8")
+                # Renamed into place, as DjangoLux does: the loop is already polling for this file.
+                arriving = trigger.with_suffix(".tmp")
+                arriving.write_text(json.dumps({"token": "tok-1", "operation_id": ""}), encoding="utf-8")
+                arriving.rename(trigger)
                 ack = Path(f"{trigger}.ack")
                 for _ in range(100):
                     if ack.exists():

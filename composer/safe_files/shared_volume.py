@@ -1,0 +1,64 @@
+"""Writes and bounded reads on the runtime volume, which the app services can write to: random temp names, no links, regular files only."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Any
+
+from ..app_permissions import SHARED_FILE_MODE
+from ..volume_files import open_file, write_file
+from .file_owner import PathLike
+
+#: The default ceiling for a JSON document another service hands Composer.
+MAX_DOCUMENT_BYTES = 65536
+
+
+def atomic_write_bytes(path: PathLike, data: bytes, *, mode: int = SHARED_FILE_MODE) -> Path:
+    """Write ``data`` to a new file beside ``path``, then rename it over.
+
+    The rename replaces whatever ``path`` was, a planted symlink included,
+    without following it. For the runtime volume; host stack files go through
+    ``rewrite_stack_file``.
+    """
+    return write_file(path, data, mode=mode)
+
+
+def atomic_write_text(path: PathLike, text: str, *, mode: int = SHARED_FILE_MODE) -> Path:
+    return atomic_write_bytes(path, text.encode("utf-8"), mode=mode)
+
+
+def atomic_write_json(path: PathLike, payload: Any, *, sort_keys: bool = True,
+                      mode: int = SHARED_FILE_MODE) -> Path:
+    return atomic_write_text(path, json.dumps(payload, sort_keys=sort_keys) + "\n", mode=mode)
+
+
+def read_bounded(path: PathLike, limit: int = MAX_DOCUMENT_BYTES) -> bytes:
+    """A regular file's bytes, refusing a symlink, a FIFO or more than ``limit`` bytes.
+
+    Raises ``OSError`` for every refusal, so callers that already treat an
+    unreadable file as absent need no new branch.
+    """
+    with os.fdopen(open_file(path), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"{path} is not a regular file")
+        if info.st_size > limit:
+            raise OSError(f"{path} is larger than {limit} bytes")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise OSError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+def read_tail(path: PathLike, limit: int) -> bytes:
+    """The last ``limit`` bytes of a regular file, refusing a symlink."""
+    with os.fdopen(open_file(path), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"{path} is not a regular file")
+        if info.st_size > limit:
+            stream.seek(info.st_size - limit)
+        return stream.read(limit)

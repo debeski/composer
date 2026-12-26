@@ -47,7 +47,7 @@ The executor is the **sole holder of write authority** and the **security
 boundary**. The agent pre-validates for a useful error; the executor re-validates as
 the authority and never trusts the caller.
 
-The generated block lives in [`agent_installer.py`](../composer/agent_installer.py)
+The generated block lives in [`agent_installer/resident_block.py`](../composer/agent_installer/resident_block.py)
 (`_hardened_stack`).
 
 ### Capabilities
@@ -140,7 +140,7 @@ Every request is a JSON object of at most 64 KiB with exactly `protocol_version`
 `operation_id`, `op` and an object `payload`; each
 operation refuses payload fields it does not list
 ([`executor_protocol.py`](../composer/executor_protocol.py), handlers in
-[`executor_ops.py`](../composer/executor_ops.py)).
+[`executor_ops/`](../composer/executor_ops/)).
 
 | `op` | Payload | Executor-side checks | Sent for |
 | --- | --- | --- | --- |
@@ -189,7 +189,9 @@ The agent still holds no Docker authority: it stages a file and asks. Exit 3
 ("rolled back and still unhealthy") crosses back unchanged, so a caller that retries
 on failure does not retry a deployment that needs a human. The lock, quarantine and
 backup rules are the same as for an operator's `dlux update`
-([inline DjangoLux updates](updates.md#inline-djangolux-updates)).
+([inline DjangoLux updates](updates.md#inline-djangolux-updates)). The agent reports
+the download and the executor every later step in `deploy-status.json`; the executor's
+answer to a failed swap is its one-line reason.
 
 ### Not executor operations
 
@@ -211,7 +213,7 @@ backup rules are the same as for an operator's `dlux update`
 
 The three reads are executor operations (`READ_OPS` in `executor_protocol.py`). The
 agent calls them through `executor_client.read`, and the agent-side code in
-`ops.py` (`_service_table`, `_tail_logs`) and `watcher.py` (`_local_repo_digest`)
+`ops/` (`_service_table`, `_tail_logs`) and `watcher/` (`_local_repo_digest`)
 never runs `docker` itself. The agent still applies its own restart policy to the
 service table; the executor re-applies it on every write.
 
@@ -284,7 +286,7 @@ The runtime volume is shared by the app services, the agent and the executor:
   ([app data permissions](app-permissions.md#composers-own-writes));
 - documents are written to a temporary file in the same directory, flushed and
   renamed over the target, so a reader never sees half a file. The temporary file
-  is created exclusively under a random name (`composer/safe_files.py`): a fixed
+  is created exclusively under a random name (`composer/safe_files/`): a fixed
   name such as `.x.json.tmp` could already be a symlink an app service planted,
   and writing through it would clobber its target. The rename replaces the target
   itself, a planted symlink included, without following it;

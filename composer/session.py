@@ -9,8 +9,11 @@ untouched, so an explicit cancel still stops the run.
 
 import os
 import signal
+import stat
 import sys
 from typing import Optional
+
+from . import request_files
 
 DEFAULT_DETACH_LOG = "composer-detached.log"
 
@@ -45,6 +48,23 @@ def resolve_detach_log() -> str:
         or os.environ.get("COMPOSER_LOG_FILE")
         or DEFAULT_DETACH_LOG
     )
+
+
+def open_detach_log(path: str) -> Optional[int]:
+    """A descriptor for ``path``; the console log other services can reach is opened as every line to it is.
+
+    Never a pipe there: the run would end, or wait for good, with whoever reads it.
+    """
+    if path == os.environ.get("COMPOSER_LOG_FILE"):
+        descriptor = request_files.open_log(path)
+        if descriptor is not None and stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            return None
+        return descriptor
+    try:
+        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        return None
 
 
 def install_hangup_guard() -> bool:
@@ -93,11 +113,14 @@ def _on_hangup(signum, frame):
     _detach_log = _redirect_console(resolve_detach_log())
 
     target = _detach_log or os.devnull
-    print(
-        f"\nTerminal closed — composer keeps running detached (pid {os.getpid()}).\n"
-        f"Console output continues in {target}.",
-        flush=True,
-    )
+    try:
+        # Not print(): the signal may have come in the middle of one, and a stream refuses a second write.
+        os.write(1, (
+            f"\nTerminal closed — composer keeps running detached (pid {os.getpid()}).\n"
+            f"Console output continues in {target}.\n"
+        ).encode("utf-8", "replace"))
+    except OSError:
+        pass
 
 
 def _redirect_console(path: str) -> Optional[str]:
@@ -107,9 +130,8 @@ def _redirect_console(path: str) -> Optional[str]:
     every read would spin on EOF.
     """
     resolved: Optional[str] = path
-    try:
-        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    except OSError:
+    handle = open_detach_log(path)
+    if handle is None:
         resolved = None
         try:
             handle = os.open(os.devnull, os.O_WRONLY)
@@ -119,7 +141,7 @@ def _redirect_console(path: str) -> Optional[str]:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             pass
 
     try:

@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from composer.agent import ComposerAgent
-from composer.watcher import LOCAL_DIGEST_PROBE_SECONDS, WatchRuntime
+from composer.watcher import availability, LOCAL_DIGEST_PROBE_SECONDS, WatchRuntime
 
 
 IMAGE = "registry.example/dlux/app:latest"
@@ -33,6 +34,59 @@ def _read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+class UnreadLocalImageTests(unittest.TestCase):
+    """The executor or Docker does not answer: that is not a new image."""
+
+    def _check(self, watch, remote, local):
+        reads = {"side_effect": local} if isinstance(local, Exception) else {"return_value": local}
+        with (
+            patch("composer.watcher.availability.tag_digest", return_value=(remote, "")),
+            patch("composer.watcher.availability._local_repo_digest", **reads),
+            patch("composer.watcher.availability.remote_image_labels", return_value={}),
+        ):
+            watch.maybe_check_availability()
+        return _read(watch.availability_file)
+
+    def test_it_is_unknown_and_corrected_with_the_first_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            watch = WatchRuntime(_watch_args(Path(tmp)))
+            document = self._check(watch, "sha256:same", availability.LocalImageUnknown("busy"))
+            self.assertFalse(document["available"])
+            self.assertTrue(document["images"][0]["local_unknown"])
+
+            watch.next_local_probe = 0  # the next scheduled check is an hour away
+            document = self._check(watch, "sha256:same", "sha256:same")
+            self.assertFalse(document["available"])
+            self.assertEqual(document["images"][0]["local_digest"], "sha256:same")
+            self.assertNotIn("local_unknown", document["images"][0])
+
+    def test_the_digest_read_last_stands_in(self):
+        for remote, offered in (("sha256:same", False), ("sha256:new", True)):
+            with self.subTest(remote=remote), tempfile.TemporaryDirectory() as tmp:
+                watch = WatchRuntime(_watch_args(Path(tmp)))
+                self._check(watch, "sha256:same", "sha256:same")
+                watch.next_check = 0
+                document = self._check(watch, remote, availability.LocalImageUnknown("busy"))
+                self.assertEqual(document["available"], offered)
+                self.assertNotIn("local_unknown", document["images"][0])
+
+    def test_only_docker_saying_so_makes_an_image_missing(self):
+        def answer(stderr):
+            return SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+
+        with patch.object(availability.subprocess, "run", return_value=answer("Error response from daemon: No such image: x")):
+            self.assertIsNone(availability._docker_repo_digests("x"))
+        for failure in ({"return_value": answer("failed to connect to the docker API")},
+                        {"side_effect": subprocess.TimeoutExpired("docker", 20)}, {"side_effect": OSError("no docker")}):
+            with self.subTest(failure=failure), patch.object(availability.subprocess, "run", **failure), \
+                    self.assertRaises(availability.LocalImageUnknown):
+                availability._docker_repo_digests("x")
+
+    def test_an_image_never_pulled_is_still_offered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self._check(WatchRuntime(_watch_args(Path(tmp))), "sha256:new", None)["available"])
+
+
 class StaleAvailabilityTests(unittest.TestCase):
     """An update deployed by anything but this loop must clear promptly.
 
@@ -48,9 +102,9 @@ class StaleAvailabilityTests(unittest.TestCase):
 
             # Scheduled check: an update is genuinely available.
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:new", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:old"),
-                patch("composer.watcher.remote_image_labels", return_value={}),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:old"),
+                patch("composer.watcher.availability.remote_image_labels", return_value={}),
             ):
                 watch.maybe_check_availability()
             self.assertTrue(_read(watch.availability_file)["available"])
@@ -60,8 +114,8 @@ class StaleAvailabilityTests(unittest.TestCase):
             # next scheduled check is still an hour out.
             watch.next_local_probe = 0.0
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:new", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:new"),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:new", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:new"),
             ):
                 watch.maybe_check_availability()
 
@@ -76,8 +130,8 @@ class StaleAvailabilityTests(unittest.TestCase):
             root = Path(tmp)
             watch = WatchRuntime(_watch_args(root))
             with (
-                patch("composer.watcher.tag_digest", return_value=("sha256:same", "")),
-                patch("composer.watcher._local_repo_digest", return_value="sha256:same"),
+                patch("composer.watcher.availability.tag_digest", return_value=("sha256:same", "")),
+                patch("composer.watcher.availability._local_repo_digest", return_value="sha256:same"),
             ):
                 watch.maybe_check_availability()
                 first = _read(watch.availability_file)["checked_at"]
@@ -92,7 +146,7 @@ class StaleAvailabilityTests(unittest.TestCase):
             watch = WatchRuntime(_watch_args(Path(tmp)))
             watch.local_digests[IMAGE] = "sha256:old"
             watch.next_local_probe = 0.0
-            with patch("composer.watcher._local_repo_digest", return_value=None):
+            with patch("composer.watcher.availability._local_repo_digest", return_value=None):
                 self.assertFalse(watch.local_image_changed())
 
     def test_probe_is_rate_limited_between_scheduled_checks(self):
@@ -102,7 +156,7 @@ class StaleAvailabilityTests(unittest.TestCase):
             self.assertEqual(watch.local_probe_interval, LOCAL_DIGEST_PROBE_SECONDS)
 
             with patch(
-                "composer.watcher._local_repo_digest", return_value="sha256:new"
+                "composer.watcher.availability._local_repo_digest", return_value="sha256:new"
             ) as probe:
                 watch.next_local_probe = 0.0
                 self.assertTrue(watch.local_image_changed())
@@ -118,14 +172,14 @@ class StaleAvailabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             watch = WatchRuntime(_watch_args(Path(tmp)))
             watch.next_local_probe = 0.0
-            with patch("composer.watcher._local_repo_digest") as probe:
+            with patch("composer.watcher.availability._local_repo_digest") as probe:
                 self.assertFalse(watch.local_image_changed())
             probe.assert_not_called()
 
     def test_disabled_availability_never_probes(self):
         with tempfile.TemporaryDirectory() as tmp:
             watch = WatchRuntime(_watch_args(Path(tmp), availability_file=None))
-            with patch("composer.watcher._local_repo_digest") as probe:
+            with patch("composer.watcher.availability._local_repo_digest") as probe:
                 watch.maybe_check_availability(force=True)
             probe.assert_not_called()
 
