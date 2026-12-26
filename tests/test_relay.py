@@ -547,6 +547,13 @@ class ResponderTests(unittest.TestCase):
                     self.assertEqual(result["data"], body.decode("utf-8", "replace"))
                     self.assertLessEqual(written, size * 6 + 64 * 1024)  # What DjangoLux reads.
 
+    def test_a_changed_limit_is_published_in_the_round_that_uses_it(self):
+        for size in (4096, relay.MAX_RESPONSE_BYTES):
+            self.declare(max_bytes=size)
+            self.responder.answer()
+            published = json.loads((self.responder.root / "capabilities.json").read_text())
+            self.assertEqual(published["operations"][PAGE["name"]]["max_bytes"], size)
+
     def test_an_answer_djangolux_would_not_read_is_an_error_it_does_read(self):
         """Repeated in several fields, a small answer can grow past any bound of its size."""
         self.declare(max_bytes=4096)

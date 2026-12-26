@@ -56,7 +56,7 @@ def _write_json(folder: int, name: str, payload: Dict[str, Any]) -> None:
 
 
 def result_limit(max_bytes: int) -> int:
-    """The largest result file DjangoLux reads for an operation whose answer may have ``max_bytes`` (its ``relay._result_limit``)."""
+    """The largest result file DjangoLux, from 1.17.0 on, reads for an operation whose answer may have ``max_bytes``: its ``relay._result_limit``."""
     return max_bytes * JSON_GROWTH + RESULT_OVERHEAD
 
 

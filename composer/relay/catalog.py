@@ -90,6 +90,7 @@ def build_catalog(relay_dir: Optional[Path]) -> Catalog:
         else:
             catalog.operations[name] = operation
     catalog.signature = hashlib.sha256(json.dumps(
-        [sorted(catalog.operations), sorted(catalog.unapproved), catalog.problems], sort_keys=True,
+        [{name: operation.describe() for name, operation in catalog.operations.items()}, sorted(catalog.unapproved), catalog.problems],
+        sort_keys=True,
     ).encode()).hexdigest()
     return catalog
