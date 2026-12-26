@@ -19,6 +19,7 @@ Contract:
 
 import base64
 import binascii
+import contextlib
 import json
 import os
 import re
@@ -43,7 +44,7 @@ from .registry import (
 )
 from .safe_files import read_stack_text
 from .service_selection import join_service_list, parse_service_list
-from .volume_files import for_children, volume_of
+from .volume_files import for_children, volume_folder, volume_of
 
 
 DEFAULT_RELEASE_MANIFEST_LABEL = "org.dlux.project.release-manifest"
@@ -531,7 +532,9 @@ def _append_terminal_failure(log_file: Optional[str], error: str):
     """Like the status file, this log is served to anyone."""
     if not log_file:
         return
-    request_files.append_text(log_file, f"\nUpdate failed: {public_text(redact_text(error))}\n")
+    with contextlib.suppress(OSError):
+        volume_folder(Path(log_file).parent)
+    request_files.append_log(log_file, f"\nUpdate failed: {public_text(redact_text(error))}\n")
 
 
 class WatchRuntime:
@@ -878,7 +881,7 @@ class WatchRuntime:
         operation_id = str(request.get("operation_id") or "").strip()
         started = time.time()
         print(f"⟳ update request {token} — running `composer update`", flush=True)
-        if self.log_file:
+        if self.log_file and not request_files.is_device(self.log_file):
             try:
                 # Replaced, not truncated in place: a planted link is not followed.
                 safe_files.atomic_write_text(self.log_file, "")

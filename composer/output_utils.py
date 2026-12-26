@@ -2,8 +2,8 @@ import json
 import re
 from typing import Dict, List, Optional
 
+from . import request_files
 from .agent_protocol import redact_text
-
 from .constants import ANSI_ESCAPE_RE, ERROR_KEYWORDS, PROGRESS_KEYWORDS
 from .failure_hints import hook_output, public_text, start_reason
 from .session import plain_output
@@ -138,13 +138,9 @@ class OutputUtilsMixin:
         path = getattr(self, "log_file", None)
         if not path:
             return
-        try:
-            # The proxy serves this file to anyone while the app is down.
-            with open(path, "a", encoding="utf-8") as handle:
-                for line in str(text).splitlines() or [""]:
-                    handle.write(public_text(redact_text(line.rstrip())) + "\n")
-        except OSError:
-            pass
+        lines = str(text).splitlines() or [""]
+        # The proxy serves this file to anyone while the app is down.
+        request_files.append_log(path, "".join(public_text(redact_text(line.rstrip())) + "\n" for line in lines))
 
     def emit_progress(self, label: str, raw_line: str):
         message = self.extract_progress_message(raw_line)
