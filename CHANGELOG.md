@@ -34,6 +34,10 @@
 - **A `check --fix` That Stops Half-Way**: on a full disk it names the running services its finished repairs had changed, and `check` goes on naming them until they are recreated. It said only that nothing was restarted.
 - **Documentation**: the exit statuses of a refused deploy, how the enable commands write the Compose file, and the help of `executor enable` say what the code does.
 
+## v1.13.3
+
+- **Stable 1.13.3**: Promote the published and accepted 1.13.3b1 and 1.13.3b2: `check --fix` keeps a Celery service that works, a slow or failing Docker no longer refuses a start, the Updates card comes back when something stood in the place of one of its folders, a closed terminal ends no run, and the update log and the check before a deploy no longer depend on what another container leaves on the runtime volume (security). No change in code since 1.13.3b2.
+
 ## v1.13.3b2
 
 - **A Console Log Of Your Own**: `--log-file` may name a pipe. What the pipe has no room for is lost, and a run or its failure note never waits for the reader. A link or a file of yours at the name of the log's folder is left alone.
