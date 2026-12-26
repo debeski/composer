@@ -9,6 +9,7 @@ untouched, so an explicit cancel still stops the run.
 
 import os
 import signal
+import stat
 import sys
 from typing import Optional
 
@@ -50,9 +51,16 @@ def resolve_detach_log() -> str:
 
 
 def open_detach_log(path: str) -> Optional[int]:
-    """A descriptor for ``path``; the console log other services can reach is opened as every line to it is."""
+    """A descriptor for ``path``; the console log other services can reach is opened as every line to it is.
+
+    Never a pipe there: the run would end, or wait for good, with whoever reads it.
+    """
     if path == os.environ.get("COMPOSER_LOG_FILE"):
-        return request_files.open_log(path)
+        descriptor = request_files.open_log(path)
+        if descriptor is not None and stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            return None
+        return descriptor
     try:
         return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError:

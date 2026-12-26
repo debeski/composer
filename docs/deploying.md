@@ -218,9 +218,11 @@ arose. Each warning is also printed in the terminal, again at the end of the run
 With `--status-file` (or `--log-file PATH`), each update run also writes a clean,
 ANSI-free console log (`deploy-log.txt` beside the status file, fresh per run). It is
 on the runtime volume always a regular file: an update run replaces a link or a pipe at
-its name, and any other run renames it to `<name>.refused`. Elsewhere your own link is
-followed. A device named as the log, such as `/dev/stdout`, is written to as it is. A name that is a folder gives no log, and only an
-update run makes a missing folder for it.
+its name, and any other run renames it to `<name>.refused`. A run of your own elsewhere
+follows your link, and writes to a pipe you read or to a device such as `/dev/stdout` as it
+is; what a pipe has no room for is lost. A name that is a folder gives such a run no log.
+A missing folder for it is made by an image update, and by the note about an update or a
+rollback that failed.
 Together with the deploy status, a proxy can render a live progress page and console
 while the app is being recreated and unreachable.
 
@@ -369,8 +371,8 @@ about to run, after the pull and the downgrade guard and before anything is recr
 - **A repair that fails does not stop a start** that would have worked: the files are as
   they were, and the start goes on with a warning.
 - **A host outside the stack** that Nginx leads to never stops a start; `check` warns
-  ([`proxy-config`](check.md#proxy-config)). Neither does a validation Docker could not
-  run: the start warns that the file was not judged.
+  ([`proxy-config`](check.md#proxy-config)). Neither does a Docker that
+  times out or a host in trouble: the start warns that the file was not judged.
 - The Updates card and the agent see the project read-only. They repair nothing, and a
   stop shows its reason on the card.
 - Not judged: `-d` and `-b` (the image is built from the source), `restart`, `pull`,

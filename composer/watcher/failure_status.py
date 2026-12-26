@@ -1,5 +1,6 @@
 """The terminal record of a failed update: a deploy status and log line that describe this request only."""
 
+import contextlib
 import time
 from pathlib import Path
 from typing import Optional
@@ -7,6 +8,7 @@ from typing import Optional
 from .. import request_files, safe_files
 from ..agent_protocol import redact_text
 from ..public_text import public_text
+from ..volume_files import reached
 from .trigger_files import _now_iso
 
 #: How far ahead of this clock a status file's mtime may be and still count as "written since".
@@ -89,4 +91,6 @@ def _append_terminal_failure(log_file: Optional[str], error: str):
     """Like the status file, this log is served to anyone."""
     if not log_file:
         return
+    with contextlib.suppress(OSError), reached(Path(log_file).parent):
+        pass  # A missing folder is made.
     request_files.append_log(log_file, f"\nUpdate failed: {public_text(redact_text(error))}\n")
