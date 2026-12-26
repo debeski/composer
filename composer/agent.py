@@ -22,7 +22,7 @@ from .service_selection import (
     parse_service_list,
 )
 from .version import read_composer_version
-from .volume_files import volume_folder, volume_of, volume_root
+from .volume_files import for_children, volume_folder, volume_of, volume_root
 from .watcher import WatchRuntime
 
 #: How often the agent puts the published maintenance page back as it should be.
@@ -471,7 +471,7 @@ class ComposerAgent:
             return True
 
     def _child_env(self, operation_id: str) -> dict:
-        env = os.environ.copy()
+        env = {**os.environ, **for_children(Path(self.args.trigger_file).parent)}
         env["COMPOSER_OPERATION_ID"] = operation_id
         excluded = parse_service_list(env.get("COMPOSER_EXCLUDE_SERVICES"))
         for service in ("composer-agent", "composer-updater", "docker-socket-proxy"):

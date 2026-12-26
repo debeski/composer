@@ -118,9 +118,10 @@ def read(*names):
         entry = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=inside)
     finally:
         os.close(inside)
+    if not stat.S_ISREG(os.fstat(entry).st_mode):
+        os.close(entry)
+        raise OSError("not a regular file")
     with os.fdopen(entry, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(entry).st_mode):
-            raise OSError("not a regular file")
         return json.loads(stream.read(1048576).decode("utf-8"))
 try:
     record = read("state", "composer-deployed.json")
@@ -161,7 +162,8 @@ for kind in ("releases", "failed"):
         except Exception:
             continue
         if isinstance(manifest, dict):
-            compatible = (manifest.get("migrations") or {}).get("rollback_compatible")
+            migrations = manifest.get("migrations")
+            compatible = migrations.get("rollback_compatible") if isinstance(migrations, dict) else None
             manifests[kind + "/" + release] = {
                 "version": str(manifest.get("version") or release),
                 "rollback_compatible": compatible if isinstance(compatible, bool) else None,
@@ -245,7 +247,8 @@ def manifest_in(root):
         except Exception:
             continue
         if isinstance(data, dict):
-            compatible = (data.get("migrations") or {}).get("rollback_compatible")
+            migrations = data.get("migrations")
+            compatible = migrations.get("rollback_compatible") if isinstance(migrations, dict) else None
             return {"version": str(data.get("version") or ""),
                     "rollback_compatible": compatible if isinstance(compatible, bool) else None}
     return None
