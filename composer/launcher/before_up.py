@@ -139,17 +139,25 @@ class BeforeUpMixin:
 
         An image from DjangoLux 1.16 on has none. The start that adds ``worker`` keeps
         ``celery`` for the project's own tasks; it then restarted for good, and a deploy
-        that had worked ended as failed. ``check --fix`` removes it from the files.
+        that had worked ended as failed. ``check --fix`` removes it from the files. Not where the
+        image is still to be built, where only celery was asked for, or where another service needs
+        it: then the health check judges it. An app the image alone does not show may still be there.
         """
-        scoped = scoped_service_list(self.up_service)
-        if not {"worker", "celery"} <= set(self.services or ()) or (scoped and "celery" not in scoped):
+        if self.dev_mode or self.build_images or not {"worker", "celery"} <= set(self.services or ()):
             return []
-        reason = self._celery_unusable()
-        if not reason:
+        scoped = scoped_service_list(self.up_service)
+        if scoped and ("celery" not in scoped or set(scoped) == {"celery"}):
+            return []
+        defined = (self.compose_config_json() or {}).get("services") or {}
+        if any("celery" in ((spec or {}).get("depends_on") or ()) for name, spec in defined.items() if name in self.services):
+            return []
+        if not self._celery_unusable() or not self._celery_missing:
             return []
         self.run_docker_compose(["stop", "celery"], timeout=120)
+        if scoped:
+            self.up_service = [name for name in scoped if name != "celery"]
         self._leave_out(["celery"], (
-            f"celery was left out and stopped: {reason[0].lower()}{reason[1:]} worker runs DjangoLux's tasks. "
+            "celery was left out and stopped: the project image has no Celery, and worker runs DjangoLux's tasks. "
             "'./start.sh check --fix' removes celery from the stack files."
         ))
         return ["celery"]

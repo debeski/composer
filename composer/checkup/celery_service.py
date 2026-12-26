@@ -52,7 +52,7 @@ print(json.dumps(out))
         cached = getattr(self, "_celery_probe_cache", None)
         if cached is not None:
             return cached
-        reason = ""
+        reason, self._celery_missing = "", False
         config = self.compose_config_json() or {}
         services = config.get("services") if isinstance(config, dict) else None
         celery = services.get("celery") if isinstance(services, dict) else None
@@ -63,6 +63,7 @@ print(json.dumps(out))
             # environment or network, so the probe cannot change anything.
             ok, out, _err = self.run_command(
                 ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("celery-check"),
+                 *(["-w", str(celery["working_dir"])] if celery.get("working_dir") else []),
                  "--entrypoint", "python", image,
                  "-c", self.CELERY_PROBE, *([app] if app else [])],
                 timeout=90,
@@ -72,7 +73,7 @@ print(json.dumps(out))
             except ValueError:
                 probe = {}
             if probe.get("celery") is False:
-                reason = "The project image has no Celery, so celery cannot start."
+                reason, self._celery_missing = "The project image has no Celery, so celery cannot start.", True
             elif probe.get("app") is False:
                 reason = f"The project image has no Celery app '{app}', so celery cannot start."
         self._celery_probe_cache = reason

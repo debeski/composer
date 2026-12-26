@@ -42,7 +42,11 @@ class ProxyRepairsMixin:
         override = Path(maintenance_page.OVERRIDE).resolve()
         argv = ["docker", "run", "--rm", "--pull", "never", "--network", "none", "-v", f"{volume}:{DEFAULT_RUNTIME_ROOT}"]
         publish = ["maintenance", "publish"]
-        if override.is_dir():
+        if Path(maintenance_page.OVERRIDE).is_dir():
+            try:
+                maintenance_page.read_override(Path(maintenance_page.OVERRIDE), Path("."))  # as composer-agent judges it
+            except maintenance_page.OverrideRefused as exc:
+                raise StackCleanupError(str(exc)) from exc
             argv += ["-v", f"{override}:/project-page:ro"]
             publish += ["--override", "/project-page"]
         ok, out, err = self.run_command(

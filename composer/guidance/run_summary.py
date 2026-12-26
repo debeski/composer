@@ -17,9 +17,11 @@ _SERVICE_PROBLEM = re.compile(
 #: There is no log to read: a start makes the container.
 _NO_CONTAINER = re.compile(r"(?:^|; )[A-Za-z0-9_.-]+ has no container")
 #: As a command to run, not as in "so that check --fix does not deploy".
-_REPAIR_ADVISED = re.compile(r"['`][^'`]*check --fix[^'`]*['`]")
+_REPAIR_ADVISED = re.compile(r"['`][^'`]*check --fix[^'`]*['`]|\./start\.sh check --fix")
 _REPAIR = "./start.sh check --fix"
 _DOCS = "docs/check.md"
+#: The step of a text that names none.
+_LOOK_AGAIN = "./start.sh check"
 
 
 # --- The end-of-run summary -------------------------------------------------------
@@ -44,7 +46,7 @@ def next_command(entry: Mapping[str, Any]) -> str:
         return "./start.sh check --fix"
     if found:
         return found[0].group(1)
-    return "./start.sh check"
+    return _LOOK_AGAIN
 
 
 def next_step(entry: Mapping[str, Any], *, ran: bool, manual: str = "") -> str:
@@ -107,7 +109,7 @@ def summary(
     still: Dict[str, str] = {}
     # A repair that failed says what to do; its finding beside it would say that there is none.
     explained = {str(entry.get("name") or "")[len("fix:"):] for entry in fixes
-                 if entry.get("level") != "ok" and not entry.get("manual")}
+                 if entry.get("level") != "ok" and not entry.get("manual") and next_command(entry) != _LOOK_AGAIN}
     for entry in results:
         name = str(entry.get("name") or "")
         if entry.get("level") != "ok" and name not in healthy and name not in skipped_names and name not in explained:
@@ -115,6 +117,8 @@ def summary(
             still.setdefault(name, next_step(entry, ran=ran, manual=manual))
     for entry in fixes:
         name = str(entry.get("name") or "")
+        if name[len("fix:"):] in still and next_command(entry) == _LOOK_AGAIN and not entry.get("manual"):
+            continue  # it names no step, and its finding above does
         if entry.get("level") != "ok" and name[len("fix:"):] not in skipped_names:
             still.setdefault(name, next_step(entry, ran=ran))
     return {

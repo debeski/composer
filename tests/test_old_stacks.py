@@ -21,6 +21,7 @@ from composer.checkup import FAIL, OK, WARN
 from composer.dlux_package_cli import build_availability_payload
 from composer.downgrade_guard import RUNTIME_STATE_SCRIPT
 from composer.launcher import DockerComposeLauncher
+from composer.stack_cleanup import StackCleanupError
 
 CELERY_ONLY = "services:\n  web:\n    image: shop\n  celery:\n    image: shop\n    command: celery -A config worker\n"
 WITH_WORKER = CELERY_ONLY + "  worker:\n    image: shop\n    command: python manage.py dlux_worker\n"
@@ -122,7 +123,11 @@ class CardTextTests(_Stack):
         self.assertEqual(self.payload(running="", baked="")["error"], "", "an unknown DjangoLux is not an old one")
 
     def test_the_image_that_runs_counts_before_what_was_recorded(self):
-        self.assertEqual(self.payload(running="1.12.0", baked="1.20.0")["error"], "")
+        # A refused update, or a pull, leaves the new image under the tag while the old one runs on.
+        self.assertIn("1.12.0 is far behind", self.payload(running="1.12.0", baked="1.20.0")["error"])
+        self.files(WITH_WORKER)
+        self.assertEqual(self.payload(running="1.12.0", baked="1.20.0")["error"], "", "worker is there: the image counts")
+        self.files(CELERY_ONLY)
         self.assertIn("1.15.5 is far behind", self.payload(running="1.15.5", source="volume", baked="1.12.0")["error"])
 
 
@@ -163,6 +168,13 @@ class SiteClosedTests(_Stack):
         self.assertIsNone(self.script({}, {}))
         said = self.script({"maintenance": {"token": "a"}, "image-update-request.json": {"token": "a"}}, {"maintenance": 500, "image-update-request.json": 500})
         self.assertTrue(499 <= said["flag"] <= 510 and 499 <= said["waiting"] <= 510)
+        said = self.script({"maintenance": {"token": "a"}, "image-update-request.json": {"token": "a"},
+                            "image-update-request.json.ack": {"token": "a"}}, {"maintenance": -7200, "image-update-request.json.ack": -7100})
+        self.assertEqual(said, {"flag": -1}, "the clock was set back")
+        found = self.check(said)
+        self.assertEqual(found["level"], FAIL)
+        self.assertIn("gets the maintenance page, and no update", found["message"])
+        (self.root / "volume" / "state" / "maintenance").unlink()
         said = self.script({"image-update-request.json.ack": {"token": "a", "exit_code": 1}, "package-available.json": {"version": "1.20.2"}},
                            {"image-update-request.json.ack": 400})
         self.assertNotIn("waiting", said)
@@ -203,27 +215,52 @@ class OldDluxFindingTests(_Stack):
 class LeftOverCeleryTests(_Stack):
     """The start that adds worker ended as failed, because celery stayed and its new image has none."""
 
-    def leave_out(self, reason):
-        self.files(WITH_WORKER)
-        self.launcher.deploy_warnings = []
+    def leave_out(self, missing=True, reason="The project image has no Celery.", scope=None, needs=(), **settings):
+        self.files(WITH_WORKER + ("  beat:\n    image: shop\n" if needs else ""))
+        self.launcher.deploy_warnings, self.launcher.exclude_services = [], []
+        self.launcher.up_service, self.launcher._celery_missing = scope, missing
+        for name in ("dev_mode", "build_images"):
+            setattr(self.launcher, name, settings.get(name, False))
+        model = {"services": {"beat": {"depends_on": {name: {} for name in needs}}, "web": {}}}
         with patch.object(self.launcher, "_celery_unusable", return_value=reason), \
+                patch.object(self.launcher, "compose_config_json", return_value=model), \
                 patch.object(self.launcher, "run_docker_compose", return_value=(True, "", "")) as compose:
             held = self.launcher.leave_out_celery_without_celery()
         return held, compose
 
     def test_a_celery_that_cannot_run_is_left_out_and_stopped(self):
-        held, compose = self.leave_out("The project image has no Celery, so celery cannot start.")
+        held, compose = self.leave_out()
         self.assertEqual(held, ["celery"])
         self.assertEqual(compose.call_args.args[0], ["stop", "celery"])
         self.assertEqual(self.launcher.services, ["web", "worker"])
         self.assertIn("check --fix", self.launcher.deploy_warnings[0])
+        self.assertEqual(self.leave_out(scope=["web", "celery"])[0], ["celery"])
+        self.assertEqual(self.launcher.up_service, ["web"], "or `up` would start it again, unwatched")
 
-    def test_one_that_works_stays_and_so_does_the_only_one(self):
-        held, compose = self.leave_out("")
-        self.assertEqual((held, compose.called), ([], False))
+    def test_it_stays_where_that_is_not_certain_or_somebody_needs_it(self):
+        for said, case in (
+            ("it works", {"reason": "", "missing": False}),
+            ("an app the bare image does not show", {"reason": "The project image has no Celery app 'shop'.", "missing": False}),
+            ("asked for by name", {"scope": ["celery"]}), ("not asked for", {"scope": ["web"]}),
+            ("another service needs it", {"needs": ("celery",)}),
+            ("the image is still to be built", {"build_images": True}), ("development", {"dev_mode": True}),
+        ):
+            held, compose = self.leave_out(**case)
+            self.assertEqual((held, compose.called), ([], False), said)
         self.files(CELERY_ONLY)
         with patch.object(self.launcher, "_celery_unusable", side_effect=AssertionError("asked")):
             self.assertEqual(self.launcher.leave_out_celery_without_celery(), [])
+
+
+class WorkerBeforeTheNewImageTests(_Stack):
+    """A stack whose database shares the app's block kept waiting for worker, and the new image started without it."""
+
+    def test_worker_is_not_held_back_for_a_database_restart_when_the_image_needs_it(self):
+        with patch.object(self.launcher, "restamp_restarts_database", return_value=True):
+            for finding, held in (("Stack gate: x", False), ("", True)):
+                with patch.object(self.launcher, "stack_gate_finding", return_value=finding):
+                    self.assertEqual(self.launcher._restarts_database("needs_worker", {}), held)
+                    self.assertTrue(self.launcher._restarts_database("send_files", {}))
 
 
 class FailedDeployTextTests(_Stack):
@@ -260,8 +297,19 @@ class OneRunTests(_Stack):
         self.assertIn("shop_dlux_runtime:/opt/dlux-runtime", argv)
         self.assertEqual(argv[-3:], ["composer:x", "maintenance", "publish"])
         (self.root / ".proxy" / "maintenance").mkdir(parents=True)
+        (self.root / ".proxy" / "maintenance" / "index.html").write_text("x")
         self.assertTrue(self.launcher._publish_page())
         self.assertIn(f"{self.root}/.proxy/maintenance:/project-page:ro", self.launcher.run_command.call_args.args[0])
+
+    def test_a_linked_page_is_refused_as_the_agent_refuses_it(self):
+        self.launcher.runtime_volume = lambda: "shop_dlux_runtime"
+        self.launcher.run_command = Mock(return_value=(True, "composer:x", ""))
+        (self.root / "page").mkdir()
+        (self.root / "page" / "index.html").write_text("x")
+        (self.root / ".proxy").mkdir()
+        (self.root / ".proxy" / "maintenance").symlink_to("../page")
+        with self.assertRaises(StackCleanupError):
+            self.launcher._publish_page()
 
 
 class NextStepTests(unittest.TestCase):
@@ -280,6 +328,16 @@ class NextStepTests(unittest.TestCase):
         finding = {"level": WARN, "name": "maintenance-page", "message": "x", "fix": "Run './start.sh check --fix' to move it."}
         failed = {"level": FAIL, "name": "fix:maintenance-page", "message": "Run './start.sh agent update', then './start.sh check --fix' again."}
         self.assertEqual(guidance.summary([finding], [failed], [])["still"], [("fix:maintenance-page", "./start.sh agent update")])
+
+    def test_a_repair_that_failed_and_names_no_step_leaves_the_word_to_its_finding(self):
+        finding = {"level": WARN, "name": "redis-persistence", "message": "x", "fix": "Run './start.sh check --fix'.",
+                   "manual": "edit redis's command by hand"}
+        failed = {"level": FAIL, "name": "fix:redis-persistence", "message": "A variable holds several words."}
+        self.assertEqual(guidance.summary([finding], [failed], [])["still"], [("redis-persistence", "edit redis's command by hand")])
+
+    def test_the_repair_counts_as_advice_without_quotes_too(self):
+        found = {"name": "app-permissions", "message": "x", "fix": "./start.sh check --fix adds the group bits the app needs"}
+        self.assertEqual(guidance.next_command(found), "./start.sh check --fix")
 
 
 if __name__ == "__main__":

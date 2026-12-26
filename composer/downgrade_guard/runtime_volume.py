@@ -79,7 +79,8 @@ def age(*names):
         os.close(inside)
     if not stat.S_ISREG(info.st_mode):
         raise OSError("not a regular file")
-    return max(0, int(time.time() - info.st_mtime))
+    passed = int(time.time() - info.st_mtime)
+    return max(0, passed) if passed > -60 else -1  # -1: the clock was set back since
 update, quiet = {}, []
 for request in ("image-update-request.json", "package-update-request.json"):
     try:
@@ -102,6 +103,7 @@ try:
     quiet.append(age("state", "deploy-status.json"))
 except Exception:
     pass
+quiet = [seconds for seconds in quiet if seconds >= 0]
 if quiet:
     update["quiet"] = min(quiet)
 try:

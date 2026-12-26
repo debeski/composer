@@ -158,7 +158,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
         reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked, memory=memory, compose_files=compose_files) or reason
-    behind = "" if inline_safe or runtime is None else _too_old_to_say(described["version"], runtime, baked)
+    behind = "" if inline_safe or runtime is None else _too_old_to_say(described["version"], runtime, baked, compose_files)
     # Only a pinned check can land on one.
     held = quarantine_message(runtime, described["version"]) if runtime is not None else ""
     if held:
@@ -177,12 +177,16 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     }
 
 
-def _too_old_to_say(newest: str, runtime, baked) -> str:
+def _too_old_to_say(newest: str, runtime, baked, compose_files=None) -> str:
     """The text for a DjangoLux from before 1.16 whose newest release cannot be installed inline, or "".
 
     Its card keeps ``reason`` to itself and shows a green tick, as if nothing newer
     existed; an ``error`` it prints as it is, and drops the tick. The next one it would take is far
     away, so that is what it is told. DjangoLux 1.16 on has ways of its own.
+
+    ``baked`` reads the image by its tag. A refused update, or a ``pull``, leaves the new image
+    under it while the old one still runs, so on a stack that has no ``worker`` yet the version
+    DjangoLux recorded counts.
     """
     from .. import old_dlux, versions
 
@@ -190,7 +194,8 @@ def _too_old_to_say(newest: str, runtime, baked) -> str:
         running, verified = installed_release(runtime.read_active() if runtime.exists() else {})
     except DluxRuntimeError:
         running, verified = "", False
-    if not verified and baked is not None:
+    stays = bool(running) and old_dlux.runs_celery_only(".", compose_files or ())
+    if not verified and not stays and baked is not None:
         try:
             running = baked() or running
         except Exception:
@@ -266,7 +271,7 @@ def run_availability_check(args, runtime) -> int:
         print(f"  ↳ {payload['reason']}")
     if payload.get("error"):
         # For an old card it says why there is no update; here the line above did.
-        note = payload["error"].replace(_too_old_to_say(payload["version"], runtime, baked) or "\0", "").strip()
+        note = payload["error"].replace(_too_old_to_say(payload["version"], runtime, baked, _active_files(args)) or "\0", "").strip()
         if note:
             print(f"  note: {note}", file=sys.stderr)
     skipped = [version for version in payload.get("quarantined") or () if version != payload.get("version")]

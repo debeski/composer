@@ -6,7 +6,7 @@ import re
 
 from .. import proxy_syntax
 from ..stack_cleanup import StackCleanupError
-from .generated_routes import ACCESS_URI, caddy_media_blocks, MEDIA_FOLDER, nginx_media_blocks
+from .generated_routes import ACCESS_URI, caddy_media_blocks, MEDIA_FOLDER, nginx_media_blocks, PUBLIC_MEDIA
 
 LEGACY, PRIVATE, CUSTOM = "legacy", "private", "custom"
 
@@ -40,15 +40,38 @@ def _refuses(entry, kind: str) -> bool:
         or entry.words == ("deny", "all")
 
 
-def _refusing_lines(contents: str, kind: str) -> set:
-    """The lines of directives that only close a part of ``/media/``: a refusal, a block of nothing else, or a matcher
-    used by those alone. A refusal of the whole folder is not one: such a file no longer serves it."""
+#: One part of the folder, by its name: ``/media/receipts/*``. In Caddy ``/media/`` alone is that one address.
+_CADDY_PART = re.compile(r"/media/?|/media/[A-Za-z0-9_.-][^*?{\\]*\*?")
+_NGINX_PART = re.compile(r"/media/[A-Za-z0-9_./-]+")
+
+
+def _harmless(word: str, kind: str) -> bool:
+    """Does refusing ``word`` keep its meaning beside the generated routes, and leave the rest of ``/media/`` served?
+
+    In nginx the longest prefix wins, so a refusal above or on a public folder would lose to
+    the location the repair adds for that folder, and a pattern loses to any ``^~`` one.
+    """
+    if kind == "caddy":
+        return bool(_CADDY_PART.fullmatch(word))
+    public = [f"/media/{prefix}" for prefix in PUBLIC_MEDIA]
+    return bool(_NGINX_PART.fullmatch(word)) and not any(folder.startswith(word) for folder in public)
+
+
+def _refusals(contents: str, kind: str):
+    """``(harmless lines, others)``: the lines of directives that only close named parts of ``/media/`` (a refusal, a
+    block of nothing else, a matcher used by those alone), and whether another refusal there may close more."""
     read = proxy_syntax.caddy(contents) if kind == "caddy" else proxy_syntax.nginx(contents)
     if read is None:
-        return set()
+        return set(), True
     inside: dict = {}
     for entry in read:
         inside.setdefault(entry.parents[-1] if entry.parents else 0, []).append(entry)
+    owners = {entry.opens: entry for entry in read if entry.opens}
+    matchers: dict = {}
+    for entry in read:
+        if entry.words and entry.words[0].startswith("@"):
+            around = [word for inner in inside.get(entry.opens, ()) for word in inner.words] if entry.opens else []
+            matchers.setdefault(entry.words[0], []).extend([*entry.words[1:], *around])
 
     def closes(entry) -> bool:
         if not entry.words:
@@ -62,30 +85,31 @@ def _refusing_lines(contents: str, kind: str) -> set:
         real = [child for child in own if child.words and child.words[0] not in _SILENT]
         return entry.words[0] in _CLOSING_BLOCKS and bool(real) and all(_refuses(child, kind) for child in real)
 
-    found = set()
+    harmless, others = set(), False
     for entry in read:
-        owner = next((other for other in read if entry.parents and other.opens == entry.parents[-1]), None)
-        # `@name { path /media/x/* }` is one matcher over several lines.
-        if any(_whole_folder(word) for word in entry.words):
+        named = [word for word in entry.words if "/media" in word]
+        if not named:
+            # `respond 404` in a block, or `respond @name 404`: what is closed is named around it.
+            if entry.words and _refuses(entry, kind):
+                around = [word for block in entry.blocks for word in block]
+                around += [word for name in (*entry.words[1:], *around) for word in matchers.get(name, ())]
+                others = others or any("/media" in word and not _harmless(word, kind) for word in around)
             continue
-        if closes(owner if owner is not None and owner.words and owner.words[0].startswith("@") else entry):
-            found.add(entry.line)
-    return found
+        owner = owners.get(entry.parents[-1]) if entry.parents else None
+        matcher = owner if owner is not None and owner.words and owner.words[0].startswith("@") else entry
+        if not closes(matcher):
+            continue
+        plain = kind == "caddy" or len(entry.words) < 3 or entry.words[1] in ("^~", "=")
+        if plain and all(_harmless(word, kind) for word in named):
+            harmless.add(entry.line)
+        else:
+            others = True
+    return harmless, others
 
 
-def _whole_folder(word: str) -> bool:
-    return word.rstrip("*").rstrip("/") == "/media"
-
-
-def _closed_above(contents: str, line: int) -> bool:
-    """Does a refusal of the whole ``/media/`` folder stand before ``line`` in the same ordered ``route`` block?"""
-    read = proxy_syntax.caddy(contents) or ()
-    below = next((entry for entry in read if entry.line == line), None)
-    return below is not None and any(
-        entry.line < line and entry.parents and entry.parents[-1] in below.parents and entry.blocks[-1][:1] == ("route",)
-        and _refuses(entry, "caddy") and len(entry.words) > 1 and _whole_folder(entry.words[1])
-        for entry in read if entry.words
-    )
+def may_be_closed(contents: str, kind: str) -> bool:
+    """Is there a refusal that may close all of ``/media/``, or more than one named part? Then a person has to judge."""
+    return _refusals(contents, kind)[1]
 
 
 def _asks_the_app(contents: str, kind: str) -> bool:
@@ -105,14 +129,14 @@ def open_routes(contents: str, kind: str, snippets=None) -> list:
         found = proxy_syntax.caddy_open_routes(contents, MEDIA_FOLDER, snippets)
     else:
         found = proxy_syntax.nginx_open_routes(contents, MEDIA_FOLDER)
-    return [(where, line + 1) for where, line in found or () if kind != "caddy" or not _closed_above(contents, line)]
+    return [(where, line + 1) for where, line in found or ()]
 
 
 def classify(contents: str, kind: str) -> str:
     """``legacy``, ``private``, ``custom`` or ``""`` (no ``/media/`` route at all).
 
     ``legacy`` is the generated block, alone or beside rules that only refuse a
-    path: those stay as they are. A file with ``/media/`` rules of its own that
+    part of the folder by its name: those stay as they are. A file with ``/media/`` rules of its own that
     hand something out is ``custom``: rewriting it could break what it serves,
     so it is reported, never rewritten.
     """
@@ -122,7 +146,8 @@ def classify(contents: str, kind: str) -> str:
     match = pattern.search(contents)
     if match:
         rest = contents[: match.start()] + contents[match.end():]
-        if not set(_media_rules(rest)) - _refusing_lines(rest, kind):
+        harmless, others = _refusals(rest, kind)
+        if not others and not set(_media_rules(rest)) - harmless:
             return LEGACY
     return CUSTOM if _media_rules(contents) else ""
 

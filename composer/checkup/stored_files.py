@@ -58,7 +58,7 @@ class StoredFilesMixin:
                 "./start.sh restart nginx" if by_hand else "",
             )
         named = media_migration.describe_open(state)
-        if state["open"]:
+        if set(state["open"]) - set(state.get("unsure") or ()):
             by_hand = media_migration.by_hand_reason(state) if set(state["open"]) & set(state["old"]) else ""
             return _result(
                 FAIL,
@@ -76,7 +76,8 @@ class StoredFilesMixin:
                 WARN,
                 "stored-files",
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
-                "alone; make sure private stored files are not served to signed-out visitors.",
+                "alone; make sure private stored files are not served to signed-out visitors."
+                + (f" The whole folder is served at {named}, unless one of the refusals in that file covers it." if named else ""),
                 fix=f"{media_migration.by_hand_reason(state)}." if set(state["custom"]) & set(state["old"]) else
                 "Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",

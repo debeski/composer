@@ -31,10 +31,10 @@ class UpdateLeftoversMixin:
         if flag is None:
             return None
         waiting = state.get("waiting")
-        if state.get("quiet", flag) < SETTLED or (waiting is not None and waiting < GIVEN_UP):
+        if state.get("quiet", GIVEN_UP) < SETTLED or (waiting is not None and waiting < GIVEN_UP):
             return _result(OK, "site-closed", "An update is running: visitors get the maintenance page until it ends.")
         message = (
-            f"The site is closed: every visitor gets the maintenance page, for {_spell(flag)} now, and no update is "
+            f"The site is closed: every visitor gets the maintenance page{_since(flag)}, and no update is "
             "running. DjangoLux raised its maintenance flag for an update that never finished"
         )
         if old_dlux.runs_celery_only(".", self._maintenance_compose_files()) and self._stack_on_dlux(old_dlux.FLOOR):
@@ -69,6 +69,10 @@ class UpdateLeftoversMixin:
             "refused for the same reason. One jump to a current image works.",
             fix=f"{way[0].upper()}{way[1:]}.", manual=way,
         )
+
+
+def _since(seconds: int) -> str:
+    return f", for {_spell(seconds)} now" if seconds >= 0 else ""
 
 
 def _spell(seconds: int) -> str:

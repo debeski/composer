@@ -1,5 +1,4 @@
 import os
-import os
 import re
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ from unittest.mock import patch
 from composer import media_migration as media, proxy_syntax
 from composer.checkup import FAIL, OK, WARN
 from composer.launcher import DockerComposeLauncher
+from composer.stack_cleanup import StackCleanupError
 
 DLUX_CHECKOUT = Path(
     os.environ.get("DLUX_CHECKOUT") or Path(__file__).resolve().parents[3] / "pkg-django-lux" / "main"
@@ -90,6 +90,25 @@ class ClassifyTests(unittest.TestCase):
             self.assertNotEqual(text, LEGACY_NGINX)
             self.assertEqual(media.classify(text, "nginx"), media.LEGACY, own)
             self.assertIn(own, media.migrate_nginx(text))
+
+    def test_a_refusal_the_repair_would_weaken_keeps_the_file_to_a_person(self):
+        # nginx takes the longest prefix, and a `^~` one before any pattern: the locations the repair adds for the
+        # public folders would win over these, or stand there twice.
+        block = "    location ^~ /media/dlux_backups/ {"
+        for own in ("^~ /media/dlux/", "^~ /media/dlux/branding/", "/media/", "~ ^/media/", "~* ^/media/.*[.](html|svg)$"):
+            text = LEGACY_NGINX.replace(block, f"    location {own} {{\n        return 404;\n    }}\n{block}", 1)
+            self.assertEqual(media.classify(text, "nginx"), media.CUSTOM, own)
+
+    def test_a_refusal_on_one_line_gets_no_headers_and_moves_none(self):
+        block = "    location ^~ /media/dlux_backups/ {"
+        one = "    location ^~ /media/receipts/ { return 404; }\n"
+        text = LEGACY_NGINX.replace(block, one + block, 1)
+        migrated = media.harden(media.migrate_nginx(text), "nginx")
+        self.assertIn(one, migrated)
+        self.assertFalse(migrated.lstrip().startswith("add_header"))
+        self.assertEqual((media.serving_gaps(migrated, "nginx"), media.harden(migrated, "nginx")), ([], migrated))
+        with self.assertRaises(StackCleanupError):
+            media.harden(migrated.replace(one, "    location ^~ /media/mine/ { alias /app/media/mine/; }\n"), "nginx")
 
     def test_a_migrated_file_is_private_and_no_route_is_empty(self):
         self.assertEqual(media.classify(media.migrate_caddyfile(LEGACY_CADDY), "caddy"), media.PRIVATE)
@@ -203,10 +222,28 @@ class CheckTests(unittest.TestCase):
         own = "\t\thandle /media/receipts/* {\n\t\t\troot * /app\n\t\t\tfile_server\n\t\t}\n"
         self.write(LEGACY_CADDY.replace(BACKUPS, BACKUPS + own))
         self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], FAIL, "the whole folder is open beside it")
-        self.write(LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\trespond /media/* 404\n"))
-        self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], WARN, "closed by hand, above the route")
+        for closed in ("respond /media/* 404", "handle /media/* {\n\t\t\trespond 404\n\t\t}", "@m path /media/*\n\t\trespond @m 404",
+                       "@m {\n\t\t\tpath /media/*\n\t\t\tnot path /media/public/*\n\t\t}\n\t\trespond @m 404"):
+            self.write(LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\t{closed}\n"))
+            found = DockerComposeLauncher()._check_media_privacy()
+            self.assertEqual(found["level"], WARN, closed)
+            self.assertIn("The whole folder is served at .proxy/Caddyfile line", found["message"])
+        self.write(LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\trespond /media/ 404\n"))
+        self.assertIn("serves every /media/ file", DockerComposeLauncher()._check_media_privacy()["message"], "only that one address")
         self.write(media.harden(media.migrate_caddyfile(LEGACY_CADDY), "caddy"))
         self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], OK)
+
+    def test_a_refusal_says_nothing_about_another_address(self):
+        private = media.harden(media.migrate_caddyfile(LEGACY_CADDY), "caddy")
+        open_too = "\t\thandle_path /files/* {\n\t\t\troot * /app/media\n\t\t\tfile_server\n\t\t}\n"
+        for refusal in ("respond /media/ 404", "respond /media/old/* 404"):
+            self.write(private.replace(BACKUPS, f"{BACKUPS}\t\t{refusal}\n{open_too}"))
+            self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], FAIL, refusal)
+        self.write(private)
+        site = Path(".proxy/sites/files.caddy")
+        site.parent.mkdir(parents=True, exist_ok=True)
+        site.write_text("files.example.com {\n\troute {\n\t\trespond /media/* 404\n\t\troot * /app/media\n\t\tfile_server\n\t}\n}\n")
+        self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], FAIL)
 
     def test_missing_serving_headers_are_a_security_failure_that_names_them(self):
         self.write(SCHEMA_4_CADDY)
