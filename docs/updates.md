@@ -430,11 +430,10 @@ already runs it stays on it until a newer release is out.
    pick. A release staged again needs room for its second copy until then. The
    volume's folders must be folders of its own: anything else named `releases/` refuses
    an update and a rollback at once, and anything else named `staging/`, `failed/` or
-   `downloads/` is renamed to `<name>.refused` when Composer uses it. A file or a link to
-   nowhere under one of these three names also keeps DjangoLux from offering updates, so
-   an update, a rollback and the start of the agent put a folder there again. What a
-   stopped run left there is cleaned up first, and a release it had put aside gets its
-   name back;
+   `downloads/` is renamed to `<name>.refused` when Composer uses it. The start of an
+   update, of a rollback and of the agent makes these three folders again when they are
+   none. What a stopped run left there is cleaned up first, and a release it had put
+   aside gets its name back;
 4. refuses a release whose `requires.baked_image` floor the project image is
    below, read the way DjangoLux's supervisor reads it, before the backup: the
    supervisor would keep serving the baked DjangoLux, so activating it would only

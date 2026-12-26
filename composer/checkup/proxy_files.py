@@ -48,17 +48,21 @@ def _file_at_fault(text: str, volumes, label: str) -> str:
 #: What Docker says when the host is in trouble. Anything else it refuses comes from the service as the Compose files
 #: define it (its user, command, mounts), and the next start would hear the same.
 _HOST_TROUBLE = re.compile(
-    r"docker daemon|docker API|no space left on device|cannot allocate memory|too many open files|"
-    r"resource temporarily unavailable|input/output error|i/o timeout|deadline exceeded|address pool|ttrpc|"
-    r"connection (?:refused|reset)|unexpected EOF|\b50[0-9]\b.*(?:error|unavailable)", re.I)
+    r"docker daemon|docker API|error during connect|no space left on device|disk quota exceeded|cannot allocate memory|"
+    r"too many open files|resource temporarily unavailable|input/output error|i/o timeout|deadline exceeded|address pool|"
+    r"ttrpc|connection error: desc|connection (?:refused|reset)|unexpected EOF|request returned 50[0-9]|"
+    r"\b50[0-9] (?:bad gateway|service unavailable|gateway time-?out|internal server error)", re.I)
+#: What Docker quotes, and paths: names of the stack's own, which say nothing about the host.
+_NAMES = re.compile(r"\"[^\"]*\"|(?<![\w:/])/[^\s:]+")
 
 
 def _docker_failure(text: str) -> str:
     """Docker's own words when it did not run the validation, or "" when the words are the proxy's."""
     if text.startswith("Command timed out"):
         return text
-    return next((line for line in text.splitlines() if line.startswith("docker: ")
-                 or re.match(r"(?:failed|Cannot) (?:to )?connect to the docker ", line, re.I)), "")
+    return next((line for line in text.splitlines() if line.startswith("docker: ") or re.match(
+        r"(?:failed|Cannot) (?:to )?connect to the docker |error during connect: |request returned 50\d"
+        r"|\[Errno (?:11|12|23|24|28)\]", line, re.I)), "")
 
 
 class ProxyFilesMixin:
@@ -228,7 +232,7 @@ class ProxyFilesMixin:
                 skipped.append(label)
                 continue
             reason = _docker_failure(text)
-            if reason and (text.startswith("Command timed out") or _HOST_TROUBLE.search(reason)):
+            if reason and (text.startswith("Command timed out") or _HOST_TROUBLE.search(_NAMES.sub("", reason))):
                 unjudged[label] = (proxy, reason)
                 continue
             if reason:

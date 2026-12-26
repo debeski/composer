@@ -438,7 +438,9 @@ class ProxyConfigTests(_Project):
         for said in (begin + "unable to find user www-data: no matching entries in passwd file",
                      init + 'exec: "/docker-entrypoint.sh": stat /docker-entrypoint.sh: no such file or directory',
                      init + "create mountpoint for /etc/caddy/Caddyfile mount: read-only file system",
-                     begin + "error while creating mount source path '/x': mkdir /x: read-only file system"):
+                     begin + "error while creating mount source path '/x': mkdir /x: read-only file system",
+                     init + 'error mounting "/srv/site-501/.proxy/502.html" to rootfs at "/etc/nginx/errors/502.html": create mountpoint: '
+                     "openat etc/nginx/errors/502.html: read-only file system"):
             with self.subTest(said):
                 result, _calls = self._check((False, "", said))
                 self.assertEqual(result["level"], FAIL)
@@ -452,7 +454,13 @@ class ProxyConfigTests(_Project):
         for said in ("Command timed out after 60 seconds",
                      "docker: Error response from daemon: mkdir /var/lib/docker/overlay2/x: no space left on device.",
                      "WARNING: a platform note\ndocker: Error response from daemon: failed to create shim task: ttrpc: closed",
-                     "failed to connect to the docker API at unix:///var/run/docker.sock; check if the daemon is running"):
+                     "failed to connect to the docker API at unix:///var/run/docker.sock; check if the daemon is running",
+                     "[Errno 12] Cannot allocate memory: 'docker'",
+                     'error during connect: Get "http://%2Fvar%2Frun%2Fdocker.sock/_ping": EOF',
+                     'docker: error during connect: Post "http://%2Fvar%2Frun%2Fdocker.sock/v1.52/containers/create": EOF',
+                     "docker: Error response from daemon: mkdir /var/lib/docker/x: disk quota exceeded",
+                     'docker: Error response from daemon: connection error: desc = "transport: dial unix /run/containerd/containerd.sock": unavailable',
+                     "docker: request returned 502 Bad Gateway for API route and version http://x/v1.52/containers/create"):
             with self.subTest(said):
                 result, _calls = self._check((False, "", said))
                 self.assertEqual(result["level"], WARN)
