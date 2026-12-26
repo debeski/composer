@@ -14,7 +14,7 @@ from .compose_model import (
 )
 from .proxy_validation import _active_proxy_mounts, _reload_proxies, _validate_proxy_candidates
 from .service_blocks import (
-    _top_level_mapping_keys, OBSOLETE_SERVICES, remove_obsolete_service_blocks, StackCleanupError,
+    _top_level_mapping_keys, defines_service, OBSOLETE_SERVICES, remove_obsolete_service_blocks, StackCleanupError,
 )
 
 
@@ -38,7 +38,9 @@ def remove_obsolete_services(
         if file_removed:
             compose_updates[source] = updated
             removed.update(file_removed)
-    proxy_updates, unsupported_proxy_files = proxy_route_updates(project_root, compose_files)
+    # A pgAdmin that stays, behind a profile, stays reachable.
+    keeps_pgadmin = defines_service((compose_updates.get(source, originals[source]) for source in sources), "pgadmin")
+    proxy_updates, unsupported_proxy_files = ({}, []) if keeps_pgadmin else proxy_route_updates(project_root, compose_files)
     if unsupported_proxy_files:
         raise StackCleanupError(
             "Refusing to rewrite unrecognized pgAdmin proxy routes: "
@@ -279,7 +281,7 @@ def remove_obsolete_services(
     expected_existing = set(original_volumes.values()).intersection(volumes_before)
     missing_runtime_volumes = sorted(expected_existing - volumes_after)
     remaining_proxy_files = (
-        proxy_inspection["recognized"] + proxy_inspection["unsupported"]
+        [] if keeps_pgadmin else proxy_inspection["recognized"] + proxy_inspection["unsupported"]
     )
     if (
         remaining

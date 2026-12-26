@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .. import edge, fetch_metadata, proxy_cleanup, stack_lifecycle
+from .. import edge, fetch_metadata, proxy_cleanup, safe_files, stack_cleanup, stack_lifecycle
 from ..proxy_cleanup import PROXY_ROUTE_FILES
 from .findings import _result, FAIL, OK, WARN
 
@@ -64,8 +64,24 @@ def _docker_failure(text: str) -> str:
 class ProxyFilesMixin:
     """Findings about the proxy files as the proxy reads them."""
 
+    def _legacy_proxy_routes(self) -> Dict[str, Any]:
+        """The pgAdmin routes to retire; ``kept`` when a pgAdmin behind an inactive profile still needs them."""
+        files = self._maintenance_compose_files()
+        inspection = proxy_cleanup.inspect_legacy_proxy_routes(".", files)
+        found = [*inspection["recognized"], *inspection["unsupported"]]
+        if found and self.services and "pgadmin" not in self.services:
+            texts = [safe_files.read_stack_text(name) for name in files if Path(name).is_file()]
+            if stack_cleanup.defines_service(texts, "pgadmin"):
+                return {"recognized": [], "unsupported": [], "kept": found}
+        return {**inspection, "kept": []}
+
     def _check_proxy_routes(self) -> Dict[str, Any]:
-        inspection = proxy_cleanup.inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
+        inspection = self._legacy_proxy_routes()
+        if inspection["kept"]:
+            return _result(
+                OK, "proxy-routes",
+                f"The pgAdmin routes in {', '.join(inspection['kept'])} stay: the Compose files keep pgadmin behind a profile.",
+            )
         if inspection["unsupported"]:
             return _result(
                 FAIL,

@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List
 
-from .. import guidance, proxy_cleanup, stack_files, stack_owner, wrappers
+from .. import guidance, stack_files, stack_owner, wrappers
 from ..stack_cleanup import OBSOLETE_SERVICES
 from .findings import _result, FAIL, WARN
 
@@ -39,7 +39,7 @@ class FixPlanMixin:
         ]
         plan.update(self._plan_maintenance_page(results))
         plan["obsolete"] = sorted(OBSOLETE_SERVICES.intersection(self.services))
-        proxy_inspection = proxy_cleanup.inspect_legacy_proxy_routes(".", self._maintenance_compose_files())
+        proxy_inspection = self._legacy_proxy_routes()
         if proxy_inspection["unsupported"]:
             fixes.append(
                 _result(

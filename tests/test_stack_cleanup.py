@@ -182,9 +182,13 @@ class StackCleanupApplyTests(unittest.TestCase):
             compose = Path(directory) / "compose.yml"
             source = profiled.replace("  db_backup:\n    image: example/old-backup:latest\n\n", "")
             compose.write_text(source, encoding="utf-8")
+            proxy = Path(directory) / ".proxy" / "Caddyfile"
+            proxy.parent.mkdir()
+            proxy.write_text(PROXY_CADDY, encoding="utf-8")
             runner = Mock(side_effect=lifecycle)
             with patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"):
                 result = remove_obsolete_services(directory, ["compose.yml"], command_runner=runner, services=["db-backup"])
+            self.assertEqual(proxy.read_text(encoding="utf-8"), PROXY_CADDY, "it is still reached through the proxy")
             written = compose.read_text(encoding="utf-8")
 
         self.assertEqual(result["removed_services"], ["db-backup"])

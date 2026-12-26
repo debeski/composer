@@ -1,6 +1,7 @@
 """Finds and removes whole service blocks in the text of a Compose file. Holds the error every stack migration raises."""
 
 import re
+from typing import Iterable
 
 OBSOLETE_SERVICES = frozenset({"db-backup", "db_backup", "pgadmin"})
 
@@ -39,6 +40,11 @@ def _services_section(contents: str) -> tuple[list[str], int, int, int]:
     if not indents:
         return lines, start, end, 0
     return lines, start, end, min(indents)
+
+
+def defines_service(texts: Iterable[str], name: str) -> bool:
+    """Whether a Compose file has a block for ``name``; Compose does not show one behind an inactive profile."""
+    return any(remove_obsolete_service_blocks(text, {name})[1] for text in texts)
 
 
 def remove_obsolete_service_blocks(contents: str, services=None) -> tuple[str, set[str]]:

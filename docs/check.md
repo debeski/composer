@@ -552,7 +552,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **Checks:** recognized pgAdmin routes in `.proxy/Caddyfile`,
   `.proxy/default.conf.template` and the two old `.nginx/` names, independently of the
   services. A left-over `.nginx/` file that nothing reads is skipped.
-- **OK** none. **WARN** recognized legacy routes. **FAIL** unrecognized customized
+- **OK** none, or the Compose files keep `pgadmin` behind an inactive profile, whose
+  routes stay with it. **WARN** recognized legacy routes. **FAIL** unrecognized customized
   pgAdmin routes.
 - **`--fix`:** removes recognized routes and reloads the proxy (this proxy-only path
   also repairs projects whose obsolete services were removed by v1.2.6); on a FAIL it

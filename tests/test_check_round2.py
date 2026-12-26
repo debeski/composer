@@ -106,6 +106,27 @@ class ShadowedSecretsTests(_Project):
         self.assertNotIn("UTC", json.dumps(result))
 
 
+class ProfiledPgadminTests(_Project):
+    """A pgAdmin behind an inactive profile: `check --fix` kept the service and took its route away."""
+
+    def _routes(self, services):
+        self.write("compose.yml", "services:\n  web:\n    image: a\n  pgadmin:\n    image: b\n    profiles: [tools]\n")
+        self.write(".proxy/Caddyfile", ":80 {\n\troute {\n\t\thandle_path /pgadmin4/* {\n\t\t\treverse_proxy pgadmin:80 {\n"
+                   "\t\t\t\theader_up X-Script-Name /pgadmin4\n\t\t\t}\n\t\t}\n\t\treverse_proxy web:8000\n\t}\n}\n")
+        self.launcher.services = services
+        with _in(self.root), patch.object(self.launcher, "_maintenance_compose_files", return_value=["compose.yml"]):
+            return self.launcher._legacy_proxy_routes()["recognized"], self.launcher._check_proxy_routes()
+
+    def test_its_routes_stay_with_it(self):
+        planned, finding = self._routes(["web"])
+        self.assertEqual((planned, finding["level"]), ([], OK))
+        self.assertIn("behind a profile", finding["message"])
+
+    def test_an_active_one_goes_with_its_routes(self):
+        planned, finding = self._routes(["web", "pgadmin"])
+        self.assertEqual((planned, finding["level"]), ([".proxy/Caddyfile"], WARN))
+
+
 class ProjectNameTests(_Project):
     """R2-083: a compose.dev.yml with another `name:` started a second stack under -d."""
 
