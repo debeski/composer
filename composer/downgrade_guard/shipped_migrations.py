@@ -57,7 +57,8 @@ def manifest_in(root):
         except Exception:
             continue
         if isinstance(data, dict):
-            compatible = (data.get("migrations") or {}).get("rollback_compatible")
+            migrations = data.get("migrations")
+            compatible = migrations.get("rollback_compatible") if isinstance(migrations, dict) else None
             return {"version": str(data.get("version") or ""),
                     "rollback_compatible": compatible if isinstance(compatible, bool) else None}
     return None

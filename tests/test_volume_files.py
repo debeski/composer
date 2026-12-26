@@ -41,7 +41,7 @@ class _Volume(unittest.TestCase):
         self.root = self.base / "volume"
         self.state = self.root / "state"
         self.state.mkdir(parents=True)
-        for name in ("_ROOTS", "_LINKED"):
+        for name in ("_ROOTS", "_LINKED", "_DECIDED"):
             known = patch.object(volume_files.roots, name, set())
             known.start()
             self.addCleanup(known.stop)
@@ -229,6 +229,25 @@ class PathTests(_Volume):
             self.assertEqual(done.returncode, 0, done.stderr)
         self.assertOutsideUntouched()
         self.assertTrue((real / "deploy-status.json").is_file(), "an operator's own link is still followed")
+
+
+    def test_a_link_put_there_later_never_becomes_the_operators(self):
+        volume_files.volume_of(self.state)
+        self.swap(self.state)
+        relay.RelayResponder(self.state, self.base / "agent", None)
+        self.assertEqual(volume_files.for_children(self.state), {volume_files.STATE_VARIABLE: str(self.state)})
+        self.assertFalse(volume_files.roots._LINKED)
+
+
+    def test_a_command_from_the_control_plane_is_told_too(self):
+        from tests.test_agent import agent_args
+        from composer.agent import ComposerAgent
+
+        args = agent_args(self.base / "own")
+        args.trigger_file, args.bridge_dir = str(self.state / "image-update-request.json"), None
+        agent = ComposerAgent(args)
+        self.swap(self.state)
+        self.assertEqual(agent._child_env("one")[volume_files.STATE_VARIABLE], str(self.state))
 
 
 class RelayTests(_Volume):
@@ -452,7 +471,10 @@ class SpaceTests(_Volume):
         kept = [f"releases/1.8.{number}" for number in range(40)] + ["failed/1.9.0"]
         for name in kept:
             (self.root / name / "dlux").mkdir(parents=True)
-            (self.root / name / "dlux" / "release-manifest.json").write_text("{}")
+            # One damaged manifest must not take the others with it.
+            (self.root / name / "dlux" / "release-manifest.json").write_text('{"migrations": "x"}' if name.endswith(".3") else "{}")
+        for number in range(40):
+            (self.root / "releases" / f"1.0.{number}" / "dlux" / "release-manifest.json").mkdir(parents=True)
         done = subprocess.run(["sh", "-c", 'ulimit -n 32; exec "$@"', "sh", sys.executable, "-I", "-c", RUNTIME_STATE_SCRIPT, str(self.root)],
                               capture_output=True, text=True, timeout=20)
         self.assertEqual(sorted(json.loads(done.stdout)["manifests"]), sorted(kept), done.stderr)

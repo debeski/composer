@@ -4,11 +4,13 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict
 
 from .. import safe_files, update_policy
 from ..agent_protocol import MAX_EVENT_TEXT, redact_text
 from ..service_selection import join_service_list, parse_service_list, PROTECTED_RESTART_SERVICES
+from ..volume_files import for_children
 
 
 class RemoteCommandsMixin:
@@ -26,7 +28,7 @@ class RemoteCommandsMixin:
             return True
 
     def _child_env(self, operation_id: str) -> dict:
-        env = os.environ.copy()
+        env = {**os.environ, **for_children(Path(self.args.trigger_file).parent)}
         env["COMPOSER_OPERATION_ID"] = operation_id
         excluded = parse_service_list(env.get("COMPOSER_EXCLUDE_SERVICES"))
         for service in ("composer-agent", "composer-updater", "docker-socket-proxy"):

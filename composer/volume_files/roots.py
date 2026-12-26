@@ -13,6 +13,8 @@ DEFAULT_ROOT = "/opt/dlux-runtime"
 _ROOTS = {DEFAULT_ROOT}
 #: An operator's own links to a state folder: such a path is followed once, at its start.
 _LINKED: set = set()
+#: State folders ``volume_of`` has judged: a link put there later changes nothing for this process.
+_DECIDED: set = set()
 #: The names a volume's folders have: at its root, in ``state/`` and in the agent's folder.
 _FOLDERS = frozenset({"state", "releases", "staging", "downloads", "failed", "proxy", "agent", "relay", "requests", "results"})
 #: How a child process learns of a state folder that is not at the default root (``for_children``).
@@ -31,6 +33,9 @@ def volume_of(state: PathLike) -> None:
     A link that stands there already, on another path than the generated one, is that operator's own.
     """
     folder = Path(os.path.abspath(state))
+    if str(folder) in _DECIDED:
+        return
+    _DECIDED.add(str(folder))
     if folder.name != "state" or folder.parent == folder.parent.parent:
         volume_root(folder)
     elif folder.is_symlink() and folder.is_dir() and str(folder.parent) != DEFAULT_ROOT:
@@ -46,6 +51,7 @@ def for_children(state: PathLike) -> Dict[str, str]:
 
 
 def _told_by_parent(value: str) -> None:
+    _DECIDED.add(value.removeprefix(_OPERATORS_LINK))
     if value.startswith(_OPERATORS_LINK):
         _LINKED.add(value[len(_OPERATORS_LINK):])
     elif value:
