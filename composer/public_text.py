@@ -17,7 +17,8 @@ _DATABASE_DETAIL = re.compile(r"^(.*?\b(?:(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):
 _ROW = re.compile(r"\bDETAIL:\s+(?:Key \(|Failing row contains \()")
 _ROW_END = re.compile(r"\)(?:\.$| (?:already exists|is |conflicts ))")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
-_IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(?![\w:])")
+#: No longer than an address: a line may be thousands of colons.
+_IPV6 = re.compile(r"(?<![\w:.])(?=[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:)[0-9A-Fa-f:]{2,39}(?![\w:])")
 #: A value with line breaks goes on for this many lines at most: one that never ends must not empty the log.
 _LONGEST_VALUE = 50
 

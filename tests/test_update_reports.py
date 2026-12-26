@@ -8,6 +8,7 @@ import ast
 import io
 import json
 import os
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -148,6 +149,12 @@ class ReasonTests(unittest.TestCase):
             ("at 12:34:56 on a:b:c", "at 12:34:56 on a:b:c"), ("std::string and x :: y", "std::string and x :: y"),
         ):
             self.assertEqual(public_text(said), public)
+
+    def test_a_long_run_of_colons_does_not_hold_a_deploy_up(self):
+        started = time.process_time()
+        for said in (":" * 20000 + "x", "ab:" * 8000 + "xyz", ":" * 20000):
+            self.assertEqual(public_text(said), said)
+        self.assertLess(time.process_time() - started, 2)
 
     def test_the_card_gets_the_first_line(self):
         self.assertEqual(
