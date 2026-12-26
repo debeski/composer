@@ -3,7 +3,7 @@
 Migrations only run forwards. Once a newer image's migrator has changed the
 schema, the older image's code may fail on it or write rows the newer schema
 reads wrongly, and nothing undoes that. The break-it run (2026-11-25, finding
-#11) set ``WEB_IMAGE`` back from Decrees 2.2.1 (DjangoLux 1.16.3) to 2.1.26
+#11) set ``WEB_IMAGE`` back from an app release on DjangoLux 1.16.3 to an older one
 (DjangoLux 1.15.1) and a plain ``./start.sh`` deployed it over the migrated
 database.
 

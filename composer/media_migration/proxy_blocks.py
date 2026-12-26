@@ -50,12 +50,22 @@ def _caddy_maintenance_routes(text: str):
     return _block(text, re.compile(r"^[ \t]*handle /_dlux/maintenance/\* \{[ \t]*$", re.M)), down
 
 
+def _nginx_only_refuses(block: str) -> bool:
+    """Is this location nothing but a refusal? It sends no file, so it needs no header."""
+    body = re.sub(r"#[^\n]*", "", block)
+    inside = body[body.index("{") + 1:body.rindex("}")]
+    said = [part.strip() for part in inside.split(";") if part.strip()]
+    said = [part for part in said if part.split()[0] not in ("access_log", "log_not_found", "error_log")]
+    return bool(said) and all(re.fullmatch(r"return\s+[45]\d\d(\s.*)?|deny\s+all", part, re.S) for part in said)
+
+
 def _nginx_media_locations(text: str) -> list:
-    """Every ``/media/`` location block except the backups refusal, in order."""
+    """Every ``/media/`` location block that serves something, in order: neither the backups refusal nor another one."""
     found, start = [], 0
     pattern = re.compile(r"^[ \t]*location (?:\^~ )?/media/(?!dlux_backups/)\S* \{", re.M)
     while (block := _block(text, pattern, start)) is not None:
-        found.append(block)
+        if not _nginx_only_refuses(text[block[0]:block[1]]):
+            found.append(block)
         start = block[1]
     return found
 

@@ -198,8 +198,11 @@ class UpdateSelfCommandTests(unittest.TestCase):
         self.update_pin.assert_called_once()
         self.assertEqual(pull.call_args.args[0], ["docker", "pull", _PINNED])
         self.assertIsNotNone(pull.call_args.kwargs["progress_callback"])
+        command = version.call_args.args[0]
+        name = command.index("--name")
+        self.assertRegex(command[name + 1], "-composer-version-[0-9a-f]{6}$")
         self.assertEqual(
-            version.call_args.args[0],
+            command[:name] + command[name + 6:],
             [
                 "docker",
                 "run",

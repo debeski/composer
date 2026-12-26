@@ -3,6 +3,10 @@
 from typing import Tuple
 
 
+#: The newest schema a stack without ``worker`` can be on.
+WITHOUT_WORKER = 4
+
+
 class StackGateMixin:
     """The stack schema gate and the Composer floor."""
 
@@ -35,6 +39,8 @@ class StackGateMixin:
         if not self.gate_enabled():
             self.warn_operator(message)
             return True, message
+        if (getattr(self, "gate_stack_schema", None) or {}).get("deployed") == 0:
+            return False, message  # forced, it would close the site
         return False, f"{message}\n   Re-run with --force to update anyway."
 
     def warn_stack_gate(self) -> None:
@@ -82,21 +88,32 @@ class StackGateMixin:
     def stack_gate_finding(self) -> str:
         """The sentence for an image that needs newer stack files than this deployment has, or "".
 
-        An unstamped stack is unknown, not old, and gets none.
+        An unstamped stack is unknown, not old, with one exception: ``celery`` and no
+        ``worker`` is older than schema 5 whatever else it is. The oldest stacks have no
+        stamp, and an image from DjangoLux 1.16 on, taken from their Updates card, left them
+        with nothing to finish the update and the site closed. ``gate_stack_schema`` says
+        0 for those: the layout is known only that far.
         """
+        from .. import old_dlux
         from ..stack_schema import deployment_schema
 
         self.gate_stack_schema = None
         if getattr(self, "pin_resident", None) is not None:
             return ""
         deployed = deployment_schema(".")
-        if not deployed:
+        if not deployed and not old_dlux.runs_celery_only(".", getattr(self, "active_compose_files", None) or ()):
             return ""
         for image in self.compose_config_images():
             needed = self.image_stack_schema(image)
-            if not needed or needed <= deployed:
+            if not needed or needed <= (deployed or WITHOUT_WORKER):
                 continue
-            self.gate_stack_schema = {"image": image, "required": needed, "deployed": deployed}
+            self.gate_stack_schema = {"image": image, "required": needed, "deployed": deployed or 0}
+            if not deployed:
+                return (
+                    f"Stack gate ('{image}'): the DjangoLux in this image runs its tasks in a worker service, and this "
+                    f"stack still has celery and no worker, so nothing would finish the update. To get there, "
+                    f"{old_dlux.way_up('.', image_ready=True)}."
+                )
             return (
                 f"Stack gate ('{image}'): This image needs stack schema {needed}; this "
                 f"deployment's stack files are schema {deployed}. Run ./start.sh check --fix "

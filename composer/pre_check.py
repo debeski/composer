@@ -34,6 +34,7 @@ from . import (
     dlux_key_env,
     edge,
     media_migration,
+    old_dlux,
     relay_env,
     send_files,
     signin_env,
@@ -174,7 +175,13 @@ class PreCheckMixin:
         return bool(block) and set(block) <= set(environment) and self._start_leaves_database_running()
 
     def _restarts_database(self, key: str, judged: Dict[str, bool]) -> bool:
-        """Would this step do that? ``judged`` keeps the answers of one run, because each asks Docker."""
+        """Would this step do that? ``judged`` keeps the answers of one run, because each asks Docker.
+
+        A missing ``worker`` that the image about to run needs is not held back for it: without
+        ``worker`` that image has nothing to run its tasks, and the database is back in seconds.
+        """
+        if key == "needs_worker" and self._image_needs_worker(judged):
+            return False
         if key in _RESTAMPING:
             if "stamp" not in judged:
                 judged["stamp"] = self.restamp_restarts_database()
@@ -184,6 +191,11 @@ class PreCheckMixin:
                 judged["block"] = self.shared_block_restarts_database()
             return judged["block"]
         return False
+
+    def _image_needs_worker(self, judged: Dict[str, bool]) -> bool:
+        if "image" not in judged:
+            judged["image"] = old_dlux.runs_celery_only(".", _compose(self)) and bool(self.stack_gate_finding())
+        return judged["image"]
 
     def _start_leaves_database_running(self) -> bool:
         if getattr(self, "guard_started_db", "") == DATABASE:

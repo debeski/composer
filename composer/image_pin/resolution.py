@@ -64,23 +64,27 @@ def predates_pinning_refusal(version: str, channel: str = "") -> str:
 def channel_version(channel: str, *, label_reader=None, strict: bool = True) -> str:
     """The version the channel's tag(s) advertise. Untrusted: it only picks what to verify.
 
+    The channel's own tag must answer. ``latest`` alone must not stand for the beta
+    channel: a registry that failed for a moment would move a server back.
     ``strict`` refuses a prerelease on the stable channel, which pinning needs;
     a status display passes ``False`` and shows what the tag says.
     """
     label_reader = label_reader or registry.remote_image_version
     channel = channel_config.normalize_channel(channel)
     tags = ["beta", "latest"] if channel == channel_config.BETA else ["latest"]
-    seen = []
+    seen = {}
     for tag in tags:
-        value = str(label_reader(f"{REPOSITORY}:{tag}") or "").strip()
-        if versions.try_parse(value) is not None:
-            seen.append(value)
-    if not seen:
+        for _attempt in range(2):
+            value = str(label_reader(f"{REPOSITORY}:{tag}") or "").strip()
+            if versions.try_parse(value) is not None:
+                seen[tag] = value
+                break
+    if tags[0] not in seen:
         raise PinError(
             f"The published version of the {channel} Composer channel could not be read from the registry.",
             unavailable=True,
         )
-    newest = max(seen, key=versions.parse)
+    newest = max(seen.values(), key=versions.parse)
     if strict and channel == channel_config.STABLE and versions.is_prerelease(newest):
         raise PinError(f"{REPOSITORY}:latest advertises the prerelease {newest}; the stable channel refuses it.")
     return newest

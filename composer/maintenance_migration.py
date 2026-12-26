@@ -18,7 +18,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Mapping, Sequence
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
 from . import compose_edit, maintenance_page, safe_files
 from .safe_files import read_stack_text
@@ -178,9 +178,11 @@ def publish_through_agent(
     published = _run(command_runner, _compose_args(project_root, compose_files, *publish), project_root, environment)
     if published.returncode != 0:
         detail = str(published.stderr or published.stdout or "").strip()[:500]
+        if detail.startswith("usage:"):  # an agent from before 1.7 does not know the command
+            detail = "it is older than Composer 1.7"
         raise StackCleanupError(
-            f"{agent_service} could not publish the maintenance page (it needs Composer 1.7+; run "
-            f"'composer agent update' first): {detail}"
+            f"{agent_service} could not publish the maintenance page: {detail}. Run './start.sh agent update', then "
+            "'./start.sh check --fix' again."
         )
     return override.is_dir()
 
@@ -270,7 +272,9 @@ def migrate(
     command_runner=subprocess.run,
     agent_service: str = "composer-agent",
     recreate: bool = True,
+    publisher: Optional[Callable[[], object]] = None,
 ) -> Dict[str, Any]:
+    """Move the proxy to the page on the runtime volume. ``publisher`` puts it there where composer-agent cannot."""
     project_root = Path(project_dir).resolve()
     sources, updates = _plan(project_root, compose_files)
 
@@ -329,7 +333,10 @@ def migrate(
             safe_files.archive_stack_file(page, destination, root=project_root)
 
     try:
-        publish_through_agent(project_root, sources, environment, command_runner, agent_service)
+        if publisher is not None:
+            publisher()
+        else:
+            publish_through_agent(project_root, sources, environment, command_runner, agent_service)
     except StackCleanupError as exc:
         raise StackCleanupError(f"{exc} Proxy files were migrated; originals are in {archive}.") from exc
 

@@ -5,6 +5,7 @@ import sys
 from typing import Dict, Tuple
 
 from ..cli import parse_update_self_args
+from ..container_names import container_flags
 
 DEFAULT_SELF_IMAGE = "debeski/composer:latest"
 
@@ -61,7 +62,7 @@ class ComposerPinMixin:
             print(f"✖ Failed to pull {image}\n{self.summarize_output(out)}", file=sys.stderr)
             sys.exit(1)
         ok, out, err = self.run_command(
-            ["docker", "run", "--rm", "--entrypoint", "cat", image, "/app/VERSION"],
+            ["docker", "run", "--rm", *container_flags("version"), "--entrypoint", "cat", image, "/app/VERSION"],
             timeout=30,
         )
         if not ok:

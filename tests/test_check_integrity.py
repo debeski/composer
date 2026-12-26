@@ -973,8 +973,8 @@ class SteppingStoneTests(_Project):
     def test_the_panel_advises_the_image_on_an_old_image(self):
         reason = self._panel_reason(lambda: "1.11.0")
         self.assertNotIn("dlux update --version", reason)
-        self.assertIn("bakes DjangoLux 1.11.0", reason)
-        self.assertIn("project image on DjangoLux 1.16.0 or later", reason)
+        self.assertIn("image on DjangoLux 1.16.0 or later", reason)
+        self.assertIn("'./start.sh update'", reason)
 
     def test_the_panel_keeps_the_stone_on_an_image_that_meets_the_floor(self):
         reason = self._panel_reason(lambda: "1.15.0")

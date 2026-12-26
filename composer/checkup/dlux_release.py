@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .. import django_advisories, media_migration, stack_layout, worker_migration
 from ..agent_installer import version_text
+from ..container_names import container_flags
 from .findings import _result, FAIL, OK, WARN
 
 # First DjangoLux whose inline updates Composer can drive end to end.
@@ -57,7 +58,7 @@ class DluxReleaseMixin:
         ok, out, _err = self.run_command(
             ["docker", "run", "--rm", "--pull", pull, "--network", "none",
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-             "--entrypoint", "python", image, *arguments],
+             *container_flags("image-check"), "--entrypoint", "python", image, *arguments],
             timeout=60,
         )
         return out if ok else None
@@ -194,8 +195,8 @@ class DluxReleaseMixin:
         if baked:
             return image, parse_dlux_version(baked)
         ok, out, _err = self.run_command(
-            ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "python",
-             image, "-m", "dlux", "--version"],
+            ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("image-check"),
+             "--entrypoint", "python", image, "-m", "dlux", "--version"],
             timeout=60,
         )
         return image, (parse_dlux_version(out) if ok else None)

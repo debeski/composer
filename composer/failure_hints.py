@@ -41,7 +41,7 @@ _CAUSES = (
         re.compile(r"No module named '?([A-Za-z0-9_.]+)'?"),
         lambda m, svc: (
             f"its image has no Python module '{m.group(1)}'. If {svc} is left over from "
-            "an older release (Decrees 2.2 dropped Celery), remove it from compose.yml or "
+            "an older release, remove it from compose.yml or "
             "run `./start.sh check --fix`; otherwise rebuild the image with that module."
         ),
     ),

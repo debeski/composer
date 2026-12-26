@@ -8,7 +8,7 @@ from typing import Any, Dict, Mapping, Sequence
 from .. import proxy_syntax
 from ..proxy_cleanup import OLD_NGINX_FILES, old_proxy_files
 from ..safe_files import read_stack_text
-from .access_rules import classify, CUSTOM, LEGACY, open_routes, PRIVATE
+from .access_rules import classify, CUSTOM, LEGACY, may_be_closed, open_routes, PRIVATE
 from .generated_routes import MEDIA_ACCESS_FLOOR
 from .own_routes import own_routes, OwnRoute
 from .serving_headers import _hardenable, serving_gaps
@@ -60,7 +60,8 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
     ``rewritable`` lists the exposed files ``migrate`` can rewrite, ``old`` those of ``files`` it never does,
     picked by the active ``compose_files`` (`old_proxy_files`).
 
-    ``open`` maps a file to the other routes that hand out the media folder (`open_routes`).
+    ``open`` maps a file to the other routes that hand out the media folder (`open_routes`); ``unsure`` lists the
+    custom files among them with a refusal that may close it all the same.
 
     ``gaps`` maps each private file to what it does not send (`serving_gaps`);
     ``hardenable`` lists those `harden` can complete, the rest need a human.
@@ -68,7 +69,7 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
     ``own`` maps a private file, or a file in ``.proxy/sites/``, to the project's own routes that do not send every
     header (`own_routes`). They count for no repair and no schema.
     """
-    files, gaps, hardenable, opened, own = {}, {}, [], {}, {}
+    files, gaps, hardenable, opened, own, unsure = {}, {}, [], {}, {}, []
     caddyfile = project_root / CADDYFILE
     snippets = proxy_syntax.caddy_snippets(read_stack_text(caddyfile)) if caddyfile.is_file() else {}
     for path in sorted((project_root / SITES).glob("*.caddy")):
@@ -87,6 +88,8 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
         if not state:
             continue
         files[str(relative)] = state
+        if state == CUSTOM and routes and may_be_closed(contents, kind):
+            unsure.append(str(relative))
         if state == PRIVATE and (missing := serving_gaps(contents, kind)):
             gaps[str(relative)] = missing
             if relative not in OLD_NGINX_FILES and _hardenable(contents, kind):
@@ -101,6 +104,7 @@ def inspect(project_root: Path, compose_files: Sequence[str] | None = None) -> D
         "custom": sorted(name for name, state in files.items() if state == CUSTOM),
         "files": files,
         "open": dict(sorted(opened.items())),
+        "unsure": sorted(unsure),
         "gaps": gaps,
         "hardenable": sorted(hardenable),
         "own": dict(sorted(own.items())),

@@ -271,7 +271,8 @@ entries:
   is not counted), and the findings that were not OK before and are now.
 - **Still needs you:** every finding and fix that is still not OK, each with its next
   step: the first `./start.sh` command its advice names (`./start.sh logs <service>`
-  for a service that keeps restarting or does not run), else `./start.sh check` once
+  for a service that keeps restarting or has stopped, `./start.sh` for one without a
+  container), else `./start.sh check` once
   its advice is followed. After a run that was not declined, `./start.sh check --fix`
   is never the step for what that run left: the repair ran and did not clear it, or
   there is none for this form of it (a proxy outside the generated block, a redis
@@ -279,7 +280,8 @@ entries:
   is named instead: the finding's own (`remove docker-socket-proxy … by hand`, the
   host `chmod`), else its section here. A finding whose own step by hand ends in the command
   (a hand-edited `/media/` snippet: add the headers, then `./start.sh restart caddy`)
-  names that step whether or not the run was declined. A declined run still names `./start.sh check
+  names that step whether or not the run was declined. Where a repair failed, its own
+  step stands for the finding too. A declined run still names `./start.sh check
   --fix`.
 - **Skipped by your choice:** the questions you skipped.
 
@@ -653,8 +655,9 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   **WARN** the legacy bind-mounted `.proxy/maintenance.html` (schema 2); or the page is
   not published on the runtime volume; or `.proxy/maintenance/` exists but the
   published page lacks the `.custom` marker.
-- **`--fix`:** migrates a legacy stack (needs resident agent 1.7+), or publishes the
-  page through the agent. While `composer-agent` is not running (a stopped or
+- **`--fix`:** migrates a legacy stack, or publishes the page through the agent. Where
+  the agent is older than 1.7 this Composer puts the page on the runtime volume itself.
+  While `composer-agent` is not running (a stopped or
   never-started stack), `fix:maintenance-page` is a WARN: `./start.sh` starts it, and
   it publishes the page; a legacy stack then needs one more `check --fix`. Details:
   [maintenance page](maintenance-page.md).
@@ -674,8 +677,7 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   nginx template, a file in `.proxy/sites/` or the
   [old `.nginx/` file](proxy.md#a-proxy-file-in-nginx) (the message names the file and line), or a
   private proxy file missing a `/media/` header (it names each one), or a running proxy
-  that has not read the file a `check --fix` repaired. In a file with
-  custom rules such a route is a WARN. Text in a comment counts for nothing.
+  that has not read the file a `check --fix` repaired. Text in a comment counts for nothing.
 - **Fix:** on DjangoLux 1.15.3+, `check --fix` (stack schema 4). On an older one, the
   way there, worked out from the release data: `./start.sh dlux update --version X`
   with X the newest release this stack still takes inline, or, when none reaches
@@ -683,7 +685,10 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   ([the way out of an old stack](stack-migrations.md#the-way-out-of-an-old-stack)).
   A file in `.nginx/` is changed by hand, in
   [these steps](proxy.md#a-proxy-file-in-nginx).
-- **`--fix`:** rewrites an unmodified generated proxy, then re-checks; refuses on
+- **`--fix`:** rewrites a generated proxy, then re-checks. Lines of your own that only
+  close a path below `/media/` (`respond /media/receipts/* 404`, a `location` that
+  returns `404`) do not stand in the way and stay as they are; any other rule for
+  `/media/` leaves the file to you. It refuses on
   DjangoLux older than 1.15.3, naming the same way there. Adds missing serving
   headers to a generated schema 4 proxy in place on any DjangoLux, and leaves a
   route with its own serving headers, and every file in `.nginx/`, to a human. Details:
@@ -976,6 +981,16 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
 - **`--fix`:** adds `worker` (stack schema 5), after the other migrations. Details:
   [schema 4 to 5](stack-migrations.md#schema-4-to-5-worker).
 
+#### `dlux-age`
+
+- **Checks:** that the DjangoLux the stack runs is one its Updates card can bring to a
+  current release. No finding when it is, or when the version cannot be read.
+- **WARN** it is from before 1.16, whose tasks run in `celery`. The message names it and
+  the newest release `composer-agent` reported. A `./start.sh` of such a stack ends with
+  the same warning.
+- **Fix:** [the way up](stack-migrations.md#a-djangolux-older-than-116).
+- **`--fix`:** nothing by itself.
+
 #### `image-floor`
 
 - **Checks:** that the DjangoLux the stack runs (the active inline release, else the
@@ -1086,6 +1101,20 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   for celery in an image without Celery, `check --fix` ([`celery`](#celery)); for a
   stopped resident pair, `./start.sh`.
 - **`--fix`:** nothing for this finding; re-checked after the repairs.
+
+#### `site-closed`
+
+- **Checks:** whether DjangoLux's maintenance flag is up (`state/maintenance` on the
+  runtime volume) although no update runs. The proxy answers every visitor with the
+  maintenance page while it is. No finding without the flag.
+- **OK** an update is running: a request waits for its answer (up to an hour), or
+  something about it changed in the last five minutes. **FAIL** none is; the message
+  says for how long the site has been closed.
+- **Fix:** DjangoLux lowers the flag as soon as its task service runs: `check --fix`,
+  then `./start.sh`, on a stack that still lacks `worker`; else `./start.sh`, then
+  `./start.sh restart worker`.
+- **`--fix`:** adds a missing `worker` ([`task-worker`](#task-worker)); it never lowers
+  the flag itself.
 
 #### `redis-aof-corrupt`
 

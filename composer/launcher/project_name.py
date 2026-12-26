@@ -1,27 +1,9 @@
 """Which Compose project the active files make, and whether an overlay would start a second stack beside the real one."""
 
 import os
-from pathlib import Path
 from typing import List
 
-
-def declared_project_name(path) -> str:
-    """The top-level ``name:`` a Compose file declares, or "" (read without a YAML parser)."""
-    import re
-
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-    match = re.search(r"^name:[ \t]*([^#\r\n]*)", text, re.MULTILINE)
-    return match.group(1).strip().strip("'\"") if match else ""
-
-
-def default_project_name(directory) -> str:
-    """Compose's project name for a directory with no ``name:``: lower case, ``[a-z0-9_-]`` only."""
-    import re
-
-    return re.sub(r"[^a-z0-9_-]", "", Path(directory).resolve().name.lower())
+from ..container_names import declared_project_name, default_project_name
 
 
 def project_name_conflict(files: List[str], directory=".") -> str:

@@ -3,7 +3,7 @@
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..agent_installer import version_text
 from .findings import _result, FAIL, OK, WARN
@@ -12,9 +12,18 @@ from .findings import _result, FAIL, OK, WARN
 class ComposeFilesMixin:
     """Findings about Docker, the Compose plugin and the Compose files as a whole."""
 
+    def _ask_docker(self, question: List[str]) -> Tuple[bool, str, bool]:
+        """``(answered, answer, too slow)``: a busy server is asked once more, with patience."""
+        for patience in (10, 30):
+            ok, out, err = self.run_command(question, timeout=patience)
+            slow = not ok and err.startswith("Command timed out")
+            if not slow:
+                break
+        return ok, out, slow
+
     def _check_docker(self) -> List[Dict[str, Any]]:
         results: List[Dict[str, Any]] = []
-        ok, out, err = self.run_command(["docker", "version", "--format", "{{.Server.Version}}"], timeout=10)
+        ok, out, slow = self._ask_docker(["docker", "version", "--format", "{{.Server.Version}}"])
         if ok:
             results.append(_result(OK, "docker", f"Docker daemon reachable ({out.strip() or 'unknown'})."))
         else:
@@ -22,12 +31,14 @@ class ComposeFilesMixin:
                 _result(
                     FAIL,
                     "docker",
-                    "Docker is not available or the daemon is unreachable.",
-                    fix="Install Docker and ensure the daemon is running.",
+                    "Docker does not answer: its daemon is too busy or hangs." if slow
+                    else "Docker is not available or the daemon is unreachable.",
+                    fix="Look at the server's load and disk ('docker info' should answer at once), then run the check again."
+                    if slow else "Install Docker and ensure the daemon is running.",
                 )
             )
             return results
-        ok, out, _ = self.run_command(["docker", "compose", "version", "--short"], timeout=10)
+        ok, out, slow = self._ask_docker(["docker", "compose", "version", "--short"])
         if ok:
             results.append(self._compose_version_result(out))
         else:
@@ -35,8 +46,9 @@ class ComposeFilesMixin:
                 _result(
                     WARN,
                     "compose",
-                    "Docker Compose plugin not detected; falling back to legacy docker-compose.",
-                    fix="Install the Docker Compose plugin.",
+                    "Docker Compose does not answer: the server is too busy." if slow
+                    else "Docker Compose plugin not detected; falling back to legacy docker-compose.",
+                    fix="Run the check again when the server is less busy." if slow else "Install the Docker Compose plugin.",
                 )
             )
         return results

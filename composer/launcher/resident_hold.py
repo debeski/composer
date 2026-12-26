@@ -3,6 +3,8 @@
 import os
 from typing import Dict, List, Optional, Tuple
 
+from ..container_names import container_flags
+
 
 class ResidentHoldMixin:
     """Leaves the resident pair out of a run that would move it backwards."""
@@ -80,7 +82,8 @@ class ResidentHoldMixin:
         if version:
             return version
         ok, out, _ = self.run_command(
-            ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat", image, "/app/VERSION"],
+            ["docker", "run", "--rm", "--network", "none", *container_flags("version"), "--entrypoint", "cat", image,
+             "/app/VERSION"],
             timeout=30,
         )
         return out.strip() if ok else ""

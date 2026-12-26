@@ -4,6 +4,7 @@ import json
 import re
 from typing import List, Optional, Tuple
 
+from ..container_names import container_flags
 from ..service_selection import scoped_service_list
 
 # Default image label carrying the release version. OCI-standard; override with
@@ -144,7 +145,7 @@ class ImageNeedsMixin:
         if image not in cache:
             ok, out, _ = self.run_command(
                 ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL",
-                 "--security-opt", "no-new-privileges:true", "--entrypoint", "python", image,
+                 "--security-opt", "no-new-privileges:true", *container_flags("image-check"), "--entrypoint", "python", image,
                  "-c", IMAGE_REQUIREMENTS_SCRIPT],
                 timeout=60,
             )

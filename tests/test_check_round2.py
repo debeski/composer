@@ -143,6 +143,37 @@ class ProfiledPgadminTests(_Project):
         self.assertEqual((planned, finding["level"]), ([".proxy/Caddyfile"], WARN))
 
 
+class SlowDockerTests(_Project):
+    """1.14.0b1's acceptance: a busy server's Docker was called "not available", with the advice to install it."""
+
+    def _ask(self, *answers):
+        asked, answers = [], list(answers)
+
+        def run(command, timeout=None, env=None):
+            asked.append((command[1], timeout))
+            return answers.pop(0)
+        with patch.object(self.launcher, "run_command", side_effect=run):
+            return self.launcher._check_docker(), asked
+
+    def test_a_slow_answer_is_waited_for(self):
+        late, version = (False, "", "Command timed out after 10 seconds"), (True, "29.1.0\n", "")
+        found, asked = self._ask(late, version, late, (True, "5.8.1\n", ""))
+        self.assertEqual([entry["level"] for entry in found], [OK, OK])
+        self.assertEqual(asked, [("version", 10), ("version", 30), ("compose", 10), ("compose", 30)])
+
+    def test_no_answer_is_not_a_docker_that_is_missing(self):
+        late = (False, "", "Command timed out after 30 seconds")
+        (found,), _asked = self._ask(late, late)
+        self.assertEqual(found["level"], FAIL)
+        self.assertIn("does not answer", found["message"])
+        self.assertNotIn("Install", found["fix"])
+
+    def test_a_missing_docker_is_named_at_once(self):
+        (found,), asked = self._ask((False, "", "No such file or directory: 'docker'"))
+        self.assertIn("not available", found["message"])
+        self.assertEqual(len(asked), 1)
+
+
 class ProjectNameTests(_Project):
     """R2-083: a compose.dev.yml with another `name:` started a second stack under -d."""
 

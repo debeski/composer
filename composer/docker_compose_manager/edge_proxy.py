@@ -1,5 +1,6 @@
 """Keeps the site's front door up: starts the edge proxy on its own when a deploy left it stopped, so visitors get the maintenance page."""
 
+from pathlib import Path
 from typing import List, Tuple
 
 from ..service_selection import scoped_service_list
@@ -46,6 +47,11 @@ class EdgeProxyMixin:
             return [], self.build_failure_detail(out, err)
         return stopped, ""
 
+    @staticmethod
+    def maintenance_flag_up() -> bool:
+        """Has DjangoLux closed the site for an update? Seen only where the runtime volume is mounted: in the resident pair."""
+        return Path("/opt/dlux-runtime/state/maintenance").is_file()
+
     def keep_site_reachable(self, detail: str) -> str:
         """``detail`` plus what happened to the edge proxy after a failed deploy."""
         proxies = self.edge_proxy_services()
@@ -60,8 +66,9 @@ class EdgeProxyMixin:
             )
         else:
             how = "was started on its own and " if started else ""
-            note = (
-                f"The edge proxy ({names}) {how}is running: visitors get the maintenance "
-                "page whenever web cannot answer."
+            note = f"The edge proxy ({names}) {how}is running: " + (
+                "every visitor gets the maintenance page until DjangoLux closes the update that is under way. If it stays, "
+                "'./start.sh check' says why." if self.maintenance_flag_up()
+                else "visitors get the maintenance page whenever web cannot answer."
             )
         return f"{detail}\n\n{note}".strip()

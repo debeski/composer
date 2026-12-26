@@ -2,7 +2,7 @@
 
 A stamp says which stack schema a file was written for; the layout says which
 schema the stack actually follows. They part when a migration restamps half a
-file (Composer 1.10 and earlier rewrote only the first stamp, so Decrees'
+file (Composer 1.10 and earlier rewrote only the first stamp, so a project's
 compose.yml kept ``DLUX_STACK_SCHEMA: "3"`` under a ``# dlux stack schema 5``
 header after two steps). ``layout_schema`` reads the layout from the files, step
 by step, and ``plan_repair`` restamps every file whose own stamps disagree to

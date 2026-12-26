@@ -48,6 +48,7 @@ from .stored_files import StoredFilesMixin
 from .task_worker import TaskWorkerMixin
 from .visitor_entry import VisitorEntryMixin
 from .unfinished_work import UnfinishedWorkMixin
+from .update_leftovers import UpdateLeftoversMixin
 
 
 class CheckupMixin(
@@ -82,6 +83,7 @@ class CheckupMixin(
     ProxyReloadMixin,
     RecreationMixin,
     UnfinishedWorkMixin,
+    UpdateLeftoversMixin,
     LifecycleForecastMixin,
     LayoutPlanMixin,
     ProxyPlanMixin,

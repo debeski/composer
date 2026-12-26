@@ -4,6 +4,7 @@ import json
 from typing import Dict, Mapping, Optional
 
 from .. import dlux_key_env
+from ..container_names import container_flags
 from .deploy_record import DATABASE_KEY, record_database
 from .release_versions import DIMENSIONS
 
@@ -12,9 +13,11 @@ RUNTIME_RECORD = "state/composer-deployed.json"
 
 # Runs in a throwaway Composer container. Prints {"active", "floor"} for the
 # active volume release (none while the image release is in force) and
-# {"record"} for the downgrade record kept on the volume.
+# {"record"} for the downgrade record kept on the volume. "update" is what an update left
+# there: how long the maintenance flag is up, whether a request waits for its answer, how long
+# nothing has happened, and the newest DjangoLux release composer-agent reported.
 RUNTIME_STATE_SCRIPT = """
-import json, os, stat, sys
+import json, os, stat, sys, time
 root = os.open(sys.argv[1] if len(sys.argv) > 1 else "/opt/dlux-runtime", os.O_RDONLY | os.O_DIRECTORY)
 out = {}
 # Other services write the volume: no link is followed, nothing but a regular file is read, and never more than 1 MiB.
@@ -68,6 +71,49 @@ try:
     out["secrets_key"] = read("state", "secrets-key.json")
 except Exception:
     pass
+def age(*names):
+    inside = folder(*names[:-1])
+    try:
+        info = os.stat(names[-1], dir_fd=inside, follow_symlinks=False)
+    finally:
+        os.close(inside)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("not a regular file")
+    passed = int(time.time() - info.st_mtime)
+    return max(0, passed) if passed > -60 else -1  # -1: the clock was set back since
+update, quiet = {}, []
+for request in ("image-update-request.json", "package-update-request.json"):
+    try:
+        token = str(read("state", request).get("token") or "")
+    except Exception:
+        continue
+    try:
+        answered = str(read("state", request + ".ack").get("token") or "")
+        quiet.append(age("state", request + ".ack"))
+    except Exception:
+        answered = ""
+    if token and token != answered:
+        try:
+            update["waiting"] = min(update.get("waiting", 10 ** 9), age("state", request))
+        except Exception:
+            pass
+try:
+    update["flag"] = age("state", "maintenance")
+    quiet.append(update["flag"])
+    quiet.append(age("state", "deploy-status.json"))
+except Exception:
+    pass
+quiet = [seconds for seconds in quiet if seconds >= 0]
+if quiet:
+    update["quiet"] = min(quiet)
+try:
+    newest = str(read("state", "package-available.json").get("version") or "")[:40]
+    if newest:
+        update["newest"] = newest
+except Exception:
+    pass
+if update:
+    out["update"] = update
 manifests = {}
 # An update that was rolled back by itself is moved to failed/, and its migrations stay in the database.
 for kind in ("releases", "failed"):
@@ -142,7 +188,7 @@ class RuntimeVolumeMixin:
         return self.run_command(
             [
                 "docker", "run", "--rm", "--pull", "never", "--network", "none",
-                "-v", mount, "--entrypoint", "python",
+                "-v", mount, *container_flags("runtime-volume"), "--entrypoint", "python",
                 self_image(self.run_command), "-c", script, RUNTIME_ROOT, *args,
             ],
             timeout=60,
@@ -171,6 +217,12 @@ class RuntimeVolumeMixin:
             state["record_database"] = record_database({DATABASE_KEY: payload.get("record_database")})
             if isinstance(payload.get("record_image"), dict):
                 state["record_image"] = {key: str(value) for key, value in payload["record_image"].items()}
+        update = payload.get("update")
+        if isinstance(update, dict):
+            state["update"] = {
+                **{key: update[key] for key in ("flag", "waiting", "quiet") if type(update.get(key)) is int},
+                "newest": str(update.get("newest") or ""),
+            }
         secrets_key = dlux_key_env.read_state(payload.get("secrets_key"))
         if secrets_key:
             state["secrets_key"] = secrets_key

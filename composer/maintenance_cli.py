@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import List
 
 from . import maintenance_page
+from .app_permissions import SHARED_UMASK
 
 COMMANDS = ["publish"]
 DEFAULT_RUNTIME_ROOT = "/opt/dlux-runtime"
@@ -54,6 +55,8 @@ def run_maintenance(action: str, argv: List[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    # Group-writable like every writer there: an app that runs as uid 10001 has to use the folders.
+    os.umask(SHARED_UMASK)
     try:
         if args.override:
             count, skipped = maintenance_page.publish_override(Path(args.override), runtime_root)

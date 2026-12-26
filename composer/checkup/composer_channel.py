@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from .. import stack_lifecycle
+from ..container_names import container_flags
 from ..safe_files import read_stack_text
 from .findings import _result, FAIL, OK, WARN
 
@@ -142,8 +143,8 @@ class ComposerChannelMixin:
         if version:
             return version
         ok, out, _err = self.run_command(
-            ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "cat", image,
-             "/app/VERSION"],
+            ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("version"),
+             "--entrypoint", "cat", image, "/app/VERSION"],
             timeout=30,
         )
         return out.strip().splitlines()[0] if ok and out.strip() else ""

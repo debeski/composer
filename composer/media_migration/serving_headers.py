@@ -12,6 +12,7 @@ from .generated_routes import (
 )
 from .proxy_blocks import (
     _block, _caddy_maintenance_routes, _caddy_media_routes, _nginx_maintenance_locations, _nginx_media_locations,
+    _nginx_only_refuses,
 )
 
 
@@ -112,7 +113,10 @@ def _harden_caddyfile(text: str) -> str:
 
 def _close_line(text: str, block) -> int:
     """Offset of the line that closes ``block``."""
-    return text.rfind("\n", block[0], block[1] - 1) + 1
+    line_break = text.rfind("\n", block[0], block[1] - 1)
+    if line_break < 0:
+        raise StackCleanupError("An nginx location stands on one line; put its closing brace on a line of its own first.")
+    return line_break + 1
 
 
 def _harden_nginx(text: str) -> str:
@@ -128,7 +132,7 @@ def _harden_nginx(text: str) -> str:
     while (block := _block(text, pattern, start)) is not None:
         body = text[block[0]:block[1]]
         present = _headers_in(body, "nginx")
-        if present >= set(MEDIA_HEADERS):
+        if present >= set(MEDIA_HEADERS) or _nginx_only_refuses(body):
             start = block[1]
             continue
         if present:
