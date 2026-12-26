@@ -9,6 +9,9 @@ from typing import Any, Dict, List
 
 from .. import edge, front_proxy, maintenance_migration, maintenance_page, media_migration, send_files, stack_cleanup
 from ..agent_installer import version_text
+from ..container_names import container_flags
+from ..dlux_runtime_access import self_image
+from ..maintenance_cli import DEFAULT_RUNTIME_ROOT
 from ..stack_cleanup import StackCleanupError
 from ..versions import at_least
 from .findings import _result, FAIL, OK, WARN
@@ -27,6 +30,28 @@ class ProxyRepairsMixin:
         if maintenance_unpublished:
             consequences.append("Publish the maintenance page through composer-agent.")
 
+    def _publish_page(self) -> bool:
+        """Publish the maintenance page from this Composer onto the runtime volume; True for the project's own page.
+
+        For a composer-agent older than the page: it is replaced at the end of this very run, and waiting for that
+        took a second one.
+        """
+        volume = self.runtime_volume()
+        if not volume:
+            raise StackCleanupError("The stack has no runtime volume to publish the maintenance page on.")
+        override = Path(maintenance_page.OVERRIDE).resolve()
+        argv = ["docker", "run", "--rm", "--pull", "never", "--network", "none", "-v", f"{volume}:{DEFAULT_RUNTIME_ROOT}"]
+        publish = ["maintenance", "publish"]
+        if override.is_dir():
+            argv += ["-v", f"{override}:/project-page:ro"]
+            publish += ["--override", "/project-page"]
+        ok, out, err = self.run_command(
+            [*argv, *container_flags("maintenance-page"), self_image(self.run_command), *publish], timeout=60,
+        )
+        if not ok:
+            raise StackCleanupError(f"Could not publish the maintenance page: {(err or out).strip()[:300]}")
+        return override.is_dir()
+
     def _apply_maintenance_page(self, plan: Dict[str, Any], fixes: List[Dict[str, Any]]) -> None:
         """The proxy moves to the page composer-agent publishes, or the page is only published."""
         maintenance_legacy = plan["maintenance_legacy"]
@@ -42,7 +67,8 @@ class ProxyRepairsMixin:
             ))
         elif maintenance_legacy:
             agent_version = self._resident_agent_version()
-            if not agent_version or not at_least(agent_version, self.MAINTENANCE_AGENT_FLOOR):
+            current = bool(agent_version) and at_least(agent_version, self.MAINTENANCE_AGENT_FLOOR)
+            if not current and not self.runtime_volume():
                 fixes.append(
                     _result(
                         FAIL,
@@ -59,6 +85,7 @@ class ProxyRepairsMixin:
                         self._maintenance_compose_files(),
                         environment=self._compose_env_with_secrets(),
                         recreate=False,
+                        publisher=None if current else self._publish_page,
                     )
                     self._fix_retire_page = True
                     detail = f"Migrated {', '.join(outcome['files'])}"
@@ -68,8 +95,10 @@ class ProxyRepairsMixin:
                 except (OSError, StackCleanupError) as exc:
                     fixes.append(_result(FAIL, "fix:maintenance-page", str(exc)))
         elif maintenance_unpublished:
+            agent_version = self._resident_agent_version()
+            old_agent = bool(agent_version) and not at_least(agent_version, self.MAINTENANCE_AGENT_FLOOR)
             try:
-                project_page = maintenance_migration.publish_through_agent(
+                project_page = self._publish_page() if old_agent else maintenance_migration.publish_through_agent(
                     Path(".").resolve(),
                     [Path(c).resolve() for c in self._maintenance_compose_files()],
                     self.build_compose_env(),

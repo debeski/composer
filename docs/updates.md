@@ -143,10 +143,17 @@ states (`requires.stack_schema` in its release manifest). One that does not say 
 judged by the higher of its `org.dlux.stack-schema` label and the stack floor of the
 DjangoLux its `org.dlux.project.release-manifest` label says it bakes (DjangoLux 1.16
 needs schema 5); an image with neither, such as the database, needs nothing. What the
-deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`); an unstamped stack is
-not gated. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
+deployment has is compose.yml's stamp (`DLUX_STACK_SCHEMA`). A stack without one is
+judged only by `celery` and no `worker`, below. The finding reads "Stack gate ('IMAGE'): This image needs stack schema
 N; this deployment's stack files are schema M. Run ./start.sh check --fix on the
 server first, then update."
+
+A stack without a schema stamp is judged by one thing its files do say: `celery` and no
+`worker` is older than schema 5. DjangoLux from 1.16 on finishes an update in `worker`,
+so its image, taken from the Updates card of such a stack, is refused before a container
+changes, with [the way up](stack-migrations.md#a-djangolux-older-than-116); DjangoLux then
+opens the site again and shows the reason. From the shell `./start.sh update` adds
+`worker` itself.
 
 The same gate reads the oldest Composer the image's DjangoLux works with
 (`requires.services.composer` in the release manifest inside its package), in a
@@ -363,6 +370,11 @@ them as `quarantined`, and a check pinned to one with `--version` publishes it w
 `inline_safe: false` and a reason that says how to retry it, so DjangoLux's Updates
 card does not offer a release that already failed here. A release yanked on PyPI is
 not offered either.
+
+For a DjangoLux from before 1.16 whose newest release cannot be installed inline, `error`
+carries a short text beside `reason`: how far behind it is, that neither button of the
+card can help, and what to run on the server. Its card shows `error` as it is written and
+drops the green tick; `reason` it never shows.
 
 A check that fails publishes `available: false` with the reason in `error`. When the
 offered release needs a newer Composer than the one running, `error` reads

@@ -83,6 +83,7 @@ class DiagnosisMixin:
         return [
             self._check_app_permissions(deep=bool(args.deep or args.fix)),
             self._check_task_worker(),
+            self._check_old_dlux(),
             self._check_image_floor(),
             self._check_django_advisories(),
             self._check_scaffold_drift(),
@@ -93,6 +94,7 @@ class DiagnosisMixin:
         """The containers as they run now, and with --deep what the app says of itself."""
         return [
             self._check_service_states(),
+            self._check_site_closed(),
             self._check_redis_aof(),
             self._check_pending_recreate(),
             self._check_versions(),
@@ -131,6 +133,7 @@ class DiagnosisMixin:
             "image-floor": self._check_image_floor,
             "proxy-config": self._check_proxy_config,
             "services": self._check_service_states,
+            "site-closed": lambda: self._check_site_closed(fresh=True),
             "redis-aof-corrupt": lambda: self._check_redis_aof(report_ok=True),
             "redis-persistence": self._check_redis_persistence,
         }
@@ -160,9 +163,10 @@ class DiagnosisMixin:
             # The lifecycle step may have just recreated the resident pair on the pinned release.
             "composer-channel": self._check_composer_channel,
             "versions": self._check_versions,
+            "dlux-age": self._check_old_dlux,
         } if confirmed else {}
         # Checks that report only while there is something to repair: no answer means repaired.
-        cleared = ("admin-pass-default", "scaffold-drift")
+        cleared = ("admin-pass-default", "dlux-age", "scaffold-drift", "site-closed")
         wrappers_now = {entry["name"]: entry for entry in self._check_wrappers()} if confirmed else {}
         # The service whose removal leaves a check with nothing to report.
         subject = {"docker-proxy": "docker-socket-proxy", "celery": "celery"}

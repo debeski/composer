@@ -12,8 +12,12 @@ from .. import stack_files
 _LIFECYCLE = {"fix:recreate", "fix:recreate-resident", "fix:remove-services", "fix:secrets"}
 _START_SH = re.compile(r"'(\./start\.sh[^']*)'")
 _SERVICE_PROBLEM = re.compile(
-    r"(?:^|; )([A-Za-z0-9_.-]+) (?:keeps restarting|is unhealthy|never started|has stopped|has no container)"
+    r"(?:^|; )([A-Za-z0-9_.-]+) (?:keeps restarting|is unhealthy|never started|has stopped)"
 )
+#: There is no log to read: a start makes the container.
+_NO_CONTAINER = re.compile(r"(?:^|; )[A-Za-z0-9_.-]+ has no container")
+#: As a command to run, not as in "so that check --fix does not deploy".
+_REPAIR_ADVISED = re.compile(r"['`][^'`]*check --fix[^'`]*['`]")
 _REPAIR = "./start.sh check --fix"
 _DOCS = "docs/check.md"
 
@@ -28,9 +32,12 @@ def next_command(entry: Mapping[str, Any]) -> str:
         services = _SERVICE_PROBLEM.findall(message)
         if services:
             return "./start.sh logs " + " ".join(dict.fromkeys(services))
+        if _NO_CONTAINER.search(message):
+            return "./start.sh"
     text = f"{entry.get('fix') or ''} {message}"
     found = [match for match in _START_SH.finditer(text) if "<" not in match.group(1)]
-    repair = text.find("check --fix")
+    advised = _REPAIR_ADVISED.search(text)
+    repair = advised.start() if advised else -1
     # The first step the text names comes first: "Run 'composer check --fix' …, then
     # './start.sh'" needs the repair before the restart.
     if repair >= 0 and (not found or repair < found[0].start()):
@@ -98,9 +105,12 @@ def summary(
     healthy = list(dict.fromkeys(healthy))
     skipped_names = {entry["name"] for entry in skipped}
     still: Dict[str, str] = {}
+    # A repair that failed says what to do; its finding beside it would say that there is none.
+    explained = {str(entry.get("name") or "")[len("fix:"):] for entry in fixes
+                 if entry.get("level") != "ok" and not entry.get("manual")}
     for entry in results:
         name = str(entry.get("name") or "")
-        if entry.get("level") != "ok" and name not in healthy and name not in skipped_names:
+        if entry.get("level") != "ok" and name not in healthy and name not in skipped_names and name not in explained:
             manual = manuals.get(f"fix:{name}") or manuals.get(name, "")
             still.setdefault(name, next_step(entry, ran=ran, manual=manual))
     for entry in fixes:

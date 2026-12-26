@@ -293,7 +293,9 @@ class PipelineMixin:
 
         self.clear_interrupted_recreates()
         self.leave_out_ocr_without_engine()
+        self.leave_out_celery_without_celery()
         self.warn_orphan_containers()
+        self.warn_old_dlux()
 
     def _bring_up(self) -> None:
         ok, out, err = self.launch_containers()

@@ -30,7 +30,7 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, mem
     active ones, where they are not the default.
     """
     from .. import dlux_upgrade_path as path
-    from .. import media_migration
+    from .. import media_migration, old_dlux, versions
 
     refusal = path.parse_refusal(message)
     if refusal is None:
@@ -57,6 +57,9 @@ def stack_schema_way_out(message: str, runtime, *, channel=None, baked=None, mem
         running, below=refusal["version"], channel=channel, exclude=exclude, baked=baked_version,
         memory=memory,
     )
+    current = versions.try_parse(running)
+    if not found.stone and not found.index_error and not by_hand and current is not None and old_dlux.is_old(current.release):
+        return f"{refusal['summary']} To get there from DjangoLux {running}, {old_dlux.way_up('.')}."
     return refusal["summary"] + " " + path.update_way_out(
         refused=refusal["version"], needed=refusal["floor"], stamp=refusal["stamp"],
         running=running, by_hand=by_hand, **found._asdict(),
@@ -155,6 +158,7 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
     inline_safe, reason = described["inline_safe"], described["reason"]
     if not inline_safe and runtime is not None:
         reason = stack_schema_way_out(reason, runtime, channel=channel, baked=baked, memory=memory, compose_files=compose_files) or reason
+    behind = "" if inline_safe or runtime is None else _too_old_to_say(described["version"], runtime, baked)
     # Only a pinned check can land on one.
     held = quarantine_message(runtime, described["version"]) if runtime is not None else ""
     if held:
@@ -168,9 +172,33 @@ def build_availability_payload(target_version="", *, channel=None, runtime=None,
         "prerelease": bool(described.get("prerelease")),
         "reason": reason,
         "display": release_display(described.get("manifest")),
-        "error": policy_error,
+        "error": " ".join(part for part in (behind, policy_error) if part),
         "quarantined": quarantined,
     }
+
+
+def _too_old_to_say(newest: str, runtime, baked) -> str:
+    """The text for a DjangoLux from before 1.16 whose newest release cannot be installed inline, or "".
+
+    Its card keeps ``reason`` to itself and shows a green tick, as if nothing newer
+    existed; an ``error`` it prints as it is, and drops the tick. The next one it would take is far
+    away, so that is what it is told. DjangoLux 1.16 on has ways of its own.
+    """
+    from .. import old_dlux, versions
+
+    try:
+        running, verified = installed_release(runtime.read_active() if runtime.exists() else {})
+    except DluxRuntimeError:
+        running, verified = "", False
+    if not verified and baked is not None:
+        try:
+            running = baked() or running
+        except Exception:
+            pass
+    current, target = versions.try_parse(running), versions.try_parse(newest)
+    if current is None or target is None or target <= current or not old_dlux.is_old(current.release):
+        return ""
+    return old_dlux.card_text(running, newest)
 
 
 def installed_release(active) -> Tuple[str, bool]:
@@ -237,7 +265,10 @@ def run_availability_check(args, runtime) -> int:
     if not payload.get("inline_safe") and payload.get("reason"):
         print(f"  ↳ {payload['reason']}")
     if payload.get("error"):
-        print(f"  note: {payload['error']}", file=sys.stderr)
+        # For an old card it says why there is no update; here the line above did.
+        note = payload["error"].replace(_too_old_to_say(payload["version"], runtime, baked) or "\0", "").strip()
+        if note:
+            print(f"  note: {note}", file=sys.stderr)
     skipped = [version for version in payload.get("quarantined") or () if version != payload.get("version")]
     if skipped and not args.version:
         print(

@@ -24,7 +24,7 @@ class AppSecretsMixin:
     def _dlux_key_state(self) -> Dict[str, Any]:
         """What DjangoLux says locks its stored secrets, from the runtime volume; {} when it says nothing."""
         if "_dlux_key_state_cache" not in self.__dict__:
-            self._dlux_key_state_cache = self.runtime_state(self.runtime_volume()).get("secrets_key") or {}
+            self._dlux_key_state_cache = self._volume_state().get("secrets_key") or {}
         return self._dlux_key_state_cache
 
     @staticmethod
