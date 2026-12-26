@@ -30,7 +30,7 @@ from typing import Callable, List, Optional
 
 from . import dlux_channel, dlux_key_env, safe_files
 from . import dlux_release_source as release_source
-from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, version_sort_key
+from .dlux_runtime import DluxRuntime, DluxRuntimeError, UnusablePointer, folders_again, version_sort_key
 from .failure_hints import failure_reason, one_line
 from .versions import try_parse
 
@@ -540,9 +540,10 @@ def _releases_problem(runtime: DluxRuntime) -> str:
     try:
         with runtime.releases_folder() as releases:
             runtime.bring_back(releases)
-            return ""
     except (DluxRuntimeError, OSError) as exc:
         return f"{exc}. Nothing was changed: move it away on the volume, then try again."
+    folders_again(runtime.root)
+    return ""
 
 
 def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:

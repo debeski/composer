@@ -16,6 +16,7 @@ from .app_permissions import SHARED_UMASK, share_runtime_dirs
 from .agent_protocol import MAX_EVENT_TEXT, ProtocolError, redact_text, utc_now, validate_command
 from .agent_store import AgentStore
 from .control_client import ControlPlaneClient, ControlPlaneError
+from .dlux_runtime import folders_again
 from .service_selection import (
     PROTECTED_RESTART_SERVICES,
     join_service_list,
@@ -76,6 +77,8 @@ class ComposerAgent:
         volume_root(self.bridge_dir)
         for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
             volume_folder(folder)
+        if trigger.parent.name == "state":
+            folders_again(trigger.parent.parent)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )

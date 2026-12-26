@@ -7,6 +7,7 @@ reach — and when even that fails, it must say so loudly instead of pretending.
 """
 
 import contextlib
+import errno
 import io
 import json
 import shutil
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from composer.dlux_package_update import (
     PackageUpdateResult,
+    _releases_problem,
     apply_package_update,
     prune_releases,
     release_floor,
@@ -917,6 +919,51 @@ class OperationLockTests(_Base):
             self.assertFalse(result.ok)
             self.assertIn("Nothing was changed", result.message)
         self.assertEqual((self.runtime.read_generation(), backups), (generation, []))
+
+    def test_an_update_and_a_rollback_make_the_volumes_folders_again(self):
+        names = ("staging", "downloads", "failed")
+
+        def plant():
+            for name in names:
+                shutil.rmtree(self.runtime.root / name, ignore_errors=True)
+                (self.runtime.root / name).symlink_to("nowhere")
+
+        def rollback():
+            ops = _Ops()
+            return rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health)
+
+        for run in (lambda: self._apply()[0], rollback):
+            plant()
+            result = run()
+            self.assertTrue(result.ok, result.message)
+            for name in names:
+                self.assertTrue((self.runtime.root / name).is_dir() and not (self.runtime.root / name).is_symlink(), name)
+
+    def test_a_linked_folder_of_quarantined_releases_keeps_them_out(self):
+        elsewhere = self.runtime.root / "kept"
+        (elsewhere / "1.8.0").mkdir(parents=True)
+        shutil.rmtree(self.runtime.failed, ignore_errors=True)
+        self.runtime.failed.symlink_to(elsewhere)
+        self.assertFalse(self._apply()[0].ok)
+        self.assertEqual(_releases_problem(self.runtime), "")
+        self.assertEqual(self.runtime.quarantined_versions(), ["1.8.0"])
+
+    def test_a_folder_that_cannot_be_made_does_not_stop_a_rollback(self):
+        self.assertTrue(self._apply()[0].ok)
+        self.runtime.staging.symlink_to("nowhere")
+        ops, make = _Ops(), os.mkdir
+
+        def full(name, *args, **kwargs):
+            if name == "staging":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return make(name, *args, **kwargs)
+
+        with unittest.mock.patch("os.mkdir", full), \
+             unittest.mock.patch("builtins.print") as said:
+            result = rollback_package_update(self.runtime, restart=ops.restart, health_check=ops.health)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.runtime.read_active()["version"], "1.7.1")
+        self.assertIn("No space left on device", str(said.call_args_list))
 
     def test_an_update_is_refused_while_another_operation_runs(self):
         backup = unittest.mock.Mock(return_value=(True, "backup taken"))
