@@ -58,15 +58,38 @@ server {
 """
 
 
+BACKUPS = "\t\trespond /media/dlux_backups/* 404\n"
+
+
 class ClassifyTests(unittest.TestCase):
     def test_the_generated_block_alone_is_legacy(self):
         self.assertEqual(media.classify(LEGACY_CADDY, "caddy"), media.LEGACY)
         self.assertEqual(media.classify(LEGACY_NGINX, "nginx"), media.LEGACY)
 
     def test_a_file_with_its_own_media_rules_is_custom(self):
-        custom = LEGACY_CADDY.replace("\t\trespond /media/dlux_backups/* 404\n",
-                                      "\t\trespond /media/dlux_backups/* 404\n\t\trespond /media/receipts/* 404\n")
-        self.assertEqual(media.classify(custom, "caddy"), media.CUSTOM)
+        for own in ("handle /media/receipts/* {\n\t\t\troot * /app\n\t\t\tfile_server\n\t\t}", "respond /media/receipts/* 200",
+                    "respond /media/* 404"):
+            custom = LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\t{own}\n")
+            self.assertNotEqual(custom, LEGACY_CADDY)
+            self.assertEqual(media.classify(custom, "caddy"), media.CUSTOM, own)
+
+    def test_rules_that_only_refuse_a_path_do_not_keep_the_repair_away(self):
+        for own in ("respond /media/receipts/* 404", 'respond /media/receipts/* "closed" 403', "error /media/receipts/* 404",
+                    "abort /media/receipts/*", "handle /media/receipts/* {\n\t\t\trespond 404\n\t\t}",
+                    "@own path /media/receipts/* /media/drafts/*\n\t\trespond @own 404",
+                    "@own {\n\t\t\tpath /media/receipts/*\n\t\t}\n\t\trespond @own 404"):
+            with self.subTest(own):
+                text = LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\t{own}\n")
+                self.assertEqual(media.classify(text, "caddy"), media.LEGACY)
+                migrated = media.harden(media.migrate_caddyfile(text), "caddy")
+                self.assertIn(own, migrated)
+                self.assertEqual((media.classify(migrated, "caddy"), media.open_routes(migrated, "caddy")), (media.PRIVATE, []))
+        block = "    location ^~ /media/dlux_backups/ {"
+        for own in ("return 404;", "deny all;", "access_log off;\n        return 404;"):
+            text = LEGACY_NGINX.replace(block, f"    location ^~ /media/receipts/ {{\n        {own}\n    }}\n{block}", 1)
+            self.assertNotEqual(text, LEGACY_NGINX)
+            self.assertEqual(media.classify(text, "nginx"), media.LEGACY, own)
+            self.assertIn(own, media.migrate_nginx(text))
 
     def test_a_migrated_file_is_private_and_no_route_is_empty(self):
         self.assertEqual(media.classify(media.migrate_caddyfile(LEGACY_CADDY), "caddy"), media.PRIVATE)
@@ -177,9 +200,11 @@ class CheckTests(unittest.TestCase):
         self.assertIn("check --fix", result["fix"])
 
     def test_custom_rules_warn_and_private_is_ok(self):
-        self.write(LEGACY_CADDY.replace("\t\trespond /media/dlux_backups/* 404\n",
-                                        "\t\trespond /media/dlux_backups/* 404\n\t\trespond /media/receipts/* 404\n"))
-        self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], WARN)
+        own = "\t\thandle /media/receipts/* {\n\t\t\troot * /app\n\t\t\tfile_server\n\t\t}\n"
+        self.write(LEGACY_CADDY.replace(BACKUPS, BACKUPS + own))
+        self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], FAIL, "the whole folder is open beside it")
+        self.write(LEGACY_CADDY.replace(BACKUPS, f"{BACKUPS}\t\trespond /media/* 404\n"))
+        self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], WARN, "closed by hand, above the route")
         self.write(media.harden(media.migrate_caddyfile(LEGACY_CADDY), "caddy"))
         self.assertEqual(DockerComposeLauncher()._check_media_privacy()["level"], OK)
 

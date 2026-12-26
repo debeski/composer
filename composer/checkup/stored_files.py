@@ -58,14 +58,17 @@ class StoredFilesMixin:
                 "./start.sh restart nginx" if by_hand else "",
             )
         named = media_migration.describe_open(state)
-        if set(state["open"]) - set(state["custom"]):
+        if state["open"]:
+            by_hand = media_migration.by_hand_reason(state) if set(state["open"]) & set(state["old"]) else ""
             return _result(
                 FAIL,
                 "stored-files",
                 f"SECURITY: the proxy hands out the whole media folder without asking the app: {named}. Anyone who can "
                 "reach that address can download stored files without signing in.",
-                fix="Remove that route, or give it the access check of the /media/* route in a fresh 'python -m dlux "
-                "startproject'; Composer does not change it. Then run './start.sh restart' for the proxy.",
+                fix=f"{by_hand}." if by_hand else
+                "Remove that route, or give it the access check of the /media/* route in a fresh 'python -m dlux "
+                "startproject'; Composer does not change it. A folder that is public on purpose gets a route of its own, "
+                "or DLUX_PUBLIC_MEDIA. Then run './start.sh restart' for the proxy.",
                 manual=f"remove or protect the public route to stored files: {named}",
             )
         if state["custom"]:
@@ -73,11 +76,12 @@ class StoredFilesMixin:
                 WARN,
                 "stored-files",
                 "The proxy has its own /media/ rules (" + ", ".join(state["custom"]) + "), which Composer leaves "
-                "alone; make sure private stored files are not served to signed-out visitors."
-                + (f" The whole folder is served at {named}." if named else ""),
+                "alone; make sure private stored files are not served to signed-out visitors.",
                 fix=f"{media_migration.by_hand_reason(state)}." if set(state["custom"]) & set(state["old"]) else
                 "Compare them with the /media/ blocks of DjangoLux 1.15.3's scaffold .proxy files "
                 "(stack schema 4), or replace them with those blocks.",
+                manual=f"compare the /media/ rules in {', '.join(state['custom'])} with a fresh 'python -m dlux "
+                "startproject' (docs/check.md, stored-files)",
             )
         if state["gaps"]:
             return self._media_serving_gaps(state)

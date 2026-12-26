@@ -196,7 +196,7 @@ def _proxy(root: Path, compose: str, text: str) -> List[Dict[str, Any]]:
         ))
     if state["open"]:
         results.append(_result(
-            WARN if set(state["open"]) <= set(state["custom"]) else FAIL, "stored-files",
+            FAIL, "stored-files",
             f"SECURITY: the whole media folder is served without asking the app: {media_migration.describe_open(state)}.",
             "Remove that route, or give it the access check of the /media/* route in a fresh project.",
         ))
