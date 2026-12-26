@@ -39,6 +39,8 @@ class StackGateMixin:
         if not self.gate_enabled():
             self.warn_operator(message)
             return True, message
+        if (getattr(self, "gate_stack_schema", None) or {}).get("deployed") == 0:
+            return False, message  # forced, it would close the site
         return False, f"{message}\n   Re-run with --force to update anyway."
 
     def warn_stack_gate(self) -> None:

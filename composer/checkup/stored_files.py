@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .. import media_migration, send_files
+from .. import media_migration, old_dlux, send_files
 from .findings import _result, FAIL, OK, WARN
 
 
@@ -34,6 +34,10 @@ class StoredFilesMixin:
             advice = dlux_upgrade_path.media_way_out(
                 running=running, stamp=deployment_schema("."), **found._asdict(),
             )
+            if not found.stone and not found.index_error and old_dlux.is_old(running) \
+                    and old_dlux.runs_celery_only(".", self._maintenance_compose_files()):
+                # The same steps `dlux-age` names, not a second way.
+                advice = f"DjangoLux closes stored files from 1.15.3 on, and none installs here inline: {old_dlux.way_up('.')}."
         self._stored_files_way_out_cache = advice
         return advice
 

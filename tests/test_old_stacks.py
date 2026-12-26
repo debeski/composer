@@ -66,7 +66,9 @@ class CardImageUpdateTests(_Stack):
                     patch.object(self.launcher, "composer_floor_finding", return_value=""), \
                     patch.object(self.launcher, "gate_enabled", return_value=resident):
                 self.launcher.gate_stack_schema = {"deployed": 0, "required": 5}
-                self.assertEqual(self.launcher.preflight_stack_gate()[0], not resident)
+                allowed, said = self.launcher.preflight_stack_gate()
+                self.assertEqual(allowed, not resident)
+                self.assertNotIn("--force", said)
                 stops, warnings = self.launcher.certain_failures()
                 self.assertEqual((stops, warnings), ([], ["Stack gate: x"]))
 
@@ -210,6 +212,19 @@ class OldDluxFindingTests(_Stack):
             with patch.object(self.launcher, "image_requirements", return_value={"version": version}):
                 self.launcher.warn_old_dlux()
             self.assertEqual(len(self.launcher.deploy_warnings), said, (version, compose))
+
+
+class OneWayUpTests(_Stack):
+    def test_stored_files_name_the_same_steps_as_the_age(self):
+        from composer.dlux_upgrade_path import Stone
+
+        with patch.object(self.launcher, "_running_dlux_version", return_value=(1, 12, 0)), \
+                patch.object(self.launcher, "_baked_dlux_release", return_value="1.12.0"), \
+                patch("composer.dlux_upgrade_path.find_stone", return_value=Stone(None)):
+            self.assertIn(old_dlux.way_up("."), self.launcher._stored_files_way_out())
+            self.launcher._stored_files_way_out_cache = None
+            self.files(WITH_WORKER)
+            self.assertIn("'./start.sh pull'", self.launcher._stored_files_way_out())
 
 
 class LeftOverCeleryTests(_Stack):
