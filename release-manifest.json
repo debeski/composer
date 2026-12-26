@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
-  "version": "1.13.3b2",
+  "version": "1.13.3",
   "summary": "Composer 1.13.3, fixes for 1.13.2. check --fix no longer offers to remove a Celery service that works. A slow or failing Docker no longer refuses a start. The Updates card comes back by itself when something stood in the place of one of its folders.",
   "highlights": [
     "check --fix keeps a Celery service that works, however its app is named.",
     "When Docker is slow or the disk is full, a start warns and goes on. It used to say that the proxy rejects its file, and stop.",
     "The Updates card works again after a restart of the agent when something stood in the place of one of its folders.",
     "Closing the terminal while an update runs no longer ends the update, even in the middle of a line.",
+    "Security: a taken-over app container can no longer redirect the update log or keep an update waiting with it.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.3b2"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.3"
 }
