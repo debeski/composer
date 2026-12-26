@@ -99,6 +99,17 @@ class ChannelVersionTests(unittest.TestCase):
         labels = {"debeski/composer:beta": "1.11.0b2", "debeski/composer:latest": "1.11.0"}
         self.assertEqual(image_pin.channel_version("beta", label_reader=labels.get), "1.11.0")
 
+    def test_a_beta_tag_that_cannot_be_read_is_not_answered_by_latest(self):
+        # 1.14.0b1's acceptance: Docker Hub failed for a moment, and `check --beta` pinned the older stable.
+        for strict in (True, False):
+            with self.assertRaises(image_pin.PinError) as caught:
+                image_pin.channel_version("beta", label_reader={"debeski/composer:latest": "1.13.3"}.get, strict=strict)
+            self.assertTrue(caught.exception.unavailable)
+
+    def test_a_tag_is_asked_twice(self):
+        answers = {"debeski/composer:beta": [None, "1.14.0b1"], "debeski/composer:latest": [None, None]}
+        self.assertEqual(image_pin.channel_version("beta", label_reader=lambda ref: answers[ref].pop(0)), "1.14.0b1")
+
     def test_stable_refuses_a_prerelease_behind_latest(self):
         with self.assertRaises(image_pin.PinError) as caught:
             image_pin.channel_version("stable", label_reader=lambda ref: "1.12.0b1")

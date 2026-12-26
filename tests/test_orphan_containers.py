@@ -280,7 +280,20 @@ class DownTests(_Launcher):
         down.assert_called_once()
         return docker, out.getvalue()
 
-    def test_flat_down_and_stop_remove_them_after_compose_down(self):
+    def test_they_go_first_or_the_network_they_use_stays(self):
+        # 1.14.0b1's acceptance: a purge left the project's network, held by such a container.
+        launcher, order = DockerComposeLauncher(), []
+        launcher.configure_stop([])
+        with (
+            patch.object(launcher, "confirm_stop", return_value=True),
+            patch.object(launcher, "remove_orphan_containers_on_down", side_effect=lambda: order.append("leftovers")),
+            patch.object(launcher, "down_containers", side_effect=lambda: order.append("down") or (True, "")),
+            redirect_stdout(io.StringIO()),
+        ):
+            launcher._stop()
+        self.assertEqual(order, ["leftovers", "down"])
+
+    def test_flat_down_and_stop_remove_them_with_compose_down(self):
         for argv in (["--down"], ["stop"], ["down", "-v", "-y"]):
             with self.subTest(argv=argv):
                 docker, out = self._run(argv)

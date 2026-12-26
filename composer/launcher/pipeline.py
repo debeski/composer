@@ -26,7 +26,8 @@ def registry_hint(output: str) -> str:
 
 class PipelineMixin:
     def remove_orphan_containers_on_down(self) -> List[str]:
-        """Remove the project's containers no Compose file defines, after an unscoped down (E28).
+        """Remove the project's containers no Compose file defines, before an unscoped down (E28):
+        one that runs keeps the project's network, and with ``-v`` its volumes, in use.
 
         `docker compose down` removes only the services its files define, so a
         retired service's container outlived `--down`. Detection is
@@ -128,12 +129,12 @@ class PipelineMixin:
             print("   (Volumes will be removed)")
         if self.purge:
             print("   (Purging built images, networks, orphans, and build cache)")
+        if not self.down_services:
+            self.remove_orphan_containers_on_down()
         ok, err = self.down_containers()
         if not ok:
             print(f"✖ Failed to stop containers:\n  {err.strip()}")
             sys.exit(1)
-        if not self.down_services:
-            self.remove_orphan_containers_on_down()
         if self.purge:
             cache_ok, cache_err = self.prune_build_cache()
             if not cache_ok:

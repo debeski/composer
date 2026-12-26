@@ -95,7 +95,7 @@ class ComposerSwitchMixin:
             if exc.way_out:
                 fix = exc.way_out
             elif exc.unavailable:
-                fix = "Retry when GitHub is reachable, or pass --allow-unverified-composer to pin the registry digest."
+                fix = "Retry when GitHub and Docker Hub are reachable, or pass --allow-unverified-composer to pin the registry digest."
             else:
                 fix = "No flag overrides a signature or statement that does not match; report it."
             return [_result(
