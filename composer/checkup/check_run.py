@@ -139,6 +139,7 @@ class CheckRunMixin:
         self._fix_loaded = {}
         self._fix_outdated = set()
         self._fix_exposed = set()
+        self._fix_judged = {}
         self._fix_retire_page = False
         self._fix_stopped = False
         self._fix_force_recreate = set()

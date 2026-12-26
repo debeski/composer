@@ -130,12 +130,12 @@ class ProxyRepairsMixin:
                         f"Made stored files private: {', '.join(outcome['files'])}" if media_exposed
                         else f"Added the stored-file serving headers: {', '.join(outcome['files'])}"
                     )
-                    restarted, outdated, trouble = self._restart_proxies()
-                    self._fix_exposed = set(outdated)
+                    restarted, left, trouble = self._restart_proxies()
+                    self._fix_exposed = set(left)
                     if restarted:
                         detail += f"; restarted {', '.join(restarted)}"
-                    if outdated:
-                        detail += f"; {', '.join(outdated)} reads it once it is recreated"
+                    if left and not trouble:
+                        detail += f"; {', '.join(left)} reads it once it is recreated"
                     if trouble:
                         fixes.append(_result(FAIL, "fix:stored-files", f"{detail}. {trouble}"))
                         return
@@ -212,7 +212,9 @@ class ProxyRepairsMixin:
                     environment=environment,
                     # Only what the operator confirmed: a service behind an inactive profile is not in the plan.
                     services=obsolete,
+                    takes_its_file=lambda proxy: self._takes_its_file(proxy)[0] is not False,
                 )
+                self._fix_outdated = set(getattr(self, "_fix_outdated", None) or ()) | set(outcome.get("proxy_services_left") or ())
                 not_found = sorted(set(obsolete) - set(outcome["removed_services"]))
                 if not_found:
                     raise StackCleanupError(
@@ -240,6 +242,8 @@ class ProxyRepairsMixin:
                     changes.append(
                         "restarted " + ", ".join(outcome["proxy_services_restarted"])
                     )
+                if outcome.get("proxy_services_left"):
+                    changes.append(f"{', '.join(outcome['proxy_services_left'])} reads it once it is recreated")
                 fixes.append(
                     _result(
                         OK,

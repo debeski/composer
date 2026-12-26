@@ -56,13 +56,14 @@ class RecreationMixin:
             "its own file changed."
         )
         if baseline is None:
-            return [_result(WARN, "fix:recreate", unreadable.format(when="before"))]
+            return [_result(WARN, "fix:recreate", unreadable.format(when="before")), *self._name_exposed(self._container_states())]
         entries: List[Dict[str, Any]] = []
         resident_services = set(stack_lifecycle.RESIDENT_SERVICES)
         with self._deployment_environment() as (secrets_ok, secrets_error):
             after = self.compose_config_json()
             if not after:
-                return [_result(WARN, "fix:recreate", unreadable.format(when="after"))]
+                return [_result(WARN, "fix:recreate", unreadable.format(when="after")),
+                        *self._name_exposed(baseline.get("containers") or [])]
             diff = stack_lifecycle.changes(baseline["definitions"], stack_lifecycle.definitions(after))
             if diff["dropped"]:
                 entries.append(self._remove_dropped(baseline.get("project") or str(after.get("name") or ""),
@@ -73,9 +74,9 @@ class RecreationMixin:
             changed = {name for name in diff["changed"] if name in live}
             # A development stack builds what it adds first ('./start.sh -d -b').
             added = set(diff["added"]) if live and not getattr(self, "dev_mode", False) else set()
-            # A proxy whose file changed and whose definition did not only has to read it, unless its container is older than that.
+            # A proxy whose file changed and whose definition did not only has to read it, unless its container cannot.
             stale = self._stale_proxies(baseline, after) & live
-            outdated = {name for name in stale - changed if not self._runs_its_definition(name)}
+            outdated = {name for name in stale - changed if self._takes_its_file(name)[0] is False}
             outdated |= set(getattr(self, "_fix_outdated", None) or ()) & live
             targets = stack_lifecycle.ordered(changed | added | forced | outdated)
             reload = sorted(stale - set(targets))
@@ -121,7 +122,7 @@ class RecreationMixin:
                 pending += sorted(held)
                 targets = [name for name in targets if name not in held]
             if reload:
-                restarted, _outdated, trouble = self._restart_proxies(reload)
+                restarted, _left, trouble = self._restart_proxies(reload)
                 done |= set(restarted)
                 if trouble:
                     entries.append(_result(FAIL, "fix:recreate", trouble))
@@ -155,14 +156,8 @@ class RecreationMixin:
                 pending += resident
             elif resident:
                 entries.append(self._recreate_and_wait(resident, [], "fix:recreate-resident")[1])
-            exposed = sorted(set(getattr(self, "_fix_exposed", None) or ()) & set(pending))
-            if exposed:
-                entries.append(_result(
-                    FAIL, "fix:stored-files",
-                    f"{join(exposed)} still serve{'s' if len(exposed) == 1 else ''} the stored files as before this repair: its "
-                    f"container is older than the Compose files, so it was not restarted on the new configuration. Run '{apply}'.",
-                ))
             self._record_left(rows, pending)
+            entries += self._name_exposed(rows, app if healthy else ())
             self._retire_page(live - set(app if healthy else ()))
         return entries
 

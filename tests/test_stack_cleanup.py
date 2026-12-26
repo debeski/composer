@@ -374,6 +374,22 @@ class StackCleanupApplyTests(unittest.TestCase):
                 )
             )
 
+    def test_a_running_proxy_that_cannot_take_the_file_is_left_alone(self):
+        from composer.stack_cleanup.obsolete_services import _reload_proxies as reload
+
+        with patch("composer.stack_cleanup.obsolete_services._reload_proxies", wraps=reload) as reloads, \
+                patch("composer.stack_cleanup.obsolete_services._active_proxy_mounts",
+                      return_value=[("caddy", Path("/x"), "/etc/caddy/Caddyfile", "caddy")]), \
+                patch("composer.stack_cleanup.obsolete_services._validate_proxy_candidates", return_value=["caddy"]), \
+                patch("composer.stack_cleanup.obsolete_services._running_services", return_value={"web", "caddy"}), \
+                patch("composer.stack_cleanup.obsolete_services.shutil.which", return_value="/usr/bin/docker"), \
+                tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "compose.yml").write_text(COMPOSE, encoding="utf-8")
+            result = remove_obsolete_services(directory, ["compose.yml"], command_runner=Mock(side_effect=_successful_lifecycle()),
+                                              takes_its_file=lambda name: False)
+        self.assertEqual(reloads.call_args.args[-1], {"web"})
+        self.assertEqual(result["proxy_services_left"], ["caddy"])
+
     def test_proxy_only_nginx_template_is_validated_and_restarted(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

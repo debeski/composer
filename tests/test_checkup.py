@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from composer.checkup import FAIL, OK, WARN
 from composer.cli import parse_check_args
@@ -1030,7 +1030,7 @@ class CheckupRunTests(unittest.TestCase):
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=["db_backup", "pgadmin"])
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=["db_backup", "pgadmin"], takes_its_file=ANY)
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("db_backup, pgadmin", fixes[0]["message"])
 
@@ -1090,7 +1090,7 @@ class CheckupRunTests(unittest.TestCase):
         ):
             fixes = launcher._maybe_fix(_args(fix=True), [])
 
-        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=[])
+        remove.assert_called_once_with(".", ["compose.yml"], environment={}, services=[], takes_its_file=ANY)
         self.assertEqual(fixes[0]["level"], OK)
         self.assertIn("reloaded caddy", fixes[0]["message"])
 

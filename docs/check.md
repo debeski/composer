@@ -199,9 +199,10 @@ the repairs left them, and compares the two one service at a time, key order asi
   recreated once, on the files as the last repair left them. A proxy whose own file
   changed while its definition stands is restarted (`docker compose restart
   --no-deps`): it reads the file, on the container and image it has. The stored-files
-  repair restarts it at once, before the repairs after it. A proxy whose container is
-  older than its Compose definition (an edit nobody deployed yet) could not start on the
-  new file, so it is recreated at the end instead. Then the health check runs
+  repair restarts it at once, before the repairs after it. Before any such restart the
+  file is tried in the proxy's own image with the mounts and variables its container
+  has: one that would not start again (an edit of the Compose files that nobody deployed
+  yet) is recreated at the end instead. Then the health check runs
   for those services alone, with the per-container settle window
   ([health check](deploying.md#health-check)). A stopped service stays stopped and
   takes its new definition when it next starts; in development (`-d`) a service the
@@ -222,8 +223,9 @@ the repairs left them, and compares the two one service at a time, key order asi
   would remove them), and `pending-recreate` names what `./start.sh` will recreate, or
   the proxy that only needs `./start.sh restart caddy`. The one exception is the
   stored-files repair: it closes a security gap, so the proxy is restarted all the
-  same. Where its container is older than the Compose files it is left running, and a
-  `fix:stored-files` FAIL says that the gap is open until `./start.sh`. `-y` still recreates.
+  same. One that would not start again on the new file is left running; a
+  `fix:stored-files` FAIL, and `stored-files` in every later `check`, say that the gap is
+  open until `./start.sh`. `-y` still recreates.
 
 Each step reports itself as a fix: `fix:remove-services`, `fix:recreate` and
 `fix:recreate-resident`. A recreate that fails or does not stay healthy is a FAIL
@@ -670,7 +672,8 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   hands out the whole media folder without asking the app, in `.proxy/Caddyfile`, the
   nginx template, a file in `.proxy/sites/` or the
   [old `.nginx/` file](proxy.md#a-proxy-file-in-nginx) (the message names the file and line), or a
-  private proxy file missing a `/media/` header (it names each one). In a file with
+  private proxy file missing a `/media/` header (it names each one), or a running proxy
+  that has not read the file a `check --fix` repaired. In a file with
   custom rules such a route is a WARN. Text in a comment counts for nothing.
 - **Fix:** on DjangoLux 1.15.3+, `check --fix` (stack schema 4). On an older one, the
   way there, worked out from the release data: `./start.sh dlux update --version X`

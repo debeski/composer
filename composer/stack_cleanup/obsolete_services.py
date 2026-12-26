@@ -25,7 +25,9 @@ def remove_obsolete_services(
     environment: Mapping[str, str] | None = None,
     command_runner=subprocess.run,
     services=None,
+    takes_its_file=None,
 ) -> Dict[str, Any]:
+    """``takes_its_file(proxy)`` says whether the running proxy can load the new file; one that cannot is left as it runs."""
     project_root = Path(project_dir).resolve()
     sources = [_project_file(project_root, value) for value in compose_files]
     originals: Dict[Path, str] = {}
@@ -312,6 +314,9 @@ def remove_obsolete_services(
             + "; ".join(details)
         )
 
+    left = sorted(name for name in running_services & {mount[0] for mount in proxy_mounts}
+                  if takes_its_file is not None and not takes_its_file(name))
+    result["proxy_services_left"] = left
     try:
         reloaded, restarted = _reload_proxies(
             command_runner,
@@ -319,7 +324,7 @@ def remove_obsolete_services(
             sources,
             environment,
             proxy_mounts,
-            running_services,
+            running_services - set(left),
         )
         result["proxy_services_reloaded"] = reloaded
         result["proxy_services_restarted"] = restarted

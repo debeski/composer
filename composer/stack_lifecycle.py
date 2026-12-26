@@ -76,19 +76,20 @@ def join(names: Iterable[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def read_pending(root) -> Dict[str, Dict[str, str]]:
+def read_pending(root) -> Dict[str, Dict[str, Any]]:
     """``{service: {"container", "since"}}`` recorded as still on an old definition."""
     path = Path(root) / PENDING_FILE
     try:
         data = json.loads(safe_files.read_bounded(path).decode("utf-8"))
     except (OSError, ValueError):
         return {}
-    found: Dict[str, Dict[str, str]] = {}
+    found: Dict[str, Dict[str, Any]] = {}
     for part in ("restart", "services") if isinstance(data, dict) else ():
         for name, entry in data[part].items() if isinstance(data.get(part), dict) else ():
             if isinstance(entry, dict) and entry.get("container"):
                 found[str(name)] = {"container": str(entry["container"]), "since": str(entry.get("since") or ""),
-                                    **({"started": str(entry["started"])} if entry.get("started") else {})}
+                                    **({"started": str(entry["started"])} if entry.get("started") else {}),
+                                    **({"exposed": True} if entry.get("exposed") else {})}
     return found
 
 
@@ -130,8 +131,18 @@ def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] 
             known = services.get(str(name)) or {}
             if moment and known.get("container") == str(container) and not known.get("started"):
                 continue  # it already waits for a new container, which reads the file too
-            services[str(name)] = {"container": str(container), "since": since, **({"started": moment} if moment else {})}
+            exposed = known.get("container") == str(container) and known.get("exposed")
+            services[str(name)] = {"container": str(container), "since": since, **({"started": moment} if moment else {}),
+                                   **({"exposed": True} if exposed else {})}
     return _write_pending(root, services)
+
+
+def mark_exposed(root, names: Iterable[str]) -> None:
+    """These recorded proxies run without a stored-files repair that the files already hold."""
+    services: Dict[str, Any] = read_pending(root)
+    for name in set(names) & set(services):
+        services[name]["exposed"] = True
+    _write_pending(root, services)
 
 
 def still_pending(recorded: Mapping[str, Mapping[str, str]], current: Mapping[str, Set[str]],

@@ -56,7 +56,7 @@ class DiagnosisMixin:
             self._check_line_endings(),
             self._check_proxy_config(),
             self._check_maintenance_page(),
-            self._check_media_privacy(),
+            self._check_stored_files(),
             self._check_send_files(),
             self._check_fetch_metadata(),
             self._check_https(),
@@ -123,7 +123,7 @@ class DiagnosisMixin:
             "docker-proxy": self._check_docker_proxy,
             # A successful fix:stored-files must not leave the stale SECURITY
             # FAIL behind, or `check --fix` exits 1 after fixing it.
-            "stored-files": self._check_media_privacy,
+            "stored-files": self._check_stored_files,
             "send-files": self._check_send_files,
             "app-permissions": lambda: self._check_app_permissions(deep=True),
             "stack-schema": self._check_stack_schema,

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .. import stack_lifecycle
-from .findings import _result, WARN
+from .findings import _result, FAIL, WARN
 
 
 class UnfinishedWorkMixin:
@@ -34,14 +34,14 @@ class UnfinishedWorkMixin:
                 WARN, "fix:recreate",
                 "The fix stopped, and Composer cannot read the Compose configuration to say which services it changed. "
                 f"Run '{stack_lifecycle.APPLY_COMMAND}' once 'check --fix' has finished.",
-            )]
+            ), *self._name_exposed(baseline.get("containers") or [])]
         rows = baseline.get("containers") or []
         live = {row["service"] for row in rows if row.get("state") in stack_lifecycle.LIVE_STATES}
         diff = stack_lifecycle.changes(baseline["definitions"], stack_lifecycle.definitions(after))
         forced = set(getattr(self, "_fix_force_recreate", None) or ()) & (live - set(stack_lifecycle.RESIDENT_SERVICES))
         stale = self._stale_proxies(baseline, after) & live
         with self._deployment_environment():
-            outdated = {name for name in stale if not self._runs_its_definition(name)}
+            outdated = {name for name in stale if self._takes_its_file(name)[0] is False}
         changed = stack_lifecycle.ordered((set(diff["changed"]) & live) | forced | outdated)
         reload = sorted(stale - set(changed))
         entries = []
@@ -61,20 +61,64 @@ class UnfinishedWorkMixin:
                 f"{'reads' if len(reload) == 1 else 'read'}. Run './start.sh restart {' '.join(reload)}' once "
                 "'check --fix' has finished.",
             ))
-        return entries
+        return entries + self._name_exposed(rows)
 
-    def _check_pending_recreate(self) -> Optional[Dict[str, Any]]:
-        """Services ``check --fix`` left on their old definition, until their container is replaced."""
+    def _name_exposed(self, rows: List[Dict[str, Any]], recreated=()) -> List[Dict[str, Any]]:
+        """The failure for proxies that still run without the stored-files repair. ``check`` goes on saying so."""
+        left = set(getattr(self, "_fix_exposed", None) or ()) - set(recreated) - set(getattr(self, "_fix_restarted", None) or ())
+        if not left:
+            return []
+        known = stack_lifecycle.read_pending(Path("."))
+        outdated = set(getattr(self, "_fix_outdated", None) or ())
+        self._record_left(rows, [name for name in left - set(known) if name in outdated])
+        self._record_left(rows, [name for name in left - set(known) if name not in outdated], restart=True)
+        try:
+            stack_lifecycle.mark_exposed(Path("."), left)
+        except OSError:
+            pass
+        return [_result(FAIL, "fix:stored-files", self._still_open(sorted(left)), fix=self._way_to_close(sorted(left)))]
+
+    @staticmethod
+    def _still_open(proxies: List[str]) -> str:
+        return (f"{stack_lifecycle.join(proxies)} still serve{'s' if len(proxies) == 1 else ''} the stored files as before the "
+                "repair: the file is right, and the running proxy has not read it.")
+
+    @staticmethod
+    def _way_to_close(proxies: List[str]) -> str:
+        """Its container takes the file only after a recreate, or only needs a restart: the record says which."""
         recorded = stack_lifecycle.read_pending(Path("."))
-        if not recorded:
-            return None
+        restart = [name for name in proxies if (recorded.get(name) or {}).get("started")]
+        recreate = [name for name in proxies if name not in restart]
+        steps = [f"'{stack_lifecycle.APPLY_COMMAND}'"] if recreate else []
+        steps += [f"'./start.sh restart {' '.join(restart)}'"] if restart else []
+        return f"Run {' and '.join(steps)}."
+
+    def _check_stored_files(self) -> Dict[str, Any]:
+        """``stored-files`` for the files, and for a proxy that runs without their repair."""
+        found = self._check_media_privacy()
+        recorded = stack_lifecycle.read_pending(Path("."))
+        if found["level"] == FAIL or not any(entry.get("exposed") for entry in recorded.values()):
+            return found
+        left = [name for name in self._still_pending(recorded) if recorded[name].get("exposed")]
+        if not left:
+            return found
+        return _result(FAIL, "stored-files", "SECURITY: " + self._still_open(left), fix=self._way_to_close(left))
+
+    def _still_pending(self, recorded: Dict[str, Dict[str, Any]]) -> List[str]:
         current: Dict[str, set] = {}
         started: Dict[str, str] = {}
         for row in self._container_states():
             if row.get("id"):
                 current.setdefault(row["service"], set()).add(row["id"])
                 started[row["id"]] = str(row.get("started_at") or "")
-        pending = stack_lifecycle.still_pending(recorded, current, started)
+        return stack_lifecycle.still_pending(recorded, current, started)
+
+    def _check_pending_recreate(self) -> Optional[Dict[str, Any]]:
+        """Services ``check --fix`` left on their old definition, until their container is replaced."""
+        recorded = stack_lifecycle.read_pending(Path("."))
+        if not recorded:
+            return None
+        pending = self._still_pending(recorded)
         if not pending:
             return None
         restart = [name for name in pending if recorded[name].get("started")]

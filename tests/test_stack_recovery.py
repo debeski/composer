@@ -314,7 +314,7 @@ class ProxyFileTests(_InTempProject):
         self.file.write_text("one")
         self.launcher = DockerComposeLauncher()
         self.started = "2026-12-26T10:00:00Z"
-        self.compose, self.failing, self.older = [], (), ()
+        self.compose, self.failing, self.older, self.unknown = [], (), (), ()
 
         def compose(argv, timeout=None, **_kwargs):
             self.compose.append(list(argv))
@@ -325,7 +325,7 @@ class ProxyFileTests(_InTempProject):
             "compose_config_json": Mock(side_effect=lambda: self.MODEL), "resolve_secrets": Mock(return_value=(True, "")),
             "run_docker_compose": Mock(side_effect=compose), "recreate_containers": self.recreate,
             "_wait_healthy": Mock(return_value=(True, "")), "_image_drift": Mock(return_value={}),
-            "_runs_its_definition": Mock(side_effect=lambda name: name not in self.older),
+            "_takes_its_file": Mock(side_effect=lambda name: (None, "busy") if name in self.unknown else (name not in self.older, "")),
             "_container_states": Mock(side_effect=lambda: [{**_row(name), "started_at": self.started} for name in ("web", "caddy")]),
         }.items():
             patcher = patch.object(self.launcher, name, new)
@@ -393,7 +393,7 @@ class ProxyFileTests(_InTempProject):
                     fixes = self._finish(no_recreate=not held)
                 self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
                 self.assertEqual([(f["name"], f["level"]) for f in fixes], [("fix:recreate", WARN), ("fix:stored-files", FAIL)])
-                self.assertIn("Run './start.sh'", fixes[1]["message"])
+                self.assertEqual(fixes[1]["fix"], "Run './start.sh'.")
                 self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
 
     def test_a_restarted_proxy_that_is_then_held_is_still_waited_for(self):
@@ -405,13 +405,38 @@ class ProxyFileTests(_InTempProject):
             fixes = self._finish(no_recreate=True)
         self.assertIn(FAIL, [f["level"] for f in fixes])
 
-    def test_what_a_container_was_created_from_is_asked_of_compose(self):
-        ask = DockerComposeLauncher()
-        for label, ids, expected in (("abc", "c1", True), ("old", "c1", False), ("abc\nold", "c1\nc2", False), ("", "c1", False), ("abc", "", False)):
-            answers = {"ps": (True, ids, ""), "config": (True, "caddy abc\n", "")}
-            with self.subTest(label=label, ids=ids), patch.object(ask, "run_command", return_value=(True, label, "")), \
-                    patch.object(ask, "run_docker_compose", side_effect=lambda argv, **_kwargs: answers[argv[0]]):
-                self.assertIs(ask._runs_its_definition("caddy"), expected)
+    def test_a_file_docker_could_not_try_is_neither_loaded_nor_called_wrong(self):
+        self.unknown = ("caddy",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+        self.assertEqual(fixes[0]["level"], FAIL)
+        self.assertIn("Docker could not try the new file in it first (busy). Run './start.sh restart caddy'", fixes[0]["message"])
+
+    def test_check_goes_on_saying_that_the_gap_is_open(self):
+        """The file was right, so the next `check` called stored files private while the proxy still handed them out."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        self.launcher._fix_exposed = {"caddy"}
+        self._finish(no_recreate=True)
+        fine = {"level": OK, "name": "stored-files", "message": "private"}
+        with patch.object(self.launcher, "_check_media_privacy", return_value=fine):
+            found = self.launcher._check_stored_files()
+            self.assertEqual(found["level"], FAIL)
+            self.assertIn("'./start.sh'", found["fix"])
+            with patch.object(self.launcher, "_container_states", return_value=[_row("caddy", cid="another")]):
+                self.assertEqual(self.launcher._check_stored_files(), fine)
+
+    def test_a_run_that_ends_early_names_the_open_gap_too(self):
+        self.file.write_text("two")
+        for ends in (lambda: self.launcher._finish_fix(_args(), None), lambda: self.launcher._report_unfinished(self.baseline)):
+            self.launcher._fix_exposed, self.launcher._fix_outdated = {"caddy"}, {"caddy"}
+            entries = ends()
+            self.assertIn(("fix:stored-files", FAIL), [(f["name"], f["level"]) for f in entries])
+        after_unreadable = patch.object(self.launcher, "compose_config_json", return_value=None)
+        with after_unreadable:
+            for ends in (lambda: self._finish(), lambda: self.launcher._report_unfinished(self.baseline)):
+                self.assertIn("fix:stored-files", [f["name"] for f in ends()])
 
     def test_a_stopped_run_never_advises_to_restart_an_older_container(self):
         self.older = ("caddy",)
