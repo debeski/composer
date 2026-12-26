@@ -16,20 +16,45 @@ _DESKTOP = "/host_mnt"
 
 
 def as_it_runs(container: Dict[str, Any]) -> Dict[str, Any]:
-    """A running container in the words of a Compose service: its image, mounts, variables, user and entrypoint."""
-    config = container["Config"]
+    """A running container in the words of a Compose service: its image, mounts, variables, user, entrypoint and limits.
+
+    A volume it may write is an empty folder here: the trial must not write to it.
+    """
+    config, host = container["Config"], container.get("HostConfig") or {}
+    mounts = [mount for mount in container.get("Mounts") or [] if isinstance(mount, dict)]
+    empty = [str(mount["Destination"]) for mount in mounts
+             if mount.get("Type") == "tmpfs" or (mount.get("Type") == "volume" and mount.get("RW"))]
     return {
+        "read_only": bool(host.get("ReadonlyRootfs")),
+        "tmpfs": [*(f"{path}:{options}" if options else path for path, options in (host.get("Tmpfs") or {}).items()),
+                  *(path for path in empty if path not in (host.get("Tmpfs") or {}))],
+        "cap_add": host.get("CapAdd") or [],
+        "cap_drop": host.get("CapDrop") or [],
+        "security_opt": host.get("SecurityOpt") or [],
         "image": container["Image"],
         "environment": dict(entry.split("=", 1) for entry in config.get("Env") or [] if "=" in entry),
         "user": config.get("User") or "",
         "entrypoint": config.get("Entrypoint") or None,
-        "extra_hosts": (container.get("HostConfig") or {}).get("ExtraHosts") or [],
+        "extra_hosts": host.get("ExtraHosts") or [],
+        # Docker has them already, whether this process can see them or not.
         "volumes": [
             {"type": "bind", "source": str(mount["Source"]).removeprefix(_DESKTOP), "target": mount["Destination"],
-             "read_only": not mount.get("RW")}
-            for mount in container.get("Mounts") or [] if mount.get("Type") == "bind"
+             "read_only": not mount.get("RW"), "known_to_docker": True}
+            for mount in mounts if mount.get("Type") == "bind"
+        ] + [
+            {"type": "volume", "source": mount["Name"], "target": mount["Destination"], "read_only": True, "known_to_docker": True}
+            for mount in mounts if mount.get("Type") == "volume" and mount.get("Name") and not mount.get("RW")
         ],
     }
+
+
+def _limits(seen: Dict[str, Any]) -> List[str]:
+    """What the container may not do, as options of ``docker run``: a log file on a read-only root stops a proxy, too."""
+    options = ["--read-only"] if seen["read_only"] else []
+    for key, option in (("tmpfs", "--tmpfs"), ("cap_add", "--cap-add"), ("cap_drop", "--cap-drop"), ("security_opt", "--security-opt")):
+        for value in seen[key]:
+            options += [option, str(value)]
+    return options
 
 
 def mounted_at(file: Path, volumes: List[Dict[str, Any]], spec: Optional[Dict[str, Any]]) -> str:
@@ -106,12 +131,13 @@ class ProxyReloadMixin:
             if seen is None:
                 return None, str(err or "").strip()[:300] or "its container could not be read"
             root = Path(".").resolve()
-            gone = [mount["source"] for mount in seen["volumes"]
+            binds = [mount for mount in seen["volumes"] if mount["type"] == "bind"]
+            gone = [mount["source"] for mount in binds
                     if Path(mount["source"]).is_relative_to(root) and not os.path.exists(mount["source"])]
             if gone:
                 return False, f"it mounts {gone[0]}, which is gone"
             targets = [(path, target) for path, kind in PROXY_ROUTE_FILES.items() if kind == service and path.is_file()
-                       for target in [mounted_at(root / path, seen["volumes"], (model.get("services") or {}).get(service))] if target]
+                       for target in [mounted_at(root / path, binds, (model.get("services") or {}).get(service))] if target]
             if not targets:
                 return False, "it does not mount the file"
 
@@ -122,7 +148,8 @@ class ProxyReloadMixin:
 
             as_running = {**model, "services": {**(model.get("services") or {}), service: seen}}
             for path, target in targets:
-                code, text, _hosts = judge_proxy_file(run, as_running, service, root / path, target, service, pull="never")
+                code, text, _hosts = judge_proxy_file(
+                    run, as_running, service, root / path, target, service, pull="never", limits=_limits(seen))
                 if code:
                     failure = _docker_failure(text) or ("" if text else "no answer")
                     return (None, failure) if failure else (False, _proxy_complaint(text))

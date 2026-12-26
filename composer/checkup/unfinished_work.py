@@ -7,8 +7,13 @@ from .. import stack_lifecycle
 from .findings import _result, FAIL, WARN
 
 
+def only_restarts(entry: Dict[str, Any]) -> bool:
+    """Whether a restart is all this recorded proxy needs."""
+    return bool(entry.get("started")) and not entry.get("outdated")
+
+
 class UnfinishedWorkMixin:
-    def _record_left(self, rows: List[Dict[str, Any]], services, restart: bool = False) -> None:
+    def _record_left(self, rows: List[Dict[str, Any]], services, restart: bool = False, outdated: bool = False) -> None:
         """Remember what a run left on its old state, for ``pending-recreate``."""
         left: Dict[str, str] = {}
         started: Dict[str, str] = {}
@@ -18,7 +23,7 @@ class UnfinishedWorkMixin:
                 started.setdefault(row["service"], str(row.get("started_at") or ""))
         if left:
             try:
-                stack_lifecycle.record_pending(Path("."), left, started=started if restart else None)
+                stack_lifecycle.record_pending(Path("."), left, started=started if restart or outdated else None, outdated=outdated)
             except OSError:
                 pass
 
@@ -46,7 +51,8 @@ class UnfinishedWorkMixin:
         reload = sorted(stale - set(changed))
         entries = []
         if changed:
-            self._record_left(rows, changed)
+            self._record_left(rows, [name for name in changed if name not in outdated])
+            self._record_left(rows, outdated, outdated=True)
             entries.append(_result(
                 WARN, "fix:recreate",
                 f"The fix stopped after it had changed {join(changed)}, which keep{'s' if len(changed) == 1 else ''} "
@@ -70,7 +76,7 @@ class UnfinishedWorkMixin:
             return []
         known = stack_lifecycle.read_pending(Path("."))
         outdated = set(getattr(self, "_fix_outdated", None) or ())
-        self._record_left(rows, [name for name in left - set(known) if name in outdated])
+        self._record_left(rows, [name for name in left - set(known) if name in outdated], outdated=True)
         self._record_left(rows, [name for name in left - set(known) if name not in outdated], restart=True)
         try:
             stack_lifecycle.mark_exposed(Path("."), left)
@@ -87,7 +93,7 @@ class UnfinishedWorkMixin:
     def _way_to_close(proxies: List[str]) -> str:
         """Its container takes the file only after a recreate, or only needs a restart: the record says which."""
         recorded = stack_lifecycle.read_pending(Path("."))
-        restart = [name for name in proxies if (recorded.get(name) or {}).get("started")]
+        restart = [name for name in proxies if only_restarts(recorded.get(name) or {})]
         recreate = [name for name in proxies if name not in restart]
         steps = [f"'{stack_lifecycle.APPLY_COMMAND}'"] if recreate else []
         steps += [f"'./start.sh restart {' '.join(restart)}'"] if restart else []
@@ -121,7 +127,7 @@ class UnfinishedWorkMixin:
         pending = self._still_pending(recorded)
         if not pending:
             return None
-        restart = [name for name in pending if recorded[name].get("started")]
+        restart = [name for name in pending if only_restarts(recorded[name])]
         if len(restart) == len(pending):
             return _result(
                 WARN, "pending-recreate",

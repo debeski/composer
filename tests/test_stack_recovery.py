@@ -396,6 +396,15 @@ class ProxyFileTests(_InTempProject):
                 self.assertEqual(fixes[1]["fix"], "Run './start.sh'.")
                 self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
 
+    def test_a_container_left_for_its_file_alone_is_done_after_a_restart_too(self):
+        """Its definition stands, so `./start.sh` may keep the container: the warning must not outlive the restart."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        self._finish(no_recreate=True)
+        self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
+        self.started = "2026-12-26T11:00:00Z"
+        self.assertIsNone(self.launcher._check_pending_recreate())
+
     def test_a_restarted_proxy_that_is_then_held_is_still_waited_for(self):
         after = _model(web={"image": "app:1"}, caddy={"image": "caddy:2", "environment": {"A": "1"}})
         self.file.write_text("two")

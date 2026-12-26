@@ -24,6 +24,7 @@ class TakesItsFileTests(unittest.TestCase):
         self.said = (True, "", "")
         self.runs = []
         self.mounts = [self.mount(self.file, "/etc/caddy/Caddyfile")]
+        self.host = {"ExtraHosts": ["api:10.0.0.9"]}
         self.launcher = DockerComposeLauncher()
 
     @staticmethod
@@ -31,7 +32,7 @@ class TakesItsFileTests(unittest.TestCase):
         return {"Type": "bind", "Source": str(source), "Destination": target, "RW": False, **over}
 
     def ask(self, ids="c1", model=None):
-        container = {"Image": "sha256:old", "Mounts": self.mounts, "HostConfig": {"ExtraHosts": ["api:10.0.0.9"]},
+        container = {"Image": "sha256:old", "Mounts": self.mounts, "HostConfig": self.host,
                      "Config": {"Env": ["SHOP=secret=1", "PATH=/bin"], "User": "", "Entrypoint": None}}
         model = model or {"name": "demo", "services": {"web": {}, "caddy": {"image": "caddy:new", "environment": {"NEW": "1"}}}}
 
@@ -57,6 +58,28 @@ class TakesItsFileTests(unittest.TestCase):
         self.assertEqual(env["SHOP"], "secret=1")
         self.assertFalse([part for part in argv if "secret" in part], "a value on the command line")
         self.assertNotIn("NEW", argv, "a variable nobody deployed yet")
+
+    def test_it_is_tried_under_the_limits_of_the_container(self):
+        """On a writable root the trial made the log file that the running container could not make."""
+        self.host.update({"ReadonlyRootfs": True, "Tmpfs": {"/tmp": "size=1m", "/run": ""}, "CapDrop": ["ALL"],
+                          "CapAdd": ["NET_BIND_SERVICE"], "SecurityOpt": ["no-new-privileges:true"]})
+        self.mounts += [{"Type": "volume", "Name": "demo_data", "Destination": "/data", "RW": True},
+                        {"Type": "volume", "Name": "demo_page", "Destination": "/page", "RW": False}]
+        self.ask()
+        [(argv, _env)] = self.runs
+        text = " ".join(argv)
+        for part in ("--read-only", "--tmpfs /tmp:size=1m", "--tmpfs /run", "--tmpfs /data", "--cap-drop ALL",
+                     "--cap-add NET_BIND_SERVICE", "--security-opt no-new-privileges:true",
+                     "--mount type=volume,source=demo_page,target=/page,readonly"):
+            self.assertIn(part, text)
+        self.assertNotIn("demo_data", text, "the trial writes to nothing of the stack's")
+        self.assertLess(argv.index("--read-only"), argv.index("sha256:old"))
+
+    def test_a_mount_only_docker_can_see_is_there_too(self):
+        """Certificates outside the project: Composer's own container does not see that folder."""
+        self.mounts.append(self.mount("/etc/letsencrypt-not-here", "/certs"))
+        self.ask()
+        self.assertIn("type=bind,source=/etc/letsencrypt-not-here,target=/certs,readonly", self.runs[0][0])
 
     def test_the_answers(self):
         for said, expected in (

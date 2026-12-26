@@ -156,7 +156,9 @@ class RecreationMixin:
                 pending += resident
             elif resident:
                 entries.append(self._recreate_and_wait(resident, [], "fix:recreate-resident")[1])
-            self._record_left(rows, pending)
+            unchanged = set(pending) & (outdated - changed)
+            self._record_left(rows, [name for name in pending if name not in unchanged])
+            self._record_left(rows, unchanged, outdated=True)
             entries += self._name_exposed(rows, app if healthy else ())
             self._retire_page(live - set(app if healthy else ()))
         return entries

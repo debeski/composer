@@ -74,6 +74,7 @@ def proxy_validation_command(
     kind: str,
     pull: str = "missing",
     hosts: Sequence[str] = (),
+    limits: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
     """``(argv, env keys)``: validate ``candidate`` in ``service``'s image, with no network.
 
@@ -85,7 +86,7 @@ def proxy_validation_command(
     command line), every name the stack knows, and each of ``hosts``, resolving to
     127.0.0.1 (nginx resolves its upstreams at ``nginx -t``), and the candidate over ``target``. Nothing is
     created but the throwaway container. ``pull`` is Docker's ``--pull`` policy;
-    a build-only proxy is never pulled.
+    a build-only proxy is never pulled. ``limits`` are more options of ``docker run``.
     """
     services = model.get("services") if isinstance(model.get("services"), dict) else {}
     spec = services.get(service) if isinstance(services.get(service), dict) else {}
@@ -98,14 +99,16 @@ def proxy_validation_command(
     for name in dict.fromkeys([*_known_hosts(services, service), *hosts]):
         argv += ["--add-host", f"{name}:127.0.0.1"]
     for volume in spec.get("volumes") or []:
-        if not isinstance(volume, dict) or volume.get("type") != "bind":
+        known = isinstance(volume, dict) and volume.get("known_to_docker")
+        if not isinstance(volume, dict) or (volume.get("type") != "bind" and not known):
             continue
         source, mounted = str(volume.get("source") or ""), str(volume.get("target") or "")
-        if not source or not mounted or mounted == target or not os.path.exists(source):
+        if not source or not mounted or mounted == target or not (known or os.path.exists(source)):
             continue
-        mount = f"type=bind,source={source},target={mounted}"
+        mount = f"type={volume['type']},source={source},target={mounted}"
         argv += ["--mount", mount + (",readonly" if volume.get("read_only") else "")]
     argv += ["-v", f"{candidate}:{target}:ro"]
+    argv += limits
     environment = spec.get("environment") if isinstance(spec.get("environment"), dict) else {}
     keys = sorted(str(key) for key, value in environment.items() if value is not None)
     for key in keys:
@@ -129,6 +132,7 @@ def proxy_validation_command(
 
 def judge_proxy_file(
     run, model: Mapping[str, Any], service: str, candidate: Path, target: str, kind: str, pull: str = "missing",
+    limits: Sequence[str] = (),
 ) -> tuple[int, str, list[str]]:
     """``(exit code, what the proxy said, hosts outside the stack)`` for one proxy file.
 
@@ -138,7 +142,7 @@ def judge_proxy_file(
     """
     outside: list[str] = []
     while True:
-        argv, keys = proxy_validation_command(model, service, candidate, target, kind, pull, outside)
+        argv, keys = proxy_validation_command(model, service, candidate, target, kind, pull, outside, limits)
         code, text = run(argv, keys)
         found = _UNRESOLVED.search(text) if code and kind == "nginx" else None
         if not found or found.group(1) in outside or len(outside) >= _VALIDATION_ROUNDS:

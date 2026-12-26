@@ -89,7 +89,7 @@ def read_pending(root) -> Dict[str, Dict[str, Any]]:
             if isinstance(entry, dict) and entry.get("container"):
                 found[str(name)] = {"container": str(entry["container"]), "since": str(entry.get("since") or ""),
                                     **({"started": str(entry["started"])} if entry.get("started") else {}),
-                                    **({"exposed": True} if entry.get("exposed") else {})}
+                                    **{flag: True for flag in ("exposed", "outdated") if entry.get(flag)}}
     return found
 
 
@@ -114,11 +114,12 @@ def reserve_pending(root) -> None:
 
 
 def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] = None,
-                   started: Optional[Mapping[str, str]] = None) -> Path:
+                   started: Optional[Mapping[str, str]] = None, outdated: bool = False) -> Path:
     """Record ``{service: container id}`` as still running a definition the files no longer hold.
 
     ``started`` holds the start time of a proxy whose definition stands and whose own
-    file changed: a restart loads that, and ``./start.sh`` alone does not.
+    file changed: a restart loads that, and ``./start.sh`` alone does not. ``outdated`` says that its
+    container would not start on the file, so the way there is ``./start.sh`` all the same.
 
     Entries for other services are kept; ``still_pending`` drops the ones whose
     container has since been replaced.
@@ -133,6 +134,7 @@ def record_pending(root, containers: Mapping[str, str], now: Optional[datetime] 
                 continue  # it already waits for a new container, which reads the file too
             exposed = known.get("container") == str(container) and known.get("exposed")
             services[str(name)] = {"container": str(container), "since": since, **({"started": moment} if moment else {}),
+                                   **({"outdated": True} if moment and outdated else {}),
                                    **({"exposed": True} if exposed else {})}
     return _write_pending(root, services)
 
