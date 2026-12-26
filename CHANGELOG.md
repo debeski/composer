@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.14.0b1
 
 - **The Code In Small Modules**: 29 large modules are packages of small ones now, and `checkup.py` (6,208 lines) and the 930-line repair function in it are gone. No file is over 400 lines. Commands, options, output, exit codes, files, the agent protocol and the import paths other code uses are the same. `docs/code-map.md` says which file to open; `tests/test_import_graph.py` keeps imports going one way.
 - **The Image Check Loads Every Module**: `scripts/smoke-test.sh` imports each one in the built image, read-only and without capabilities. Most load only when a command needs them, so the help texts would not notice a broken one.
