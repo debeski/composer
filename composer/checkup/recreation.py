@@ -73,11 +73,14 @@ class RecreationMixin:
             changed = {name for name in diff["changed"] if name in live}
             # A development stack builds what it adds first ('./start.sh -d -b').
             added = set(diff["added"]) if live and not getattr(self, "dev_mode", False) else set()
-            targets = stack_lifecycle.ordered(changed | added | forced)
-            # A proxy whose file changed and whose definition did not only has to read it.
-            reload = sorted((self._stale_proxies(baseline, after) & live) - set(targets))
-            done = (set(getattr(self, "_fix_restarted", None) or ()) & live) - set(targets)
-            if not targets and not done and not reload:
+            # A proxy whose file changed and whose definition did not only has to read it, unless its container is older than that.
+            stale = self._stale_proxies(baseline, after) & live
+            outdated = {name for name in stale - changed if not self._runs_its_definition(name)}
+            outdated |= set(getattr(self, "_fix_outdated", None) or ()) & live
+            targets = stack_lifecycle.ordered(changed | added | forced | outdated)
+            reload = sorted(stale - set(targets))
+            done = set(getattr(self, "_fix_restarted", None) or ()) & live
+            if not (targets or done or reload):
                 if (diff["changed"] or diff["added"]) and not live:
                     entries.append(_result(
                         OK, "fix:recreate",
@@ -118,7 +121,7 @@ class RecreationMixin:
                 pending += sorted(held)
                 targets = [name for name in targets if name not in held]
             if reload:
-                restarted, trouble = self._restart_proxies(reload)
+                restarted, _outdated, trouble = self._restart_proxies(reload)
                 done |= set(restarted)
                 if trouble:
                     entries.append(_result(FAIL, "fix:recreate", trouble))
@@ -136,6 +139,7 @@ class RecreationMixin:
                 pending += app + resident
                 app, resident = [], []
             healthy = True
+            done -= set(targets)
             if app or done:
                 healthy, entry = self._recreate_and_wait(app, sorted(done), "fix:recreate")
                 entries.append(entry)
@@ -151,6 +155,13 @@ class RecreationMixin:
                 pending += resident
             elif resident:
                 entries.append(self._recreate_and_wait(resident, [], "fix:recreate-resident")[1])
+            exposed = sorted(set(getattr(self, "_fix_exposed", None) or ()) & set(pending))
+            if exposed:
+                entries.append(_result(
+                    FAIL, "fix:stored-files",
+                    f"{join(exposed)} still serve{'s' if len(exposed) == 1 else ''} the stored files as before this repair: its "
+                    f"container is older than the Compose files, so it was not restarted on the new configuration. Run '{apply}'.",
+                ))
             self._record_left(rows, pending)
             self._retire_page(live - set(app if healthy else ()))
         return entries

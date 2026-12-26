@@ -41,30 +41,53 @@ class ProxyReloadMixin:
         loaded = {**(baseline.get("proxy_files") or {}), **(getattr(self, "_fix_loaded", None) or {})}
         return {name for name, digest in self._proxy_files(after).items() if loaded.get(name, digest) != digest}
 
-    def _restart_proxies(self, services=None) -> Tuple[List[str], str]:
-        """``(restarted, why not)``: let running proxies read their file, on the container and the image they have.
+    def _runs_its_definition(self, service: str) -> bool:
+        """Whether every container of ``service`` was created from the Compose definition as it is now.
 
-        Never a recreate: that would also deploy an image pulled meanwhile. ``services`` defaults to every running
-        proxy with a file of the project, for the stored-files repair, which waits neither for the end of the run
-        nor for ``--no-recreate``.
+        Compose's own fingerprint. An edit nobody deployed yet, a mount or a variable the file already uses, is
+        missing in the container, and with the new file it would not start again. Not knowing counts as no.
+        """
+        ok, out, _ = self.run_docker_compose(["ps", "-q", service], timeout=15)
+        containers = (out or "").split() if ok else []
+        ok, out, _ = self.run_docker_compose(["config", "--hash", service], timeout=15)
+        wanted = (out or "").split()[-1:] if ok else []
+        if not containers or not wanted:
+            return False
+        ok, out, _ = self.run_command(
+            ["docker", "inspect", "--format", '{{ index .Config.Labels "com.docker.compose.config-hash" }}', *containers],
+            timeout=15,
+        )
+        return bool(ok) and set((out or "").split()) == set(wanted) and len((out or "").split()) == len(containers)
+
+    def _restart_proxies(self, services=None) -> Tuple[List[str], List[str], str]:
+        """``(restarted, outdated, why not)``: let running proxies read their file, on the container and image they have.
+
+        Never a recreate: that would also deploy an image pulled meanwhile. A container that is ``outdated``, older than
+        its Compose definition, is left as it is: the end of the run recreates it. ``services`` defaults to every
+        running proxy with a file of the project, for the stored-files repair, which waits neither for the end of the
+        run nor for ``--no-recreate``.
         """
         with self._deployment_environment():
             if services is None:
                 live = {row["service"] for row in self._container_states() if row.get("state") in stack_lifecycle.LIVE_STATES}
                 services = sorted(set(self._proxy_files(self.compose_config_json())) & live)
+            outdated = [service for service in services if not self._runs_its_definition(service)]
             restarted: List[str] = []
+            trouble = ""
             for service in services:
+                if service in outdated:
+                    continue
                 ok, out, err = self.run_docker_compose(["restart", "--no-deps", service], timeout=120)
                 if not ok:
                     detail = (str(err or out or "").strip().splitlines() or ["no reason given"])[-1][:300]
-                    return restarted, (
-                        f"{service} still runs its old configuration: it could not be restarted ({detail}). Run "
-                        f"'./start.sh restart {service}'."
-                    )
+                    trouble = (f"{service} still runs its old configuration: it could not be restarted ({detail}). Run "
+                               f"'./start.sh restart {service}'.")
+                    break
                 restarted.append(service)
             self._note_loaded(restarted)
         self._note_restarted(restarted)
-        return restarted, ""
+        self._fix_outdated = set(getattr(self, "_fix_outdated", None) or ()) | set(outdated)
+        return restarted, outdated, trouble
 
     def _retire_page(self, on_old_definition) -> None:
         """Move the old maintenance page away, unless a running proxy of ``on_old_definition`` may still mount it."""

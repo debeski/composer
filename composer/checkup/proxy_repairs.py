@@ -130,9 +130,12 @@ class ProxyRepairsMixin:
                         f"Made stored files private: {', '.join(outcome['files'])}" if media_exposed
                         else f"Added the stored-file serving headers: {', '.join(outcome['files'])}"
                     )
-                    restarted, trouble = self._restart_proxies()
+                    restarted, outdated, trouble = self._restart_proxies()
+                    self._fix_exposed = set(outdated)
                     if restarted:
                         detail += f"; restarted {', '.join(restarted)}"
+                    if outdated:
+                        detail += f"; {', '.join(outdated)} reads it once it is recreated"
                     if trouble:
                         fixes.append(_result(FAIL, "fix:stored-files", f"{detail}. {trouble}"))
                         return

@@ -39,8 +39,11 @@ class UnfinishedWorkMixin:
         live = {row["service"] for row in rows if row.get("state") in stack_lifecycle.LIVE_STATES}
         diff = stack_lifecycle.changes(baseline["definitions"], stack_lifecycle.definitions(after))
         forced = set(getattr(self, "_fix_force_recreate", None) or ()) & (live - set(stack_lifecycle.RESIDENT_SERVICES))
-        changed = stack_lifecycle.ordered((set(diff["changed"]) & live) | forced)
-        reload = sorted((self._stale_proxies(baseline, after) & live) - set(changed))
+        stale = self._stale_proxies(baseline, after) & live
+        with self._deployment_environment():
+            outdated = {name for name in stale if not self._runs_its_definition(name)}
+        changed = stack_lifecycle.ordered((set(diff["changed"]) & live) | forced | outdated)
+        reload = sorted(stale - set(changed))
         entries = []
         if changed:
             self._record_left(rows, changed)

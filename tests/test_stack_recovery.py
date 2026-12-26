@@ -314,7 +314,7 @@ class ProxyFileTests(_InTempProject):
         self.file.write_text("one")
         self.launcher = DockerComposeLauncher()
         self.started = "2026-12-26T10:00:00Z"
-        self.compose, self.failing = [], ()
+        self.compose, self.failing, self.older = [], (), ()
 
         def compose(argv, timeout=None, **_kwargs):
             self.compose.append(list(argv))
@@ -325,6 +325,7 @@ class ProxyFileTests(_InTempProject):
             "compose_config_json": Mock(side_effect=lambda: self.MODEL), "resolve_secrets": Mock(return_value=(True, "")),
             "run_docker_compose": Mock(side_effect=compose), "recreate_containers": self.recreate,
             "_wait_healthy": Mock(return_value=(True, "")), "_image_drift": Mock(return_value={}),
+            "_runs_its_definition": Mock(side_effect=lambda name: name not in self.older),
             "_container_states": Mock(side_effect=lambda: [{**_row(name), "started_at": self.started} for name in ("web", "caddy")]),
         }.items():
             patcher = patch.object(self.launcher, name, new)
@@ -357,7 +358,7 @@ class ProxyFileTests(_InTempProject):
 
     def test_stored_files_do_not_wait_and_a_later_change_is_loaded_too(self):
         self.file.write_text("two")
-        self.assertEqual(self.launcher._restart_proxies(), (["caddy"], ""))
+        self.assertEqual(self.launcher._restart_proxies(), (["caddy"], [], ""))
         self._finish(no_recreate=True)
         self.assertEqual(self.compose, [["restart", "--no-deps", "caddy"]])
         self.file.write_text("three")
@@ -371,6 +372,59 @@ class ProxyFileTests(_InTempProject):
         self.assertEqual(fixes[0]["level"], FAIL)
         self.assertIn("cannot restart", fixes[0]["message"])
         self.assertIsNotNone(self.launcher._check_pending_recreate())
+
+    def test_a_container_older_than_its_definition_is_recreated_and_never_restarted(self):
+        """The new file may use a mount or a variable that only the next container has: a restart took the site down."""
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        fixes = self._finish()
+        self.assertEqual(self.compose, [])
+        self.recreate.assert_called_once_with(["caddy"])
+        self.assertEqual([f["level"] for f in fixes], [OK])
+
+    def test_such_a_container_is_left_running_where_it_may_not_be_recreated(self):
+        for held in (False, True):
+            with self.subTest(held=held):
+                self.older = ("caddy",)
+                self.file.write_text("two" + str(held))
+                self.assertEqual(self.launcher._restart_proxies(), ([], ["caddy"], ""))
+                self.launcher._fix_exposed = {"caddy"}
+                with patch.object(self.launcher, "_image_drift", return_value={"caddy": "another image"} if held else {}):
+                    fixes = self._finish(no_recreate=not held)
+                self.assertEqual((self.compose, self.recreate.call_count), ([], 0))
+                self.assertEqual([(f["name"], f["level"]) for f in fixes], [("fix:recreate", WARN), ("fix:stored-files", FAIL)])
+                self.assertIn("Run './start.sh'", fixes[1]["message"])
+                self.assertIn("'./start.sh' on the server", self.launcher._check_pending_recreate()["fix"])
+
+    def test_a_restarted_proxy_that_is_then_held_is_still_waited_for(self):
+        after = _model(web={"image": "app:1"}, caddy={"image": "caddy:2", "environment": {"A": "1"}})
+        self.file.write_text("two")
+        self.launcher._restart_proxies()
+        self.launcher._wait_healthy.return_value = (False, "caddy restarted twice: it is crash-looping.")
+        with patch.object(self.launcher, "compose_config_json", return_value=after):
+            fixes = self._finish(no_recreate=True)
+        self.assertIn(FAIL, [f["level"] for f in fixes])
+
+    def test_what_a_container_was_created_from_is_asked_of_compose(self):
+        ask = DockerComposeLauncher()
+        for label, ids, expected in (("abc", "c1", True), ("old", "c1", False), ("abc\nold", "c1\nc2", False), ("", "c1", False), ("abc", "", False)):
+            answers = {"ps": (True, ids, ""), "config": (True, "caddy abc\n", "")}
+            with self.subTest(label=label, ids=ids), patch.object(ask, "run_command", return_value=(True, label, "")), \
+                    patch.object(ask, "run_docker_compose", side_effect=lambda argv, **_kwargs: answers[argv[0]]):
+                self.assertIs(ask._runs_its_definition("caddy"), expected)
+
+    def test_a_stopped_run_never_advises_to_restart_an_older_container(self):
+        self.older = ("caddy",)
+        self.file.write_text("two")
+        [entry] = self.launcher._report_unfinished(self.baseline)
+        self.assertIn("Run './start.sh' once", entry["message"])
+        self.assertNotIn("restart caddy", entry["message"])
+
+    def test_an_older_composer_does_not_see_what_only_a_restart_clears(self):
+        self.file.write_text("two")
+        self._finish(no_recreate=True)
+        record = json.loads((self.root / ".xclude/composer-check/pending-recreate.json").read_text())
+        self.assertEqual((record["services"], sorted(record["restart"])), ({}, ["caddy"]))
 
     def test_the_old_page_goes_once_no_running_proxy_can_mount_it(self):
         page = self.root / ".proxy" / "maintenance.html"
@@ -558,6 +612,21 @@ class StoppedRunTests(_InTempProject):
         self.assertEqual([f["name"] for f in fixes], ["check-fix"])
         self.assertTrue(launcher._fix_stopped)
         first.assert_not_called()
+
+    def test_a_folder_that_cannot_be_written_does_not_stop_the_repairs_of_the_server(self):
+        """The resident pair mounts the project read-only, and a repair there may only remove an orphan."""
+        launcher = DockerComposeLauncher()
+        launcher._capture_lifecycle = True
+        reached = Mock(side_effect=OSError(errno.EIO, "far enough"))
+        with patch("composer.stack_lifecycle.reserve_pending", side_effect=OSError(errno.EROFS, "Read-only file system")), \
+                patch.object(launcher, "_lifecycle_baseline", return_value={}), \
+                patch.object(launcher, "_fix_plan", return_value={"fixes": [], "refused": False, "pending": True}), \
+                patch.object(launcher, "_fix_consequences", return_value=[]), \
+                patch.object(launcher, "_apply_owner_heal"), patch.object(launcher, "_apply_secret_writes"), \
+                patch.object(launcher, "_apply_orphans", reached), \
+                patch("composer.confirmation.confirm", return_value=True), patch("sys.stdout", new_callable=io.StringIO):
+            launcher._maybe_fix(_args(), [])
+        reached.assert_called_once()
 
 
 class DroppedServiceRunTests(_InTempProject):

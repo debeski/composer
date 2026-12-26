@@ -199,7 +199,9 @@ the repairs left them, and compares the two one service at a time, key order asi
   recreated once, on the files as the last repair left them. A proxy whose own file
   changed while its definition stands is restarted (`docker compose restart
   --no-deps`): it reads the file, on the container and image it has. The stored-files
-  repair restarts it at once, before the repairs after it. Then the health check runs
+  repair restarts it at once, before the repairs after it. A proxy whose container is
+  older than its Compose definition (an edit nobody deployed yet) could not start on the
+  new file, so it is recreated at the end instead. Then the health check runs
   for those services alone, with the per-container settle window
   ([health check](deploying.md#health-check)). A stopped service stays stopped and
   takes its new definition when it next starts; in development (`-d`) a service the
@@ -220,7 +222,8 @@ the repairs left them, and compares the two one service at a time, key order asi
   would remove them), and `pending-recreate` names what `./start.sh` will recreate, or
   the proxy that only needs `./start.sh restart caddy`. The one exception is the
   stored-files repair: it closes a security gap, so the proxy is restarted all the
-  same. `-y` still recreates.
+  same. Where its container is older than the Compose files it is left running, and a
+  `fix:stored-files` FAIL says that the gap is open until `./start.sh`. `-y` still recreates.
 
 Each step reports itself as a fix: `fix:remove-services`, `fix:recreate` and
 `fix:recreate-resident`. A recreate that fails or does not stay healthy is a FAIL

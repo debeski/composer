@@ -1,5 +1,6 @@
 """Confirms the plan of a `check --fix` run and applies its repairs, in their fixed order."""
 
+import errno
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -52,7 +53,12 @@ class ApplyFixesMixin:
         self._apply_owner_heal(plan, fixes)
         if getattr(self, "_capture_lifecycle", False):
             # Its place on the disk, before a repair writes: a run a full disk stops can still name what it left.
-            stack_lifecycle.reserve_pending(Path("."))
+            try:
+                stack_lifecycle.reserve_pending(Path("."))
+            except OSError as exc:
+                if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise
+                # A folder Composer cannot write: the repairs that touch no file still run, the others say so themselves.
         self._apply_secret_writes(plan, fixes)
         self._apply_orphans(plan, fixes)
         self._apply_agent_temp(plan, fixes)

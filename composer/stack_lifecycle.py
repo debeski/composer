@@ -83,15 +83,13 @@ def read_pending(root) -> Dict[str, Dict[str, str]]:
         data = json.loads(safe_files.read_bounded(path).decode("utf-8"))
     except (OSError, ValueError):
         return {}
-    services = data.get("services") if isinstance(data, dict) else None
-    if not isinstance(services, dict):
-        return {}
-    return {
-        str(name): {"container": str(entry.get("container") or ""), "since": str(entry.get("since") or ""),
-                    **({"started": str(entry["started"])} if entry.get("started") else {})}
-        for name, entry in services.items()
-        if isinstance(entry, dict) and entry.get("container")
-    }
+    found: Dict[str, Dict[str, str]] = {}
+    for part in ("restart", "services") if isinstance(data, dict) else ():
+        for name, entry in data[part].items() if isinstance(data.get(part), dict) else ():
+            if isinstance(entry, dict) and entry.get("container"):
+                found[str(name)] = {"container": str(entry["container"]), "since": str(entry.get("since") or ""),
+                                    **({"started": str(entry["started"])} if entry.get("started") else {})}
+    return found
 
 
 #: The record is written over in place, so on a full disk it needs the room it already has.
@@ -100,7 +98,10 @@ _RESERVED = 4096
 
 def _write_pending(root, services: Mapping[str, Any]) -> Path:
     path = Path(root) / PENDING_FILE
-    text = json.dumps({"schema_version": 1, "services": dict(services)}, sort_keys=True)
+    # Apart: Composer 1.13 would wait for a new container, which such a proxy never gets.
+    restart = {name: entry for name, entry in services.items() if entry.get("started")}
+    recreate = {name: entry for name, entry in services.items() if name not in restart}
+    text = json.dumps({"schema_version": 1, "services": recreate, **({"restart": restart} if restart else {})}, sort_keys=True)
     safe_files.make_stack_dirs(path.parent, root)
     safe_files.rewrite_stack_file(path, text.ljust(_RESERVED - 1) + "\n", root=root, newline="\n")
     return path

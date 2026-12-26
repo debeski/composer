@@ -221,9 +221,9 @@ class CheckTests(unittest.TestCase):
         outcome = {"files": [".proxy/Caddyfile"], "recreated": ["caddy"], "backup_root": "/x"}
         with patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
                 patch("composer.media_migration.migrate", return_value=outcome) as migrate:
-            with patch.object(launcher, "_restart_proxies", return_value=(["caddy"], "")) as restart:
+            with patch.object(launcher, "_restart_proxies", return_value=(["caddy"], [], "")) as restart:
                 fixes = self._fix(launcher)
-            with patch.object(launcher, "_restart_proxies", return_value=([], "caddy still runs its old configuration")):
+            with patch.object(launcher, "_restart_proxies", return_value=([], [], "caddy still runs its old configuration")):
                 refused = self._fix(launcher)
         self.assertIs(migrate.call_args.kwargs["recreate"], False)
         restart.assert_called_once_with()
