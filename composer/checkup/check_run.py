@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Tuple
 
 from .. import check_lock, guidance, stack_files, stack_owner
 from ..secrets_manager import PLAINTEXT_ENV_CANDIDATES
-from .findings import _ICONS, _result, _stopped, FAIL, OK, WARN
+from .findings import _ICONS, _result, _stopped, FAIL, failed_repairs, OK, panel_exit, WARN
 
 # In-container doctor invoked by `check --deep`. DjangoLux owns the deep,
 # app-level checks; composer only relays them. Overridable so the seam does not
@@ -225,6 +225,11 @@ class CheckRunMixin:
             if getattr(args, "fix", False):
                 guidance.print_summary(getattr(self, "_fix_summary", None))
 
+        if getattr(args, "fix", False) and getattr(args, "resident_apply", False):
+            for entry in failed_repairs(results, fixed)[:1]:
+                # The last marked line is what the executor hands to the card.
+                print(f"✖ {' '.join(str(entry['message']).split())}")
+            return panel_exit(results, fixed)
         return 1 if any(r["level"] == FAIL for r in results + fixed) else 0
 
     @staticmethod

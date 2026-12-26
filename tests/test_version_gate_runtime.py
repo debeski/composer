@@ -275,6 +275,17 @@ class StackGateTests(unittest.TestCase):
         _gate, (ok, _message) = self._run({"org.dlux.project.release-manifest": _manifest_label("1.15.5")}, 4, enabled=False)
         self.assertTrue(ok)
 
+    def test_what_the_image_states_beats_its_label_and_the_label_counts_when_it_cannot_be_asked(self):
+        # The Updates card offers an image by the floor of the DjangoLux it names; the gate has the last word.
+        labels = {"org.dlux.stack-schema": "6", "org.dlux.project.release-manifest": _manifest_label("1.21.0")}
+        for answer, needed in (((True, '{"version": "1.21.0", "stack_schema": ">=5"}', ""), 5),
+                               ((True, '{"version": "1.21.0", "stack_schema": ">=7"}', ""), 7),
+                               ((False, "", "timed out"), 6)):
+            gate = _StackGate(labels, label="1.21.0")
+            gate.run_command = lambda command, timeout=None, answer=answer: answer
+            with self.subTest(needed=needed):
+                self.assertEqual(gate.image_stack_schema("registry.example/demo:latest"), needed)
+
     def test_the_floor_table_matches_djangolux(self):
         from composer.version_gate import STACK_SCHEMA_FLOORS
 

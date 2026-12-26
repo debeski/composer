@@ -319,6 +319,57 @@ class FixPreviewAndApplyTests(unittest.TestCase):
         self.assertEqual(delegated.call_args[0][1], {"compose_digest": "d" * 64})
         self.assertEqual(self._ack()["error"], "")
 
+    def _apply(self, *, outcome=None, collected=([], []), check=None):
+        """The answer to an apply: by an executor that ends with ``outcome``, else in this process."""
+        from composer import ops as ops_module
+
+        self._request("check-fix-apply", compose_digest="e" * 64)
+        launcher = SimpleNamespace(
+            active_compose_files=["compose.yml"], composer_version="1.14.0",
+            compose_file=None, dev_mode=False,
+            resolve_active_compose_files=lambda: None,
+            collect_checkup=lambda args: collected,
+        )
+        with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
+             patch.object(ops_module.deployment_check, "compose_digest", return_value="e" * 64), \
+             patch("composer.executor_client.executor_configured", return_value=outcome is not None), \
+             patch("composer.executor_client.run_operation", return_value=outcome), \
+             patch("composer.executor_client.send_request", return_value=check):
+            self.responder.answer()
+        return self._ack(), self._result()
+
+    def test_repairs_that_worked_are_no_failure_while_a_finding_remains(self):
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        report = {"exit_code": 1, "findings": [left], "repairs": []}
+        ack, result = self._apply(outcome=(4, "1 problem(s), 0 warning(s)."), check={"state": "succeeded", "report": report})
+        self.assertEqual((ack["error"], result["error"]), ("", ""))
+        self.assertEqual((result["operation"], result["findings"], result["exit_code"]), ("check-fix-apply", [left], 1))
+
+    def test_an_executor_from_before_that_code_still_reports_a_failure(self):
+        ack, _ = self._apply(outcome=(1, "1 problem(s), 0 warning(s)."))
+        self.assertIn("1 problem(s)", ack["error"])
+
+    def test_a_check_that_cannot_follow_the_repairs_does_not_hide_them(self):
+        ack, _ = self._apply(outcome=(0, ""), check={"state": "failed", "detail": "no Docker"})
+        self.assertIn("The repairs were applied", ack["error"])
+        self.assertIn("no Docker", ack["error"])
+
+    def test_without_an_executor_a_failed_or_refused_repair_is_an_error(self):
+        failed = {"level": "fail", "name": "fix:recreate", "message": "web did not become healthy"}
+        ack, _ = self._apply(collected=([], [failed]))
+        self.assertIn("web did not become healthy", ack["error"])
+
+    def test_without_an_executor_a_refused_run_is_an_error(self):
+        refused = {"level": "fail", "name": "check-fix", "message": "Another Composer operation is running"}
+        ack, _ = self._apply(collected=([refused], []))
+        self.assertIn("Another Composer operation", ack["error"])
+
+    def test_without_an_executor_a_remaining_finding_is_no_error(self):
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        ack, result = self._apply(collected=([left], [{"level": "ok", "name": "fix:labels", "message": "done"}]))
+        self.assertEqual(ack["error"], "")
+        self.assertEqual([entry["name"] for entry in result["findings"]], ["image-floor"])
+
     def test_a_failing_executor_apply_is_reported_not_swallowed(self):
         from composer import ops as ops_module
 

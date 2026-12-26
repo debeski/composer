@@ -16,7 +16,7 @@ from .deployment_environment import DeploymentEnvironmentMixin
 from .diagnosis import DiagnosisMixin
 from .dlux_release import DluxReleaseMixin
 from .docker_authority import DockerAuthorityMixin
-from .findings import FAIL, OK, WARN
+from .findings import FAIL, failed_repairs, OK, WARN
 from .fix_plan import FixPlanMixin
 from .launch_wrappers import LaunchWrappersMixin
 from .layout_plan import LayoutPlanMixin
@@ -109,5 +109,5 @@ class CheckupMixin(
 
 
 __all__ = [
-    "_proxy_complaint", "CheckupMixin", "FAIL", "OK", "policy_readers", "WARN",
+    "_proxy_complaint", "CheckupMixin", "FAIL", "failed_repairs", "OK", "policy_readers", "WARN",
 ]

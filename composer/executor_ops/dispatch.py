@@ -71,5 +71,7 @@ def default_operation_handler(request: Dict) -> Dict:
         exit_code, detail = _run_agent_update(operation_id, payload)
     else:  # unreachable: validate_executor_request already rejected unknown ops
         return proto.build_result(operation_id, "rejected", exit_code=2, detail=f"Unsupported op: {op}")
-    state = "succeeded" if exit_code == 0 else "failed"
+    # An agent from before this code reads it as a failure, as it read 1.
+    done = (0, proto.FINDINGS_REMAIN) if op == "check_fix" else (0,)
+    state = "succeeded" if exit_code in done else "failed"
     return proto.build_result(operation_id, state, exit_code=exit_code, detail=detail)

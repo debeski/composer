@@ -10,6 +10,7 @@ import io
 import json
 import os
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -1058,6 +1059,39 @@ class CliAndExecutorTests(unittest.TestCase):
 
         argv = run.call_args.args[0]
         self.assertEqual(argv[-4:], ["check", "--fix", "-y", "--resident-apply"])
+
+    def _exit(self, results, fixed, *argv):
+        from composer.cli import parse_check_args
+
+        launcher = DockerComposeLauncher()
+        with patch.object(launcher, "collect_checkup", return_value=(results, fixed)), redirect_stdout(io.StringIO()) as out:
+            code = launcher.run_checkup(parse_check_args(["--fix", "-y", *argv]))
+        self.printed = out.getvalue()
+        return code
+
+    def test_a_panel_apply_tells_a_failed_repair_from_a_finding_it_leaves(self):
+        from composer import executor_ops
+
+        left = {"level": "fail", "name": "image-floor", "message": "too old"}
+        done = {"level": "ok", "name": "fix:labels", "message": "done"}
+        failed = {"level": "fail", "name": "fix:recreate", "message": "unhealthy"}
+        for name in ("check", "check-fix"):
+            stopped = {"level": "fail", "name": name, "message": "refused"}
+            self.assertEqual(self._exit([stopped], [], "--resident-apply"), 1)
+        self.assertEqual(self._exit([left], [done], "--resident-apply"), 4)
+        self.assertEqual(self._exit([left], [done, failed], "--resident-apply"), 1)
+        self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}), "unhealthy")
+        self.assertEqual(self._exit([], [done], "--resident-apply"), 0)
+        self.assertEqual(self._exit([left], [done]), 1, "the command's own exit code stays")
+
+    def test_the_executor_reports_that_run_as_done(self):
+        from composer import executor_ops
+
+        request = {"op": "check_fix", "operation_id": "op-1", "payload": {"compose_digest": "d" * 64}}
+        for code, state in ((0, "succeeded"), (4, "succeeded"), (1, "failed"), (2, "failed")):
+            with patch.object(executor_ops.dispatch, "_run_check_fix", return_value=(code, "")):
+                result = executor_ops.default_operation_handler(request)
+            self.assertEqual((result["state"], result["exit_code"]), (state, code))
 
 
 class PendingRecreateFindingTests(_InTempProject):
