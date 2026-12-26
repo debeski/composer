@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict
 
 from .. import dlux_key_env, safe_files
-from ..dlux_runtime import DluxRuntime, DluxRuntimeError, version_sort_key
+from ..dlux_runtime import DluxRuntime, DluxRuntimeError, folders_again, version_sort_key
 from ..failure_hints import one_line
 from ..versions import try_parse
 from .outcome import PackageUpdateResult
@@ -130,9 +130,10 @@ def _releases_problem(runtime: DluxRuntime) -> str:
     try:
         with runtime.releases_folder() as releases:
             runtime.bring_back(releases)
-            return ""
     except (DluxRuntimeError, OSError) as exc:
         return f"{exc}. Nothing was changed: move it away on the volume, then try again."
+    folders_again(runtime.root)
+    return ""
 
 
 def _secrets_key_state(runtime: DluxRuntime) -> Dict[str, object]:

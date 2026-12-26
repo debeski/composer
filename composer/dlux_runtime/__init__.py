@@ -20,7 +20,7 @@ by the contract's ``schema_version`` (``CONTRACT_SCHEMA_VERSION``).
 """
 
 from .activation import _atomic_write, ActivationMixin, UnusablePointer
-from .layout import CONTRACT_SCHEMA_VERSION, DluxRuntimeError, LayoutMixin, normalize_version, version_sort_key
+from .layout import CONTRACT_SCHEMA_VERSION, DluxRuntimeError, folders_again, LayoutMixin, normalize_version, version_sort_key
 from .operation_lock import OperationLockMixin, PACKAGE_LOCK_FILENAME, PackageOperationBusy
 from .releases import ReleasesMixin
 
@@ -35,6 +35,6 @@ class DluxRuntime(
 
 
 __all__ = [
-    "_atomic_write", "CONTRACT_SCHEMA_VERSION", "DluxRuntime", "DluxRuntimeError", "normalize_version",
-    "PACKAGE_LOCK_FILENAME", "PackageOperationBusy", "UnusablePointer", "version_sort_key",
+    "_atomic_write", "CONTRACT_SCHEMA_VERSION", "DluxRuntime", "DluxRuntimeError", "folders_again",
+    "normalize_version", "PACKAGE_LOCK_FILENAME", "PackageOperationBusy", "UnusablePointer", "version_sort_key",
 ]

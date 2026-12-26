@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterator
 
 from ..versions import try_parse
-from ..volume_files import clear, open_folder, reached, volume_root
+from ..volume_files import clear, folder_again, open_folder, reached, volume_root
 
 CONTRACT_SCHEMA_VERSION = 1
 
@@ -54,6 +54,13 @@ def normalize_version(value) -> str:
     if not raw or try_parse(raw) is None or not _VERSION_DIR_RE.fullmatch(raw):
         raise DluxRuntimeError(f"Invalid DjangoLux version: {raw!r}")
     return raw
+
+
+def folders_again(root) -> None:
+    """Make the folders beside ``state/`` and ``releases/`` folders again: DjangoLux offers no update while a file or a
+    link to nowhere has one of their names, and Composer itself comes to them only later."""
+    for name in ("staging", "downloads", "failed"):
+        folder_again(Path(root) / name)
 
 
 class LayoutMixin:

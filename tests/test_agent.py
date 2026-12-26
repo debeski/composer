@@ -941,3 +941,41 @@ class AgentOnlyPackageUpdateTests(unittest.TestCase):
                 args.trigger_file, args.bridge_dir, args.status_file = str(state / "image-update-request.json"), None, None
                 self.assertTrue(ComposerAgent(args).bridge_requests.is_dir())
                 self.assertFalse(state.is_symlink())
+
+    def _on_a_volume(self, base):
+        """An agent's arguments on a volume of its own, and the volume."""
+        volume = base / "volume"
+        (volume / "state").mkdir(parents=True, exist_ok=True)
+        args = agent_args(base)
+        args.trigger_file, args.bridge_dir, args.status_file = str(volume / "state" / "image-update-request.json"), None, None
+        return args, volume
+
+    @patch("composer.agent.ComposerAgent._build_client", return_value=None)
+    def test_the_agent_makes_the_folders_an_update_needs_again(self, _client):
+        for plant in (lambda path: path.symlink_to("nowhere"), lambda path: path.symlink_to("n" * 300), lambda path: path.touch()):
+            with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout"):
+                args, volume = self._on_a_volume(Path(temp_dir))
+                ComposerAgent(args)
+                self.assertEqual(os.listdir(volume), ["state"], "none is made where there was none")
+                (volume / "failed" / "1.0.0").mkdir(parents=True)
+                for name in ("staging", "downloads"):
+                    plant(volume / name)
+                ComposerAgent(args)
+                for name in ("staging", "downloads"):
+                    self.assertTrue((volume / name).is_dir() and not (volume / name).is_symlink(), name)
+                    self.assertTrue(os.path.lexists(volume / f"{name}.refused"), "what stood there is kept")
+                self.assertTrue((volume / "failed" / "1.0.0").is_dir(), "a folder stays as it is")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write everywhere")
+    @patch("composer.agent.ComposerAgent._build_client", return_value=None)
+    def test_a_folder_that_cannot_be_put_right_does_not_stop_the_agent(self, _client):
+        with tempfile.TemporaryDirectory() as temp_dir, patch("sys.stdout", new_callable=io.StringIO) as said:
+            args, volume = self._on_a_volume(Path(temp_dir))
+            (volume / "staging").symlink_to("nowhere")
+            (volume / "state" / "agent").mkdir()
+            volume.chmod(0o555)
+            try:
+                self.assertTrue(ComposerAgent(args).bridge_requests.is_dir())
+            finally:
+                volume.chmod(0o755)
+            self.assertIn("staging: it is not a folder, and it could not be renamed", said.getvalue())

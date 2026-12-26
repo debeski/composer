@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterator, Optional, Sequence
 
 from .refusals import log_refusal, PathLike, set_aside_in
-from .roots import _on_a_volume
+from .roots import _on_a_volume, is_on_a_volume
 
 #: Folders whose content the site needs: one that cannot be used is an error, never put aside for its access rights.
 _KEPT = frozenset({"state", "releases", "failed"})
@@ -171,6 +171,24 @@ def volume_folder(path: PathLike) -> Path:
         refuse(folder, "it is not a folder")
     os.close(reach(folder))
     return folder
+
+
+def folder_again(path: PathLike) -> None:
+    """Set aside what stands at the name of the volume's folder ``path`` and leads to none, and make the folder.
+
+    A folder, a link to one and a missing one stay as they are. Nobody needs it this
+    moment, so what cannot be put right is logged and stops nothing.
+    """
+    folder = Path(path)
+    if not is_on_a_volume(folder) or not os.path.lexists(folder) or os.path.isdir(folder):
+        return
+    try:
+        volume_folder(folder)
+    except OSError as exc:
+        reason = f"Composer cannot make one there ({exc.strerror or exc})"
+        if os.path.lexists(folder):
+            reason = "it could not be renamed; when Composer may not write there, './start.sh check --fix' on the server gives it access"
+        log_refusal(folder, f"it is not a folder, and {reason}", False)
 
 
 def share(path: PathLike) -> None:

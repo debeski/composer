@@ -10,6 +10,7 @@ from ..agent_protocol import ProtocolError, redact_text, validate_command
 from ..agent_store import AgentStore
 from ..app_permissions import share_runtime_dirs, SHARED_UMASK
 from ..control_client import ControlPlaneError
+from ..dlux_runtime import folders_again
 from ..version import read_composer_version
 from ..volume_files import volume_folder, volume_of, volume_root
 from ..watcher import WatchRuntime
@@ -65,6 +66,8 @@ class AgentLoopMixin:
         volume_root(self.bridge_dir)
         for folder in (trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results):
             volume_folder(folder)
+        if trigger.parent.name == "state":
+            folders_again(trigger.parent.parent)
         share_runtime_dirs(
             trigger.parent.parent, trigger.parent, self.bridge_dir, self.bridge_requests, self.bridge_results
         )

@@ -12,14 +12,14 @@ is used as it is written.
 
 from .files import clear, make_folders, new_file, open_file, replace_file, write_file
 from .folders import (
-    open_folder, opened_folder, own_folder, reach, reached, refuse, set_aside, share, volume_folder,
+    folder_again, open_folder, opened_folder, own_folder, reach, reached, refuse, set_aside, share, volume_folder,
 )
 from .moving import MAX_DEPTH, move_folder
 from .refusals import log_refusal, LOG_REPEAT_SECONDS, PathLike, REFUSED_SUFFIX, set_aside_in
 from .roots import DEFAULT_ROOT, for_children, is_on_a_volume, STATE_VARIABLE, volume_of, volume_root
 
 __all__ = [
-    "clear", "DEFAULT_ROOT", "for_children", "is_on_a_volume", "log_refusal", "LOG_REPEAT_SECONDS",
+    "clear", "DEFAULT_ROOT", "folder_again", "for_children", "is_on_a_volume", "log_refusal", "LOG_REPEAT_SECONDS",
     "make_folders", "MAX_DEPTH", "move_folder", "new_file", "open_file", "open_folder", "opened_folder",
     "own_folder", "PathLike", "reach", "reached", "refuse", "REFUSED_SUFFIX", "replace_file", "set_aside",
     "set_aside_in", "share", "STATE_VARIABLE", "volume_folder", "volume_of", "volume_root", "write_file",
