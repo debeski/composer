@@ -3,6 +3,7 @@
 import json
 from typing import Any, Dict, Optional
 
+from ..container_names import container_flags
 from .dlux_release import CELERY_DROPPED_FLOOR
 from .findings import _result, WARN
 
@@ -61,7 +62,8 @@ print(json.dumps(out))
             # The bare image, not `compose run`: no init containers, mounts,
             # environment or network, so the probe cannot change anything.
             ok, out, _err = self.run_command(
-                ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "python", image,
+                ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("celery-check"),
+                 "--entrypoint", "python", image,
                  "-c", self.CELERY_PROBE, *([app] if app else [])],
                 timeout=90,
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 
+from ..container_names import container_flags
 from .stack_access import _launcher_for
 
 # How DjangoLux's supervisor names the baked release: `DLUX_BAKED_VERSION`, else
@@ -89,7 +90,7 @@ def read_baked_dlux(image: str) -> str:
 
     baked = _baked_from_output(docker(
         ["run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL",
-         "--security-opt", "no-new-privileges:true", "--entrypoint", "python", image,
+         "--security-opt", "no-new-privileges:true", *container_flags("image-check"), "--entrypoint", "python", image,
          "-c", BAKED_VERSION_SCRIPT],
         60,
     ))

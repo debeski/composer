@@ -3,6 +3,7 @@
 from typing import List, Optional, Tuple
 
 from .. import orphan_containers
+from ..container_names import container_flags
 from ..service_selection import scoped_service_list
 
 #: Start of a Compose temporary name: ``<12 hex>_<project>-<service>-<n>`` (a recreate in progress).
@@ -105,8 +106,8 @@ class BeforeUpMixin:
             if OCR_COMMAND not in text or not image:
                 continue
             ok, out, _ = self.run_command(
-                ["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "python",
-                 image, "-I", "-c", OCR_PROBE, *OCR_MODULES],
+                ["docker", "run", "--rm", "--pull", "never", "--network", "none", *container_flags("ocr-check"),
+                 "--entrypoint", "python", image, "-I", "-c", OCR_PROBE, *OCR_MODULES],
                 timeout=60,
             )
             if ok and "ocr-engine: missing" in (out or ""):

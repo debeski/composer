@@ -4,6 +4,7 @@ import json
 from typing import Dict, Mapping, Optional
 
 from .. import dlux_key_env
+from ..container_names import container_flags
 from .deploy_record import DATABASE_KEY, record_database
 from .release_versions import DIMENSIONS
 
@@ -142,7 +143,7 @@ class RuntimeVolumeMixin:
         return self.run_command(
             [
                 "docker", "run", "--rm", "--pull", "never", "--network", "none",
-                "-v", mount, "--entrypoint", "python",
+                "-v", mount, *container_flags("runtime-volume"), "--entrypoint", "python",
                 self_image(self.run_command), "-c", script, RUNTIME_ROOT, *args,
             ],
             timeout=60,

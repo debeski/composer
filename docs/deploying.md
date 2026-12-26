@@ -24,7 +24,7 @@ Both carry a marker (line 2 of `start.sh`, after the shebang; line 1 of
 `start.ps1`):
 
 ```bash
-# composer-wrapper: 9
+# composer-wrapper: 10
 ```
 
 It is a plain integer, bumped only when the wrapper bytes change, deliberately
@@ -550,6 +550,17 @@ not pass unchecked uses the flag.
   `deployer_version`. Every other service (`db`, `redis`, the proxy,
   `smtp-relay`, `composer-executor`) gets nothing from it, so a Composer upgrade
   leaves their configuration unchanged and Compose does not recreate them for it.
+- **Container names**: each container Composer starts for itself is named after the project,
+  "composer", what it does and six random characters: `decrees-composer-check-4f2a1c` for
+  `./start.sh check`, `decrees-composer-proxy-check-91be07` for the short helper that tries a
+  proxy file. The project is found as Compose finds it: `COMPOSE_PROJECT_NAME` in the secrets
+  file, the Compose file's `name:`, or the folder's name with only its Latin letters, digits,
+  `_` and `-`; without any the name starts at `composer`. The command is one of Composer's own
+  words, never something else from the command line. Two commands can run at once, so do
+  not rely on a whole name: `docker ps --filter name=decrees-composer-` lists them, with the
+  resident pair (`decrees-composer-agent-1`, `decrees-composer-executor-1`, named by Compose).
+  They do not count as the stack's: Compose's labels, which an image it built hands on, are blank
+  on them, so `down`, `orphan-containers` and Compose itself pass them over.
 - **Runtime override**: the generated Compose override is a private system-temp
   file, not a project-root file, so Composer supports host-owned and read-only
   project mounts without extra Linux capabilities. It names only services the
