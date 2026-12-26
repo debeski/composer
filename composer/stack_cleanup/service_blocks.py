@@ -44,7 +44,13 @@ def _services_section(contents: str) -> tuple[list[str], int, int, int]:
 
 def defines_service(texts: Iterable[str], name: str) -> bool:
     """Whether a Compose file has a block for ``name``; Compose does not show one behind an inactive profile."""
-    return any(remove_obsolete_service_blocks(text, {name})[1] for text in texts)
+    def in_file(text: str) -> bool:
+        try:
+            return bool(remove_obsolete_service_blocks(text, {name})[1])
+        except StackCleanupError:  # no services in it: only volumes, or an include
+            return False
+
+    return any(in_file(text) for text in texts)
 
 
 def remove_obsolete_service_blocks(contents: str, services=None) -> tuple[str, set[str]]:

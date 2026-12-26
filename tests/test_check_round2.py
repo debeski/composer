@@ -106,13 +106,18 @@ class ShadowedSecretsTests(_Project):
         self.assertNotIn("UTC", json.dumps(result))
 
 
+PGADMIN_ROUTE = (
+    ":80 {\n\troute {\n\t\thandle_path /pgadmin4/* {\n\t\t\treverse_proxy pgadmin:80 {\n"
+    "\t\t\t\theader_up X-Script-Name /pgadmin4\n\t\t\t}\n\t\t}\n\t\treverse_proxy web:8000\n\t}\n}\n"
+)
+
+
 class ProfiledPgadminTests(_Project):
     """A pgAdmin behind an inactive profile: `check --fix` kept the service and took its route away."""
 
     def _routes(self, services):
         self.write("compose.yml", "services:\n  web:\n    image: a\n  pgadmin:\n    image: b\n    profiles: [tools]\n")
-        self.write(".proxy/Caddyfile", ":80 {\n\troute {\n\t\thandle_path /pgadmin4/* {\n\t\t\treverse_proxy pgadmin:80 {\n"
-                   "\t\t\t\theader_up X-Script-Name /pgadmin4\n\t\t\t}\n\t\t}\n\t\treverse_proxy web:8000\n\t}\n}\n")
+        self.write(".proxy/Caddyfile", PGADMIN_ROUTE)
         self.launcher.services = services
         with _in(self.root), patch.object(self.launcher, "_maintenance_compose_files", return_value=["compose.yml"]):
             return self.launcher._legacy_proxy_routes()["recognized"], self.launcher._check_proxy_routes()
@@ -121,6 +126,17 @@ class ProfiledPgadminTests(_Project):
         planned, finding = self._routes(["web"])
         self.assertEqual((planned, finding["level"]), ([], OK))
         self.assertIn("behind a profile", finding["message"])
+
+    def test_a_compose_file_without_services_holds_none(self):
+        # 1.14's review: `check` and `check --fix` ended in a traceback for a file with only `volumes:`.
+        self.write("compose.dev.yml", "volumes:\n  static:\n")
+        files = ["compose.yml", "compose.dev.yml"]
+        self.write("compose.yml", "services:\n  web:\n    image: a\n")
+        self.write(".proxy/Caddyfile", PGADMIN_ROUTE)
+        self.launcher.services = ["web"]
+        with _in(self.root), patch.object(self.launcher, "_maintenance_compose_files", return_value=files):
+            self.assertEqual(self.launcher._check_proxy_routes()["level"], WARN)
+            self.assertEqual(self.launcher._legacy_proxy_routes()["recognized"], [".proxy/Caddyfile"])
 
     def test_an_active_one_goes_with_its_routes(self):
         planned, finding = self._routes(["web", "pgadmin"])
