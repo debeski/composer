@@ -41,21 +41,22 @@ def repair_trouble(results: List[Dict[str, Any]], fixed: List[Dict[str, Any]]) -
 
     A repair failed, the run was refused or cut short, or nothing was repaired: every repair was held back (by a
     file with mixed line endings, a repository that owns the files), or Compose could not say what there is to repair.
+    A repair that ran is named ``fix:…`` and is OK; what holds one back is a WARN.
     """
     failed = [entry for entry in fixed if entry.get("level") == FAIL] + [
         entry for entry in results if entry.get("level") == FAIL and entry.get("name") in ("check", "check-fix")
     ]
     if failed:
         return [str(entry.get("message") or "") for entry in failed]
-    # A warning of the owner repair names the files it left alone beside those it gave back.
-    repaired = any(
-        str(entry.get("name") or "").startswith("fix:") and entry.get("name") not in ("fix:recreate", "fix:leftover-files")
-        and (entry.get("level") != WARN or entry.get("name") == "fix:stack-file-owner") for entry in fixed
-    )
-    left = [entry for entry in fixed if entry.get("level") == WARN] or [e for e in results if e.get("level") == FAIL]
-    if repaired or not left:
+    # What a killed run left, and the recreate that follows a repair, are neither a repair nor what held one back.
+    own = [entry for entry in fixed if entry.get("name") not in ("check-fix", "fix:leftover-files", "fix:recreate")]
+    if any(entry.get("name") == "fix:stack-file-owner" or entry.get("level") == OK and str(entry.get("name")).startswith("fix:")
+           for entry in own):
         return []
-    return [f"Nothing was repaired. {left[0].get('message') or ''}"]
+    held = [entry for entry in own if entry.get("level") == WARN]
+    left = held or [entry for entry in results if entry.get("level") == FAIL]
+    why = str(left[0].get("message") or "") if left else "Nothing is left here that 'check --fix' repairs. Run the check again."
+    return [f"Nothing was repaired. {why}"]
 
 
 def panel_exit(results: List[Dict[str, Any]], fixed: List[Dict[str, Any]]) -> int:

@@ -1085,7 +1085,6 @@ class CliAndExecutorTests(unittest.TestCase):
         self.assertEqual(self._exit([left], [done, failed], "--resident-apply"), 1)
         self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}), "unhealthy")
         self.assertEqual(self._exit([], [done], "--resident-apply"), 0)
-        self.assertEqual(self._exit([], [], "--resident-apply"), 0)
         self.assertEqual(self._exit([left], [done]), 1, "the command's own exit code stays")
 
     def test_a_panel_apply_that_repaired_nothing_did_not_work(self):
@@ -1094,7 +1093,13 @@ class CliAndExecutorTests(unittest.TestCase):
         unread = {"level": "fail", "name": "compose-config", "message": "DB_PASSWORD is missing"}
         held = {"level": "warn", "name": "line-endings", "message": "No stack file was changed: compose.yml mixes line endings"}
         recreated = {"level": "ok", "name": "fix:recreate", "message": "Nothing of this stack is running"}
-        for results, fixed, why in (([unread], [], "DB_PASSWORD is missing"), ([unread], [held], held["message"]),
+        killed = {"level": "warn", "name": "check-fix", "message": "The previous operation was stopped"}
+        alone = {"level": "warn", "name": "stack-file-owner", "message": "Gave 0 stack files back. Left alone: x."}
+        cleared = {"level": "ok", "name": "fix:leftover-files", "message": "Removed a file"}
+        for results, fixed, why in (([unread], [cleared], "DB_PASSWORD is missing"), ([unread], [held], held["message"]),
+                                    ([], [killed, held], held["message"]), ([unread], [killed], "DB_PASSWORD is missing"),
+                                    ([], [alone, held], alone["message"]),
+                                    ([], [], "Nothing is left here that 'check --fix' repairs. Run the check again."),
                                     ([], [held], held["message"]), ([], [held, recreated], held["message"])):
             with self.subTest(fixed=fixed):
                 self.assertEqual(self._exit(results, fixed, "--resident-apply"), 1)

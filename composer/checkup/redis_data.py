@@ -105,7 +105,7 @@ class RedisDataMixin:
             image = str(redis.get("image") or "")
             if not volume or not image:
                 return _result(
-                    WARN, name,
+                    OK, name,
                     "redis keeps no named volume at its data directory, so there are no append-only files to move "
                     "aside; it is recreated on snapshots.",
                 )

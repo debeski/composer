@@ -234,10 +234,17 @@ class CheckTests(unittest.TestCase):
         self.assertEqual([entry["level"] for entry in refused if entry["name"] == "fix:stored-files"], [FAIL])
         # The end of the run may recreate the proxy after all: the finding, read again, decides.
         entry = next(entry for entry in refused if entry["name"] == "fix:stored-files")
-        for level, now in ((FAIL, FAIL), (WARN, FAIL), (OK, OK)):
+        for level, now in ((FAIL, FAIL), (OK, OK)):
             launcher._settle_stored_files([{"name": "stored-files", "level": level}])
             self.assertEqual(entry["level"], now)
         self.assertNotIn("old configuration", entry["message"])
+        # A route of the project's own keeps the finding a warning.
+        with patch.object(launcher, "_restart_proxies", return_value=([], ["caddy"], "caddy still runs its old configuration")), \
+                patch.object(launcher, "_running_dlux_version", return_value=(1, 15, 2)), \
+                patch("composer.media_migration.migrate", return_value=outcome):
+            entry = next(entry for entry in self._fix(launcher) if entry["name"] == "fix:stored-files")
+        launcher._settle_stored_files([{"name": "stored-files", "level": WARN}])
+        self.assertEqual(entry["level"], OK)
 
     def _fix(self, launcher):
         args = SimpleNamespace(fix=True, yes=True, file="", dry_run=False, json=False)

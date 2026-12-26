@@ -148,7 +148,7 @@ class ProxyRepairsMixin:
     def _settle_stored_files(self, results: List[Dict[str, Any]]) -> None:
         """A proxy that would not restart, and that the end of the same run recreated, has read its file after all."""
         entry, message = getattr(self, "_fix_unread", None) or (None, "")
-        if entry and any(result.get("name") == "stored-files" and result.get("level") == OK for result in results):
+        if entry and any(result.get("name") == "stored-files" and result.get("level") != FAIL for result in results):
             entry.update(level=OK, message=message)
 
     def _explain_front_proxy(self, plan: Dict[str, Any], consequences: List[str]) -> None:

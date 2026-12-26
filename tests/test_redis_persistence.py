@@ -430,6 +430,14 @@ class RecoveryFixTests(_Launcher):
         self.assertIn("redis", launcher._fix_force_recreate)
         self.assertTrue(any(f["name"] == "fix:redis-persistence" and f["level"] == OK for f in fixes), fixes)
 
+    def test_redis_on_a_bind_mount_is_recreated_and_that_is_a_repair(self):
+        launcher = DockerComposeLauncher()
+        with patch.object(launcher, "compose_config_json", return_value={"services": {"redis": {"image": "redis:7"}}}), \
+                patch.object(launcher, "run_docker_compose", return_value=(True, "", "")):
+            entry = launcher._recover_redis_aof()
+        self.assertEqual(entry["level"], OK)
+        self.assertEqual(launcher._fix_force_recreate, {"redis"})
+
 
 class PreviewTests(unittest.TestCase):
     def test_the_preview_shows_the_rewrite_and_the_recovery(self):

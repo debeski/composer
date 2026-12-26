@@ -230,8 +230,8 @@ class StackFileStateMixin:
                    + (f": {', '.join(healed[:6])}{' and more' if len(healed) > 6 else ''}" if healed else "") + ".")
         if skipped:
             return _result(
-                WARN, "fix:stack-file-owner",
+                WARN, "fix:stack-file-owner" if healed else "stack-file-owner",
                 message + f" Left alone: {', '.join(skipped)}.",
-                manual=f"sudo chown -h {to} on the files fix:stack-file-owner left alone",
+                manual=f"sudo chown -h {to} on the files stack-file-owner left alone",
             )
         return _result(OK, "fix:stack-file-owner", message)

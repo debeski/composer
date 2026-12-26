@@ -287,7 +287,7 @@ class FixPreviewAndApplyTests(unittest.TestCase):
             active_compose_files=["compose.yml"], composer_version="1.6.0",
             compose_file=None, dev_mode=False,
             resolve_active_compose_files=lambda: None,
-            collect_checkup=lambda args: (applied.append(args.fix) or ([], [{"name": "fix:resident-block", "message": "done"}])),
+            collect_checkup=lambda args: (applied.append(args.fix) or ([], [{"level": "ok", "name": "fix:resident-block", "message": "done"}])),
         )
         with patch("composer.launcher.DockerComposeLauncher", return_value=launcher), \
              patch("composer.executor_client.executor_configured", return_value=False), \
