@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.13.2
+
+- **Stable 1.13.2**: Promote the published and accepted 1.13.2b1, 1.13.2b2 and 1.13.2b3: a DjangoLux update that cannot finish stops before anything changes, a request that cannot be run is answered, the repairs of Redis and the proxy keep every setting, and Composer uses the runtime volume only by the folders it opened there (security). No change in code since 1.13.2b3. **After the update, look at the `command:` of `redis` in your `compose.yml`**: where it was a plain text over several lines, an earlier `check --fix` may have dropped options from it, a password (`--requirepass`) among them, and the update does not put them back. The files from before a repair are in `.xclude/composer-check/<time>/redis-persistence/`.
+
 ## v1.13.2b3
 
 - **One Way To Open The Runtime Volume**: documents, requests and their answers, the relay's folders, the maintenance page, the access grant and the wheels go through `composer/volume_files.py` like the releases since 1.13.2b2: every folder on the way is opened from the one before it.
