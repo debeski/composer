@@ -37,18 +37,19 @@ class ComposerSwitchMixin:
                 fix=PREDATES_PIN_RECOVERY,
             )]
         mismatch = self._lock_mismatch(lock)
-        if mismatch:
-            return [_result(
-                FAIL, "fix:composer-pin",
-                f"The resident pair was not pinned: {mismatch} The project is unchanged.",
-                manual=self.LOCK_MISMATCH_FIX,
-            )]
         try:
             preview = pin_composer_image(".", pin=lock, compose_file=args.file or "", apply=False)
         except AgentInstallError as exc:
             return [_result(FAIL, "fix:composer-pin", str(exc))]
         if not preview.get("files"):
+            # Nothing to pin; a lock that names two releases is the composer-channel finding.
             return []
+        if mismatch:
+            return [_result(
+                FAIL, "fix:composer-pin",
+                f"The resident pair was not pinned: {mismatch} Its lines in the Compose file are unchanged.",
+                manual=self.LOCK_MISMATCH_FIX,
+            )]
         if not confirmation.confirm(
             f"Pin the resident Composer pair to {lock.ref}",
             [

@@ -232,6 +232,12 @@ class CheckTests(unittest.TestCase):
         self.assertIn("serving headers", stored[0]["message"])
         self.assertIn("restarted caddy", stored[0]["message"])
         self.assertEqual([entry["level"] for entry in refused if entry["name"] == "fix:stored-files"], [FAIL])
+        # The end of the run may recreate the proxy after all: the finding, read again, decides.
+        entry = next(entry for entry in refused if entry["name"] == "fix:stored-files")
+        for level, now in ((FAIL, FAIL), (WARN, FAIL), (OK, OK)):
+            launcher._settle_stored_files([{"name": "stored-files", "level": level}])
+            self.assertEqual(entry["level"], now)
+        self.assertNotIn("old configuration", entry["message"])
 
     def _fix(self, launcher):
         args = SimpleNamespace(fix=True, yes=True, file="", dry_run=False, json=False)

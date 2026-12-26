@@ -489,8 +489,14 @@ class CheckupPinTests(unittest.TestCase):
     def test_a_lock_whose_tag_and_digest_disagree_is_not_adopted(self):
         # R2-025: v1.11.0b2@<b1 digest> was adopted, and both halves then ran 1.11.0b1.
         image_pin.write_lock(image_pin.Pin("1.11.0b2", DIGEST_A), self.project)
+        pin = agent_installer.pin_composer_image
+
+        def preview_only(*args, apply=True, **kwargs):
+            self.assertFalse(apply, "pinned")
+            return pin(*args, apply=False, **kwargs)
+
         with patch.object(self.launcher, "_pin_image_version", return_value="1.11.0b1"), \
-                patch("composer.agent_installer.pin_composer_image", side_effect=AssertionError("pinned")):
+                patch("composer.agent_installer.pin_composer_image", side_effect=preview_only):
             fixed = self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
             self.running = {"composer-agent": image_pin.read_lock(self.project).ref}
             finding = self._finding()
@@ -498,6 +504,16 @@ class CheckupPinTests(unittest.TestCase):
         self.assertIn("names Composer 1.11.0b2 in its tag while its digest is Composer 1.11.0b1", fixed[0]["message"])
         self.assertEqual((self.project / "compose.yml").read_text(encoding="utf-8"), BLOCK)
         self.assertEqual(finding["level"], "fail", finding)
+
+    def test_a_wrong_lock_the_block_already_names_is_a_finding_and_no_failed_repair(self):
+        image_pin.write_lock(image_pin.Pin("1.11.0", DIGEST_A), self.project)
+        with patch("composer.agent_installer.dev_override.shutil.which", return_value="/usr/bin/docker"), \
+             patch("composer.agent_installer.pin_composer_image",
+                   functools.partial(agent_installer.pin_composer_image, command_runner=_compose_ok)):
+            self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True))
+        with patch.object(self.launcher, "_pin_image_version", return_value="1.10.0"):
+            self.assertEqual(self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True)), [])
+            self.assertEqual(self._finding()["level"], "fail")
 
     def test_fix_without_a_lock_changes_nothing(self):
         self.assertEqual(self.launcher._fix_composer_pin(SimpleNamespace(file=None, yes=True)), [])

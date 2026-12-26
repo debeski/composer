@@ -291,6 +291,9 @@ class FinishFixTests(_InTempProject):
         self.recreate.assert_not_called()
         self.assertEqual(fixes[0]["level"], WARN)
         self.assertIn("./start.sh", fixes[0]["message"])
+        # Nothing records it for the next check, so the card must hear it from the run itself.
+        fixes = launcher._finish_fix(_args(resident_apply=True), None)
+        self.assertEqual(fixes[0]["level"], FAIL)
 
     def test_nothing_running_means_nothing_to_recreate(self):
         launcher = self._launcher()
@@ -1082,7 +1085,25 @@ class CliAndExecutorTests(unittest.TestCase):
         self.assertEqual(self._exit([left], [done, failed], "--resident-apply"), 1)
         self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}), "unhealthy")
         self.assertEqual(self._exit([], [done], "--resident-apply"), 0)
+        self.assertEqual(self._exit([], [], "--resident-apply"), 0)
         self.assertEqual(self._exit([left], [done]), 1, "the command's own exit code stays")
+
+    def test_a_panel_apply_that_repaired_nothing_did_not_work(self):
+        from composer import executor_ops
+
+        unread = {"level": "fail", "name": "compose-config", "message": "DB_PASSWORD is missing"}
+        held = {"level": "warn", "name": "line-endings", "message": "No stack file was changed: compose.yml mixes line endings"}
+        recreated = {"level": "ok", "name": "fix:recreate", "message": "Nothing of this stack is running"}
+        for results, fixed, why in (([unread], [], "DB_PASSWORD is missing"), ([unread], [held], held["message"]),
+                                    ([], [held], held["message"]), ([], [held, recreated], held["message"])):
+            with self.subTest(fixed=fixed):
+                self.assertEqual(self._exit(results, fixed, "--resident-apply"), 1)
+                self.assertEqual(executor_ops.child_process._said(self.printed, 1, {"COMPOSER_STATUS_FILE": os.devnull}),
+                                 f"Nothing was repaired. {why}")
+        done = {"level": "ok", "name": "fix:redis-persistence", "message": "done"}
+        self.assertEqual(self._exit([], [held, done], "--resident-apply"), 0)
+        partly = {"level": "warn", "name": "fix:stack-file-owner", "message": "Gave 3 stack files back. Left alone: x."}
+        self.assertEqual(self._exit([], [partly], "--resident-apply"), 0)
 
     def test_the_executor_reports_that_run_as_done(self):
         from composer import executor_ops

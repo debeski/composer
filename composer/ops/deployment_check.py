@@ -188,7 +188,7 @@ def _apply_fixes(runtime, request) -> dict:
     expected = str(request.get("compose_digest") or "").strip().lower()
     if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
         raise ValueError("This repair must be previewed before it is applied.")
-    from ..checkup import failed_repairs
+    from ..checkup import repair_trouble
 
     launcher = DockerComposeLauncher()
     launcher.resident_check = True
@@ -222,12 +222,12 @@ def _apply_fixes(runtime, request) -> dict:
             raise ValueError(detail or f"The repair could not be applied (exit {exit_code}).")
         try:
             return _run_check(runtime)
-        except ValueError as exc:
+        except (ValueError, executor_client.ExecutorClientError) as exc:
             raise ValueError(f"The repairs were applied, but the check after them did not run. {exc}") from exc
     results, fixed = launcher.collect_checkup(args)
-    failed = failed_repairs(results, fixed)
-    if failed:
-        raise ValueError(" ".join(str(entry.get("message") or "") for entry in failed))
+    trouble = repair_trouble(results, fixed)
+    if trouble:
+        raise ValueError(" ".join(trouble))
     return {
         "exit_code": 1 if any(r.get("level") == "fail" for r in results) else 0,
         "composer_version": launcher.composer_version,

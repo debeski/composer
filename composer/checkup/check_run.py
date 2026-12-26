@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Tuple
 
 from .. import check_lock, guidance, stack_files, stack_owner
 from ..secrets_manager import PLAINTEXT_ENV_CANDIDATES
-from .findings import _ICONS, _result, _stopped, FAIL, failed_repairs, OK, panel_exit, WARN
+from .findings import _ICONS, _result, _stopped, FAIL, OK, panel_exit, repair_trouble, WARN
 
 # In-container doctor invoked by `check --deep`. DjangoLux owns the deep,
 # app-level checks; composer only relays them. Overridable so the seam does not
@@ -141,6 +141,7 @@ class CheckRunMixin:
         self._fix_exposed = set()
         self._fix_judged = {}
         self._fix_retire_page = False
+        self._fix_unread = None
         self._fix_stopped = False
         self._fix_force_recreate = set()
         self._operator_choices = {}
@@ -189,6 +190,7 @@ class CheckRunMixin:
             self.discover_services(silent=True)
         if args.fix:
             self._recheck_after_fix(results)
+            self._settle_stored_files(results)
         if owner == stack_files.REPOSITORY:
             stack_files.redirect(results)
         if args.fix:
@@ -226,9 +228,9 @@ class CheckRunMixin:
                 guidance.print_summary(getattr(self, "_fix_summary", None))
 
         if getattr(args, "fix", False) and getattr(args, "resident_apply", False):
-            for entry in failed_repairs(results, fixed)[:1]:
+            for reason in repair_trouble(results, fixed)[:1]:
                 # The last marked line is what the executor hands to the card.
-                print(f"✖ {' '.join(str(entry['message']).split())}")
+                print(f"✖ {' '.join(reason.split())}")
             return panel_exit(results, fixed)
         return 1 if any(r["level"] == FAIL for r in results + fixed) else 0
 

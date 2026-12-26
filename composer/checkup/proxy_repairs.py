@@ -137,11 +137,19 @@ class ProxyRepairsMixin:
                     if left and not trouble:
                         detail += f"; {', '.join(left)} reads it once it is recreated"
                     if trouble:
-                        fixes.append(_result(FAIL, "fix:stored-files", f"{detail}. {trouble}"))
+                        entry = _result(FAIL, "fix:stored-files", f"{detail}. {trouble}")
+                        self._fix_unread = (entry, f"{detail}. Backup: {outcome['backup_root']}")
+                        fixes.append(entry)
                         return
                     fixes.append(_result(OK, "fix:stored-files", f"{detail}. Backup: {outcome['backup_root']}"))
                 except (OSError, StackCleanupError) as exc:
                     fixes.append(_result(FAIL, "fix:stored-files", str(exc)))
+
+    def _settle_stored_files(self, results: List[Dict[str, Any]]) -> None:
+        """A proxy that would not restart, and that the end of the same run recreated, has read its file after all."""
+        entry, message = getattr(self, "_fix_unread", None) or (None, "")
+        if entry and any(result.get("name") == "stored-files" and result.get("level") == OK for result in results):
+            entry.update(level=OK, message=message)
 
     def _explain_front_proxy(self, plan: Dict[str, Any], consequences: List[str]) -> None:
         front_proxy_files = plan["front_proxy_files"]

@@ -55,14 +55,16 @@ class RecreationMixin:
             f"nothing. Run '{apply}' to apply the changed files, and './start.sh restart' with the proxy's name when "
             "its own file changed."
         )
+        # Nothing records what keeps running as before, so an Operations card has to hear it from this run.
+        level = FAIL if self._resident_apply(args) else WARN
         if baseline is None:
-            return [_result(WARN, "fix:recreate", unreadable.format(when="before")), *self._name_exposed(self._container_states())]
+            return [_result(level, "fix:recreate", unreadable.format(when="before")), *self._name_exposed(self._container_states())]
         entries: List[Dict[str, Any]] = []
         resident_services = set(stack_lifecycle.RESIDENT_SERVICES)
         with self._deployment_environment() as (secrets_ok, secrets_error):
             after = self.compose_config_json()
             if not after:
-                return [_result(WARN, "fix:recreate", unreadable.format(when="after")),
+                return [_result(level, "fix:recreate", unreadable.format(when="after")),
                         *self._name_exposed(baseline.get("containers") or [])]
             diff = stack_lifecycle.changes(baseline["definitions"], stack_lifecycle.definitions(after))
             if diff["dropped"]:

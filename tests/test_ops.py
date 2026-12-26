@@ -319,11 +319,13 @@ class FixPreviewAndApplyTests(unittest.TestCase):
         self.assertEqual(delegated.call_args[0][1], {"compose_digest": "d" * 64})
         self.assertEqual(self._ack()["error"], "")
 
-    def _apply(self, *, outcome=None, collected=([], []), check=None):
+    def _apply(self, *, outcome=None, collected=([], []), check=None, lost=""):
         """The answer to an apply: by an executor that ends with ``outcome``, else in this process."""
         from composer import ops as ops_module
+        from composer.executor_client import ExecutorClientError
 
-        self._request("check-fix-apply", compose_digest="e" * 64)
+        self.responder = type(self.responder)(self.responder.runtime)
+        self._request("check-fix-apply", token=f"apply-{lost}", compose_digest="e" * 64)
         launcher = SimpleNamespace(
             active_compose_files=["compose.yml"], composer_version="1.14.0",
             compose_file=None, dev_mode=False,
@@ -334,7 +336,8 @@ class FixPreviewAndApplyTests(unittest.TestCase):
              patch.object(ops_module.deployment_check, "compose_digest", return_value="e" * 64), \
              patch("composer.executor_client.executor_configured", return_value=outcome is not None), \
              patch("composer.executor_client.run_operation", return_value=outcome), \
-             patch("composer.executor_client.send_request", return_value=check):
+             patch("composer.executor_client.send_request", return_value=check,
+                   side_effect=ExecutorClientError(lost) if lost else None):
             self.responder.answer()
         return self._ack(), self._result()
 
@@ -353,6 +356,9 @@ class FixPreviewAndApplyTests(unittest.TestCase):
         ack, _ = self._apply(outcome=(0, ""), check={"state": "failed", "detail": "no Docker"})
         self.assertIn("The repairs were applied", ack["error"])
         self.assertIn("no Docker", ack["error"])
+        ack, _ = self._apply(outcome=(4, ""), lost="executor closed the connection")
+        self.assertIn("The repairs were applied", ack["error"])
+        self.assertIn("closed the connection", ack["error"])
 
     def test_without_an_executor_a_failed_or_refused_repair_is_an_error(self):
         failed = {"level": "fail", "name": "fix:recreate", "message": "web did not become healthy"}
