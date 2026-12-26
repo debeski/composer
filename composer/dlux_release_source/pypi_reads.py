@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Optional
@@ -61,9 +62,10 @@ Say = Optional[Callable[[str], None]]
 
 
 def pause(delay, why, *, sleep=time.sleep, say: Say = None) -> None:
-    """Wait before the next look at PyPI, and say so first."""
+    """Wait before the next look at PyPI, and say so first. A console that is gone ends nothing."""
     if say is not None:
-        say(f"{why}. Trying again in {delay} seconds")
+        with contextlib.suppress(OSError, ValueError):
+            say(f"{why}. Trying again in {delay} seconds")
     sleep(delay)
 
 

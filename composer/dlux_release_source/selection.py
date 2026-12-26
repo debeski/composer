@@ -38,8 +38,8 @@ def resolve_candidate(target_version="", *, channel=dlux_channel.STABLE, exclude
             pause(delay, f"PyPI does not list DjangoLux {target_version} yet", sleep=sleep, say=say)
             continue
         current = try_parse(candidate.version)
-        if any(entry.yanked and try_parse(entry.version) == wanted for entry in candidates):
-            return candidate  # the index has it, withdrawn: there is nothing to wait for
+        if any(try_parse(entry.version) == wanted for entry in candidates):
+            return candidate  # it is listed, and withdrawn or not for this channel: nothing to wait for
         if wanted is None or delay is None or current is None or current >= wanted:
             return candidate
         pause(delay, f"PyPI does not list DjangoLux {expected} yet, which the last check found", sleep=sleep, say=say)

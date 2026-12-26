@@ -319,6 +319,19 @@ class WaitingIsToldTests(unittest.TestCase):
             self.assertEqual(given, dict.fromkeys(steps, self.told.append))
             given.clear()
 
+    def test_nobody_waits_for_a_listed_release_the_channel_does_not_allow(self):
+        """`dlux check --version` on stable publishes the beta it was asked for."""
+        listed = _PyPI(["1.19.4", "1.20.0b1"], published=[]).opener
+        self.assertEqual(self.waits(lambda **kw: source.resolve_candidate(expected="1.20.0b1", opener=listed, **kw)), [])
+
+    def test_a_console_that_is_gone_ends_nothing(self):
+        index = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
+        for gone in (BrokenPipeError("Broken pipe"), ValueError("I/O operation on closed file")):
+            answers = [OSError("reset"), _Response(index, source.PYPI_SIMPLE_URL)]
+            opener = unittest.mock.Mock(side_effect=answers)
+            found = source.fetch_index(opener=opener, sleep=lambda _s: None, say=unittest.mock.Mock(side_effect=gone))
+            self.assertEqual([candidate.version for candidate in found], ["1.8.0"])
+
     def test_an_answer_at_once_says_nothing(self):
         index = _index([("django_lux-1.8.0-py3-none-any.whl", "a" * 64)])
         self.assertEqual(self.waits(source.fetch_index, opener=lambda *_a, **_k: _Response(index, source.PYPI_SIMPLE_URL)), [])
