@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.13.3b2
+
+- **A Console Log Of Your Own**: `--log-file` may name a pipe. What the pipe has no room for is lost, and a run or its failure note never waits for the reader. A link or a file of yours at the name of the log's folder is left alone.
+
 ## v1.13.3b1
 
 - **A Working Celery Service Is Kept**: `check` reads every form of app name Celery accepts, `package.module.attribute` too. It took such an app for missing, and `check --fix` offered to remove a `celery` service that works.
