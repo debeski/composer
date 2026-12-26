@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "version": "1.13.2b3",
-  "summary": "Composer 1.13.2, fixes for 1.13.1. A DjangoLux update that cannot finish stops before anything changes. A full disk no longer leaves half a release behind. A request that cannot be run is answered as failed. The repairs of Redis and the proxy keep every setting.",
+  "version": "1.13.2",
+  "summary": "Composer 1.13.2, a security release with fixes for 1.13.1. A DjangoLux update that cannot finish stops before anything changes. A full disk no longer leaves half a release behind. A request that cannot be run is answered as failed. The repairs of Redis and the proxy keep every setting.",
   "highlights": [
+    "Security: a taken-over app container can no longer make Composer change or delete files outside the shared volume.",
+    "Look at the Redis command in compose.yml: if it was written over several lines, an earlier check --fix may have dropped its password.",
     "Without the server's secrets, a DjangoLux update stops before the backup and changes nothing. It used to roll back and block a good release.",
     "When the disk fills up during a DjangoLux update, no half-copied release stays behind for a later rollback.",
     "An update request that cannot be run is shown as failed, and the update service goes on working.",
-    "check --fix keeps every option of a Redis command that is written over several lines.",
-    "check --fix recreates the proxy with the values of the secrets file.",
+    "check --fix keeps every option of a Redis command over several lines, and gives the proxy the values of the secrets file.",
     "To update: ./start.sh update self, then ./start.sh agent update, on the server."
   ],
-  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.2b3"
+  "release_url": "https://github.com/debeski/composer/releases/tag/v1.13.2"
 }
