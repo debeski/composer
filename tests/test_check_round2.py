@@ -361,6 +361,53 @@ class ProxyConfigTests(_Project):
         self.assertEqual(result["level"], OK)
         self.assertIn("not validated", result["message"])
 
+    def test_a_mount_the_proxy_can_never_start_with_stays_a_failure(self):
+        """Docker says it, but it is about the stack's own files, and the next start would hear the same."""
+        self.write(".proxy/Caddyfile", ":80 {\n}\n")
+        said = ('docker: Error response from daemon: failed to create task: error mounting "/p/x" to rootfs at '
+                '"/etc/x": not a directory: Are you trying to mount a directory onto a file (or vice-versa)?')
+        result, _calls = self._check((False, "", said))
+        self.assertEqual(result["level"], FAIL)
+        self.assertIn("mount a directory onto a file", result["message"])
+
+    def test_a_service_docker_can_never_start_stays_a_failure(self):
+        """What Docker 29 says of a user, an entrypoint and a mount that are wrong in the Compose files."""
+        self.write(".proxy/Caddyfile", ":80 {\n}\n")
+        begin = "docker: Error response from daemon: "
+        init = begin + "failed to create task for container: runc create failed: error during container init: "
+        for said in (begin + "unable to find user www-data: no matching entries in passwd file",
+                     init + 'exec: "/docker-entrypoint.sh": stat /docker-entrypoint.sh: no such file or directory',
+                     init + "create mountpoint for /etc/caddy/Caddyfile mount: read-only file system",
+                     begin + "error while creating mount source path '/x': mkdir /x: read-only file system",
+                     init + 'error mounting "/srv/site-501/.proxy/502.html" to rootfs at "/etc/nginx/errors/502.html": create mountpoint: '
+                     "openat etc/nginx/errors/502.html: read-only file system"):
+            with self.subTest(said):
+                result, _calls = self._check((False, "", said))
+                self.assertEqual(result["level"], FAIL)
+                self.assertIn("Docker cannot start caddy as the Compose files define it: ", result["message"])
+                self.assertNotIn("rejects", result["message"])
+                self.assertIn(said.split(": ")[-1], result["message"])
+                self.assertIn("its user, command or mounts", result["fix"])
+
+    def test_docker_s_own_failure_is_not_the_proxy_s_verdict(self):
+        self.write(".proxy/Caddyfile", ":80 {\n}\n")
+        for said in ("Command timed out after 60 seconds",
+                     "docker: Error response from daemon: mkdir /var/lib/docker/overlay2/x: no space left on device.",
+                     "WARNING: a platform note\ndocker: Error response from daemon: failed to create shim task: ttrpc: closed",
+                     "failed to connect to the docker API at unix:///var/run/docker.sock; check if the daemon is running",
+                     "[Errno 12] Cannot allocate memory: 'docker'",
+                     'error during connect: Get "http://%2Fvar%2Frun%2Fdocker.sock/_ping": EOF',
+                     'docker: error during connect: Post "http://%2Fvar%2Frun%2Fdocker.sock/v1.52/containers/create": EOF',
+                     "docker: Error response from daemon: mkdir /var/lib/docker/x: disk quota exceeded",
+                     'docker: Error response from daemon: connection error: desc = "transport: dial unix /run/containerd/containerd.sock": unavailable',
+                     "docker: request returned 502 Bad Gateway for API route and version http://x/v1.52/containers/create"):
+            with self.subTest(said):
+                result, _calls = self._check((False, "", said))
+                self.assertEqual(result["level"], WARN)
+                self.assertNotIn("rejects", result["message"])
+                self.assertIn("caddy's validation of ./.proxy/Caddyfile, so the file itself was not judged", result["message"])
+                self.assertIn(said.splitlines()[-1].rstrip("."), result["message"])
+
 
 class ScaffoldDriftTests(_Project):
     """R2-019: a stack walked to 1.17 lacked the non-root preparation and `check` said nothing."""

@@ -605,10 +605,13 @@ Details: [topology migrations](stack-migrations.md#topology-migrations).
   on this host (named). **WARN** Nginx leads to a host the stack does not define: the
   validation has no network, so it cannot tell whether the name resolves on the server.
   The rest of the file is accepted, and a start is not stopped. Names from `extra_hosts`,
-  network aliases, `container_name` and `hostname` count as known. **FAIL** a mounted proxy file is missing: Docker creates an
+  network aliases, `container_name` and `hostname` count as known. Or Docker timed out
+  or the host was in trouble (a full disk, no memory, a daemon that does not answer): the
+  file is not judged, and a start says so and goes on. **FAIL** a mounted proxy file is missing: Docker creates an
   empty directory in its place and the proxy does not start on the next deploy; or the
   proxy rejects the file (a truncated Caddyfile, for example), quoting its words and
-  naming the file at fault, also when it is one in `.proxy/sites/`.
+  naming the file at fault, also when it is one in `.proxy/sites/`; or Docker cannot start
+  the proxy as the Compose files define it (its user, command or mounts).
 - **Fix:** put the file back (originals Composer replaced are under
   `.xclude/composer-check/`; a fresh `python -m dlux startproject` has the generated
   one), then `./start.sh restart caddy` (or `nginx`).

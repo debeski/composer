@@ -358,7 +358,8 @@ about to run, after the pull and the downgrade guard and before anything is recr
 - **A repair that fails does not stop a start** that would have worked: the files are as
   they were, and the start goes on with a warning.
 - **A host outside the stack** that Nginx leads to never stops a start; `check` warns
-  ([`proxy-config`](check.md#proxy-config)).
+  ([`proxy-config`](check.md#proxy-config)). Neither does a validation Docker could not
+  run: the start warns that the file was not judged.
 - The Updates card and the agent see the project read-only. They repair nothing, and a
   stop shows its reason on the card.
 - Not judged: `-d` and `-b` (the image is built from the source), `restart`, `pull`,
