@@ -282,6 +282,18 @@ class MigrateTests(unittest.TestCase):
             self.assertTrue(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving("300 10"))["applied"])
 
 
+    def test_a_command_with_both_off_by_a_variable_is_repaired_once(self):
+        # `check` was content and `check --fix` failed on it in every run.
+        from composer.redis_persistence import migrate
+
+        path = self.root / "compose.yml"
+        path.write_text(_compose('    command: ["redis-server", "--appendonly", "no", "--save", "${EXTRA}"]\n'), encoding="utf-8")
+        with patch("composer.redis_persistence.repair.shutil.which", return_value="/usr/bin/docker"):
+            self.assertTrue(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))["applied"])
+            self.assertIn('"${EXTRA}"', path.read_text(encoding="utf-8").replace("'", '"'))
+            self.assertFalse(migrate(str(self.root), ["compose.yml"], command_runner=self._resolving(""))["applied"])
+
+
 class MoveAsideScriptTests(unittest.TestCase):
     """The one-off container's script, run here with sh: it moves, it never deletes."""
 

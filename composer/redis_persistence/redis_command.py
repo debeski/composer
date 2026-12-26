@@ -66,6 +66,14 @@ def stops_writing(command) -> bool:
     )
 
 
+def without_keep_writing(tokens: Sequence[str]) -> List[str]:
+    tokens = list(tokens)
+    for index in range(len(tokens) - 1):
+        if tuple(tokens[index:index + 2]) == KEEP_WRITING:
+            return tokens[:index] + tokens[index + 2:]
+    return tokens
+
+
 def _keep_writing(tokens: Sequence[str]) -> List[str]:
     """``tokens`` with ``KEEP_WRITING`` after the last ``--save`` and its values, unless they already say."""
     tokens = list(tokens)
