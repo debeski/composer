@@ -520,6 +520,43 @@ class ResponderTests(unittest.TestCase):
         self.assertEqual(self.result(schema)["error"], "invalid")
         self.assertEqual(self.calls, [])
 
+    def answer_with(self, body):
+        """What the server's ``body`` becomes in the result file, through the real call."""
+        FakeConnection.response = FakeResponse(body=body, content_type="text/html")
+        self.responder = self.make(perform_call=lambda *given: perform(
+            *given, resolver=public_resolver, connection_factory=FakeConnection))
+        oid, _ = self.submit()
+        self.responder.answer()
+        return self.result(oid), (self.responder.results / f"{oid}.json").stat().st_size
+
+    def declare(self, **response):
+        page = {**PAGE, "response": {"type": "text", **response}}
+        (self.declared / "operations.json").write_text(json.dumps({"schema_version": 1, "operations": [page]}))
+        (self.declared / "operations.lock").write_text(json.dumps({
+            "schema_version": 1, "operations": {page["name"]: operation_digest(page)}}))
+
+    def test_a_page_within_its_limit_is_returned_whatever_it_is_written_in(self):
+        """JSON writes an Arabic letter, two bytes, as six characters; and a byte that is no text at all too."""
+        for size in (relay.MAX_RESPONSE_BYTES, 4096):
+            self.declare(max_bytes=size)
+            for name, unit in {"arabic": "سعر".encode(), "no text": b"\xff", "control": b"\x01", "emoji": "😀".encode()}.items():
+                with self.subTest(name, size=size):
+                    body = unit * (size // len(unit))
+                    result, written = self.answer_with(body)
+                    self.assertEqual((result["status"], result["bytes"]), ("ok", len(body)))
+                    self.assertEqual(result["data"], body.decode("utf-8", "replace"))
+                    self.assertLessEqual(written, size * 6 + 64 * 1024)  # What DjangoLux reads.
+
+    def test_an_answer_djangolux_would_not_read_is_an_error_it_does_read(self):
+        """Repeated in several fields, a small answer can grow past any bound of its size."""
+        self.declare(max_bytes=4096)
+        self.responder = self.make(perform_call=lambda *_given: {
+            "http_status": 200, "content_type": "text/html", "bytes": 4096, "data": "x" * (4096 * 6 + 64 * 1024)})
+        oid, _ = self.submit()
+        self.responder.answer()
+        self.assertEqual((self.result(oid)["status"], self.result(oid)["error"]), ("error", "response"))
+        self.assertNotIn("data", self.result(oid))
+
     def test_expired_and_over_long_requests_are_rejected(self):
         expired, _ = self.submit(lifetime=-5)
         long_lived, _ = self.submit(lifetime=3600)

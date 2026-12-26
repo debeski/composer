@@ -24,7 +24,9 @@ from .outbound_call import perform, RelayFailure
 from .sealed_secrets import _now, ALGORITHM, KeyStore
 
 MAX_REQUEST_BYTES = 64 * 1024
-MAX_RESULT_BYTES = MAX_RESPONSE_BYTES + 64 * 1024
+#: The most characters JSON writes for one byte of an answer. An Arabic letter, two bytes, takes six, and a byte that is no text takes six too.
+JSON_GROWTH = 6
+RESULT_OVERHEAD = 64 * 1024
 MAX_REQUEST_LIFETIME = timedelta(seconds=120)
 #: How far ahead of the agent's clock a sender's ``created_at`` may be.
 MAX_CLOCK_SKEW = timedelta(seconds=30)
@@ -45,8 +47,17 @@ def _aware(value: Any) -> datetime:
     return moment
 
 
+def _as_json(payload: Dict[str, Any]) -> bytes:
+    return (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8")
+
+
 def _write_json(folder: int, name: str, payload: Dict[str, Any]) -> None:
-    replace_file(folder, name, (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8"), mode=SHARED_FILE_MODE)
+    replace_file(folder, name, _as_json(payload), mode=SHARED_FILE_MODE)
+
+
+def result_limit(max_bytes: int) -> int:
+    """The largest result file DjangoLux reads for an operation whose answer may have ``max_bytes`` (its ``relay._result_limit``)."""
+    return max_bytes * JSON_GROWTH + RESULT_OVERHEAD
 
 
 class RelayResponder:
@@ -157,12 +168,12 @@ class RelayResponder:
         self._published_signature = self.catalog.signature
         self._next_publish = self._monotonic() + PUBLISH_INTERVAL
 
-    def _write_result(self, operation_id: str, digest: str, status: str, **fields: Any) -> None:
+    def _write_result(self, operation_id: str, digest: str, status: str, max_bytes: int = MAX_RESPONSE_BYTES, **fields: Any) -> None:
         payload = {
             "schema_version": SCHEMA_VERSION, "operation_id": operation_id, "request_digest": digest,
             "status": status, "completed_at": _now(), **fields,
         }
-        if len(json.dumps(payload)) > MAX_RESULT_BYTES:
+        if len(_as_json(payload)) > result_limit(max_bytes):
             payload = {**{k: payload[k] for k in ("schema_version", "operation_id", "request_digest", "completed_at")},
                        "status": "error", "error": "response", "detail": "the answer is too large to return"}
         _write_json(self._at["results"], f"{operation_id}.json", payload)
@@ -257,7 +268,7 @@ class RelayResponder:
             self._write_result(operation_id, digest, "error", error="provider", detail="the call could not be completed")
         else:
             self._count(operation.name, True, outcome.get("bytes", 0))
-            self._write_result(operation_id, digest, "ok", **outcome)
+            self._write_result(operation_id, digest, "ok", operation.max_bytes, **outcome)
         self._archive(filename)
 
     def _is_regular(self, name: str) -> bool:

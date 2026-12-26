@@ -85,7 +85,8 @@ resolved once and the address refused unless it is public (no loopback, private,
 link-local including the cloud metadata address, shared, multicast, or their IPv6 and
 IPv4-mapped forms) and the connection goes to that address, so DNS cannot swap it
 afterwards; no redirects; `Accept-Encoding: identity`; a content-type allowlist; a
-response size cap; a timeout; a per-operation rate limit; request expiry (at most
+response size cap (`max_bytes`, counted in the bytes the server sends, so a page in
+Arabic has the same room as any other); a timeout; a per-operation rate limit; request expiry (at most
 120 s ahead of the agent's own clock, time-zone aware, with `created_at` no more
 than 30 s ahead of it); at most 64 pending requests; 64 KiB per request, read only
 from a regular file (a link, dangling or not, or a FIFO in `requests/` is moved to
