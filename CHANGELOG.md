@@ -4,6 +4,7 @@
 
 - **Base Image And Release Action**: the image builds on a newer `python:3.15-slim` (Python 3.15.3 as before, newer Debian packages; #123), and the release workflow uses `softprops/action-gh-release` 3.1.0, which checks every uploaded file before a release goes public (#124).
 - **No Private Names In Public Files**: docs, comments, tests and this changelog no longer name the projects, sites and servers of the people who use Composer; what the older entries describe is unchanged. `test_private_names` checks every tracked file against a list that stays outside the repository.
+- **The Maintenance Page Shows A Readable Time**: "Updated" is followed by the visitor's local date and time, with the month as a word. It showed the raw timestamp, which the Arabic page also broke into pieces. On a phone the page fits the screen; it was wider than the screen.
 
 ## v1.14.0b2
 

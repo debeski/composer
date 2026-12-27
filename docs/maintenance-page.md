@@ -30,7 +30,8 @@ is in progress only while `/_update/status.json` reports an in-progress update p
 with no `error`, updated in the last 15 minutes. A failed or ended run (`failed`,
 `rolled_back`, `ready`, `completed`, or a status the page does not know) gets the
 neutral text; the page waits for the site and returns to it. It follows
-the visitor's browser language: Arabic (right to left) or English.
+the visitor's browser language: Arabic (right to left) or English. The time of the
+last status is shown in the visitor's own time zone.
 
 ## A project's own page
 
