@@ -1,4 +1,4 @@
-"""Redis survives a hard stop: RDB snapshots, not an append-only file (stack recovery C).
+"""Redis survives a hard stop: RDB snapshots, not an append-only file.
 
 On one deployment a hard stop left the incremental append-only file
 damaged mid-file ("Bad file format reading the append only file"); Redis refused

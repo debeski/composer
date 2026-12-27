@@ -106,7 +106,7 @@ class FixTests(_FixRun):
         self.assertEqual(self.launcher._fix_force_recreate, set(PAIR))
 
     def test_the_lifecycle_step_recreates_the_pair_though_no_file_changed(self):
-        model = {"name": "gov", "services": {name: {"image": "x"} for name in ["web", *PAIR]}}
+        model = {"name": "shop", "services": {name: {"image": "x"} for name in ["web", *PAIR]}}
         self.launcher._fix_restarted = set()
         self.launcher._fix_force_recreate = set(PAIR)
         with patch.object(self.launcher, "compose_config_json", return_value=model), \

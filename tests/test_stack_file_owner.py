@@ -2,7 +2,7 @@
 
 Composer runs as root in its container. Up to 1.11.1 a rewrite by rename gave
 the file a new inode owned by root, so a deploy user could no longer overwrite
-its own ``compose.yml`` (a deploy job failed at the recipe copy).
+its own ``compose.yml`` (a deploy job could not copy its files).
 Every stack file is now rewritten in place, except the wrappers and the secrets
 file, which are replaced by rename with the owner ``safe_files.owner_for``
 gives; ``check --fix`` gives root-owned stack files back to the folder's owner.
@@ -228,7 +228,7 @@ class WritersTests(_Project):
         given = []
         for path, lock_owner, expected in (("/a/", None, OTHER), ("/b/", DEPLOY, DEPLOY), ("/c/", (0, 0), DEPLOY)):
             operations.write_text(json.dumps({"schema_version": 1, "operations": [
-                {"name": "rates.page", "url": f"https://rates.example.com{path}", "response": {"type": "text"}},
+                {"name": "catalog.page", "url": f"https://catalog.example.com{path}", "response": {"type": "text"}},
             ]}))
             if lock_owner:
                 owners[lock] = lock_owner
@@ -240,7 +240,7 @@ class WritersTests(_Project):
                  mock.patch("builtins.print"):
                 self.assertEqual(run_relay("approve", []), 0)
                 self.assertEqual(given[-1:], [expected])
-                self.assertIn("rates.page", lock.read_text())
+                self.assertIn("catalog.page", lock.read_text())
 
     def test_the_obsolete_services_cleanup(self):
         from tests.test_stack_cleanup import COMPOSE, _successful_lifecycle

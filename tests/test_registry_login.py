@@ -19,9 +19,9 @@ from composer.watcher import check_availability
 
 LOGIN = ("deploy-token-1", "s3cret")
 BASIC = "Basic " + base64.b64encode(b"deploy-token-1:s3cret").decode("ascii")
-IMAGE = "registry.office.test/web/portal:latest"
-MANIFEST = "https://registry.office.test/v2/web/portal/manifests/latest"
-REALM = "https://gitlab.office.test/jwt/auth"
+IMAGE = "registry.example.test/team/portal:latest"
+MANIFEST = "https://registry.example.test/v2/team/portal/manifests/latest"
+REALM = "https://gitlab.example.test/jwt/auth"
 
 
 def _error(url, code, headers=None):
@@ -71,7 +71,7 @@ class FakeGitLab:
                 raise _error(url, 401, {"WWW-Authenticate": 'Basic realm="Registry"'})
             raise _error(url, 401, {
                 "WWW-Authenticate": f'Bearer realm="{REALM}",service="container_registry",'
-                                    'scope="repository:web/portal:pull"',
+                                    'scope="repository:team/portal:pull"',
             })
         raise AssertionError(f"unexpected request {url}")
 
@@ -129,14 +129,14 @@ class RegistryLoginTransportTests(unittest.TestCase):
 
         def server(url, headers, *, method="GET", timeout=15):
             calls.append(url)
-            raise _error(url, 401, {"WWW-Authenticate": 'Bearer realm="http://gitlab.office.test/jwt/auth"'})
+            raise _error(url, 401, {"WWW-Authenticate": 'Bearer realm="http://gitlab.example.test/jwt/auth"'})
 
         self.assertEqual(self._digest(server, LOGIN), (None, registry.FAILED))
         self.assertEqual(calls, [MANIFEST])
 
     def test_the_storage_hop_gets_no_credentials(self):
-        cdn = "https://cdn.office.test/blob"
-        blob = "https://registry.office.test/v2/web/portal/blobs/sha256:c"
+        cdn = "https://cdn.example.test/blob"
+        blob = "https://registry.example.test/v2/team/portal/blobs/sha256:c"
         seen = []
 
         def server(url, headers, *, method="GET", timeout=15):
@@ -191,7 +191,7 @@ class DockerConfigTests(unittest.TestCase):
         path = registry_login.docker_config(environ)
         config = Path(path) / "config.json"
         self.assertEqual(json.loads(config.read_text()), {
-            "auths": {"registry.office.test": {"auth": base64.b64encode(b"deploy-token-1:s3cret").decode("ascii")}},
+            "auths": {"registry.example.test": {"auth": base64.b64encode(b"deploy-token-1:s3cret").decode("ascii")}},
         })
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
@@ -222,7 +222,7 @@ class DockerConfigCleanupTests(unittest.TestCase):
         "import os, sys, time\n"
         "from composer import registry_login\n"
         "print(registry_login.docker_config({'COMPOSER_REGISTRY_USERNAME': 'u', "
-        "'COMPOSER_REGISTRY_PASSWORD': 'p', 'WEB_IMAGE': 'registry.office.test/a:1'}), flush=True)\n"
+        "'COMPOSER_REGISTRY_PASSWORD': 'p', 'WEB_IMAGE': 'registry.example.test/a:1'}), flush=True)\n"
         "time.sleep(30)\n"
     )
 
@@ -327,7 +327,7 @@ RESIDENT = '''services:
     image: debeski/composer:latest
     environment:
       WEB_IMAGE: "${WEB_IMAGE:-example/app:latest}"
-      COMPOSER_REGISTRY_HOST: "registry.office.test"
+      COMPOSER_REGISTRY_HOST: "registry.example.test"
   # DjangoLux Composer agent end
 
 volumes:
@@ -342,7 +342,7 @@ class StackLinesTests(unittest.TestCase):
         for key in registry_login.KEYS:
             self.assertIn(f'      {key}: "${{{key}:-}}"\n', executor)
         agent = agent_installer._block_bodies(updated)["composer-agent"]
-        self.assertIn('      COMPOSER_REGISTRY_HOST: "registry.office.test"\n', agent, "an operator value stays")
+        self.assertIn('      COMPOSER_REGISTRY_HOST: "registry.example.test"\n', agent, "an operator value stays")
         self.assertEqual(agent.count("COMPOSER_REGISTRY_HOST"), 1)
         self.assertIn('      COMPOSER_REGISTRY_PASSWORD: "${COMPOSER_REGISTRY_PASSWORD:-}"\n', agent)
         self.assertEqual(agent_installer._ensure_registry_login(updated), updated)
@@ -405,7 +405,7 @@ class RegistryLoginCheckTests(unittest.TestCase):
     def test_bare_names(self):
         for image in ("myapp", "myapp:2.2.0", "myapp@sha256:abc"):
             self.assertTrue(registry_login.is_bare_name(image), image)
-        for image in ("", "team/app:1", "localhost:5220/shop:latest", "registry.local.office.test/web/portal:main"):
+        for image in ("", "team/app:1", "localhost:5220/shop:latest", "registry.internal.example.test/team/portal:main"):
             self.assertFalse(registry_login.is_bare_name(image), image)
 
     def test_local_build_reads_repo_digests(self):

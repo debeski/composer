@@ -17,8 +17,8 @@ Project state, tasks and known bugs: see `tracker.md`.
 ## This repository is public
 
 This file and `tracker.md` included. Internal working rules belong here. Private and personal
-things belong in `../AGENTS.private.md`, beside the checkouts and outside Git: names of private
-or government projects, customers, colleagues and servers, logins, paths of a computer, who
+things belong in `../AGENTS.private.md`, beside the checkouts and outside Git: names of projects
+that are not public, of customers, colleagues and servers, logins, paths of a computer, who
 runs what. None of them goes into a file, commit message, pull request or release text; write
 "a project". `tests/test_private_names.py` checks every tracked file where the list of names is present.
 

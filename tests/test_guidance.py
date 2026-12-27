@@ -1,4 +1,4 @@
-"""`check --fix` asks an operator at a terminal, and never blocks anyone else (stack recovery B).
+"""`check --fix` asks an operator at a terminal, and never blocks anyone else.
 
 Operator-choice findings become short questions with the recommended answer as
 the default. They appear only with a terminal on stdin and without `-y` /

@@ -1,4 +1,4 @@
-"""Orphan containers (ledgers E16, E28): a retired service's container outlives newer files."""
+"""Orphan containers: a retired service's container outlives newer files."""
 import io
 import json
 import sys
@@ -12,11 +12,11 @@ from composer.launcher import DockerComposeLauncher
 
 from tests.test_check_round2 import _FixRun, _in
 
-CONFIG = {"name": "gov", "services": {"web": {}, "worker": {}, "composer-agent": {}, "composer-executor": {}}}
+CONFIG = {"name": "shop", "services": {"web": {}, "worker": {}, "composer-agent": {}, "composer-executor": {}}}
 
 
 def _row(container, service, oneoff="False", name=None, state="running"):
-    return "\t".join((container, service, oneoff, name or f"gov-{service}-1", state))
+    return "\t".join((container, service, oneoff, name or f"shop-{service}-1", state))
 
 
 class FakeDocker:
@@ -50,13 +50,13 @@ class DefinedServicesTests(unittest.TestCase):
     def test_every_profile_is_read(self):
         docker = FakeDocker()
         self.assertEqual(oc.defined_services(docker.compose),
-                         ("gov", {"web", "worker", "composer-agent", "composer-executor"}))
+                         ("shop", {"web", "worker", "composer-agent", "composer-executor"}))
         self.assertEqual(docker.compose_calls[0][:2], ["--profile", "*"])
 
     def test_unreadable_files_answer_none(self):
         self.assertIsNone(oc.defined_services(FakeDocker(compose_ok=False).compose))
         self.assertIsNone(oc.defined_services(FakeDocker(config="not json").compose))
-        self.assertIsNone(oc.defined_services(FakeDocker(config={"name": "gov", "services": {}}).compose))
+        self.assertIsNone(oc.defined_services(FakeDocker(config={"name": "shop", "services": {}}).compose))
         self.assertIsNone(oc.defined_services(FakeDocker(config={"services": {"web": {}}}).compose))
 
 
@@ -64,16 +64,16 @@ class ListOrphansTests(unittest.TestCase):
     def test_a_retired_service_is_an_orphan(self):
         docker = FakeDocker([_row("a1", "web"), _row("c1", "celery"), _row("p1", "docker-socket-proxy", state="exited")])
         found = oc.find(docker.compose, docker.command)
-        self.assertEqual(found["project"], "gov")
+        self.assertEqual(found["project"], "shop")
         self.assertEqual([entry["service"] for entry in found["orphans"]], ["celery", "docker-socket-proxy"])
         self.assertEqual(found["orphans"][1]["state"], "exited")
         ps = docker.calls[0]
-        self.assertIn("label=com.docker.compose.project=gov", ps)
+        self.assertIn("label=com.docker.compose.project=shop", ps)
 
     def test_one_off_and_resident_containers_are_never_orphans(self):
-        config = {"name": "gov", "services": {"web": {}}}
+        config = {"name": "shop", "services": {"web": {}}}
         docker = FakeDocker([
-            _row("r1", "migrate", oneoff="True", name="gov-migrate-run-1"),
+            _row("r1", "migrate", oneoff="True", name="shop-migrate-run-1"),
             _row("e1", "composer-executor"), _row("g1", "composer-agent"),
             _row("x1", "", name="unlabelled"), "garbage line",
         ], config=config)
@@ -90,12 +90,12 @@ class ListOrphansTests(unittest.TestCase):
 
 
 class RemoveTests(unittest.TestCase):
-    ORPHAN = {"id": "c1", "service": "celery", "name": "gov-celery-1", "state": "running"}
+    ORPHAN = {"id": "c1", "service": "celery", "name": "shop-celery-1", "state": "running"}
 
     def test_stop_then_restart_off_then_remove_without_volumes(self):
         docker = FakeDocker()
         removed, failed = oc.remove(docker.command, [self.ORPHAN])
-        self.assertEqual((removed, failed), (["gov-celery-1"], []))
+        self.assertEqual((removed, failed), (["shop-celery-1"], []))
         self.assertEqual(docker.calls, [
             ["docker", "stop", "c1"], ["docker", "update", "--restart=no", "c1"], ["docker", "rm", "c1"],
         ])
@@ -105,7 +105,7 @@ class RemoveTests(unittest.TestCase):
         docker = FakeDocker(fail={"stop"})
         removed, failed = oc.remove(docker.command, [self.ORPHAN])
         self.assertEqual(removed, [])
-        self.assertIn("gov-celery-1 (stop: stop refused)", failed)
+        self.assertIn("shop-celery-1 (stop: stop refused)", failed)
         self.assertEqual(docker.calls, [["docker", "stop", "c1"]])
 
     def test_a_failed_remove_is_reported(self):
@@ -142,7 +142,7 @@ class CheckTests(_Launcher):
         result = self.launcher._check_orphan_containers()
         self.assertEqual(result["level"], WARN)
         self.assertEqual(result["name"], "orphan-containers")
-        self.assertIn("gov-celery-1 (celery, running)", result["message"])
+        self.assertIn("shop-celery-1 (celery, running)", result["message"])
         self.assertIn("check --fix", result["fix"])
         self.assertIn("docker rm", result["manual"])
         self.assertEqual([entry["id"] for entry in self.launcher._orphan_containers], ["c1"])
@@ -160,7 +160,7 @@ class CheckTests(_Launcher):
 
 
 class FixTests(_FixRun):
-    ORPHAN = {"id": "c1", "service": "celery", "name": "gov-celery-1", "state": "running"}
+    ORPHAN = {"id": "c1", "service": "celery", "name": "shop-celery-1", "state": "running"}
 
     def run_fix(self, plan, answer=True, listed=None):
         def confirm(title, lines, **_kwargs):
@@ -179,7 +179,7 @@ class FixTests(_FixRun):
         self.launcher.run_command = docker.command
         listed = []
         fixes = self.run_fix(self.plan(orphans=[self.ORPHAN]), listed=listed)
-        self.assertTrue(any("gov-celery-1 (celery, running)" in line and "volumes are kept" in line
+        self.assertTrue(any("shop-celery-1 (celery, running)" in line and "volumes are kept" in line
                             for line in listed), listed)
         entry = next(fix for fix in fixes if fix["name"] == "fix:orphan-containers")
         self.assertEqual(entry["level"], OK, entry)
@@ -205,8 +205,8 @@ class UpWarningTests(_Launcher):
         out = io.StringIO()
         with redirect_stdout(out), patch.object(self.launcher, "append_console") as console:
             names = self.launcher.warn_orphan_containers()
-        self.assertEqual(names, ["gov-celery-1"])
-        self.assertIn("gov-celery-1 (celery, running)", out.getvalue())
+        self.assertEqual(names, ["shop-celery-1"])
+        self.assertIn("shop-celery-1 (celery, running)", out.getvalue())
         self.assertIn("check --fix", out.getvalue())
         console.assert_called_once()
         self.assertEqual([call[:2] for call in docker.calls], [["docker", "ps"]])
@@ -225,21 +225,21 @@ class DownTests(_Launcher):
 
     ROWS = [
         _row("a1", "web"), _row("c1", "celery"),
-        _row("r1", "migrate", oneoff="True", name="gov-migrate-run-1"),
+        _row("r1", "migrate", oneoff="True", name="shop-migrate-run-1"),
         _row("e1", "composer-executor"), _row("g1", "composer-agent"),
     ]
 
     def test_removes_orphans_only_keeping_volumes_and_names_them(self):
-        config = {"name": "gov", "services": {"web": {}}}
+        config = {"name": "shop", "services": {"web": {}}}
         docker = self.wire(FakeDocker(self.ROWS, config=config))
         out = io.StringIO()
         with redirect_stdout(out), patch.object(self.launcher, "append_console") as console:
             removed = self.launcher.remove_orphan_containers_on_down()
-        self.assertEqual(removed, ["gov-celery-1"])
+        self.assertEqual(removed, ["shop-celery-1"])
         self.assertEqual(docker.calls[1:], [
             ["docker", "stop", "c1"], ["docker", "update", "--restart=no", "c1"], ["docker", "rm", "c1"],
         ])
-        self.assertIn("gov-celery-1", out.getvalue())
+        self.assertIn("shop-celery-1", out.getvalue())
         self.assertIn("volumes kept", out.getvalue())
         console.assert_called_once()
 
@@ -259,7 +259,7 @@ class DownTests(_Launcher):
         with redirect_stdout(out):
             self.assertEqual(self.launcher.remove_orphan_containers_on_down(), [])
         self.assertIn("Could not remove", out.getvalue())
-        self.assertIn("gov-celery-1 (stop: stop refused)", out.getvalue())
+        self.assertIn("shop-celery-1 (stop: stop refused)", out.getvalue())
 
     def _run(self, argv):
         launcher = DockerComposeLauncher()
@@ -299,12 +299,12 @@ class DownTests(_Launcher):
                 docker, out = self._run(argv)
                 self.assertIn(["docker", "rm", "c1"], docker.calls)
                 self.assertFalse(any("-v" in call for call in docker.calls))
-                self.assertIn("gov-celery-1", out)
+                self.assertIn("shop-celery-1", out)
 
     def test_a_scoped_stop_leaves_them(self):
         docker, out = self._run(["stop", "web"])
         self.assertEqual(docker.calls, [])
-        self.assertNotIn("gov-celery-1", out)
+        self.assertNotIn("shop-celery-1", out)
 
     def test_plain_down_does_not_pass_compose_remove_orphans(self):
         launcher = DockerComposeLauncher()

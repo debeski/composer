@@ -74,7 +74,7 @@ class IdentityTests(unittest.TestCase):
 
 class DiscoveryTests(unittest.TestCase):
     def test_every_app_mount_once_with_its_role_and_access(self):
-        project = "/srv/archive"
+        project = "/srv/library"
         targets = {t.label: t for t in ap.discover_targets(_config(project), project)}
 
         self.assertEqual(sorted(targets), [

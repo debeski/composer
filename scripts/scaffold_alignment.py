@@ -38,10 +38,10 @@ WRAPPERS = ("start.sh", "start.ps1")
 ALLOWED_WARNINGS = {
     "secrets": "the executor's access needs a running composer-executor",
     "maintenance-page": "composer-agent publishes the page when the stack runs",
-    "front-proxy": "DLUX_FRONT_PROXY is the operator's choice (owner, 1.16.1)",
+    "front-proxy": "DLUX_FRONT_PROXY is the operator's choice",
     "registry-login": "depends on this machine's certificate store and the image name",
     "app-permissions": "the image is not built here, so its user cannot be read",
-    "admin-pass": "ADMIN_PASS is the operator's choice: the scaffold leaves it empty (owner, 1.17.0b3)",
+    "admin-pass": "ADMIN_PASS is the operator's choice: the scaffold leaves it empty",
 }
 
 

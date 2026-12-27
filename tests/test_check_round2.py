@@ -551,7 +551,7 @@ class ScaffoldDriftTests(_Project):
         self.assertNotIn("/app/imports", result["message"])
 
     def test_a_manage_py_without_the_inline_release_is_named(self):
-        # R2-051, consumer side: 4 of 5 consumers' manage.py import the image's DjangoLux.
+        # R2-051: a project's manage.py may import the image's DjangoLux instead of the active release.
         self.write("Dockerfile", "RUN chmod g+rwX /app/media /app/staticfiles /app/exports\n")
         self.write("entrypoint.sh", "umask 0002\npython -m dlux.mount_access gate\n")
         self.write("compose.yml", "services:\n  db:\n    image: postgres:17\n")

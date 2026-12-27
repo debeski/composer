@@ -327,7 +327,7 @@ class RequestFileTests(StateDirTestCase):
 def _relay(state, base):
     declared = base / "declared"
     declared.mkdir(exist_ok=True)
-    page = {"name": "finance.rates_page", "url": "https://rates.example.com/exchange/",
+    page = {"name": "library.catalog_page", "url": "https://catalog.example.com/new/",
             "response": {"type": "text", "max_bytes": 4096}}
     (declared / "operations.json").write_text(json.dumps({"schema_version": 1, "operations": [page]}))
     (declared / "operations.lock").write_text(json.dumps(
@@ -347,7 +347,7 @@ def _relay(state, base):
 def _submit(responder, *, created=None, lifetime=60):
     oid = str(uuid.uuid4())
     created = created or datetime.now(timezone.utc)
-    body = {"schema_version": 1, "operation_id": oid, "op": "finance.rates_page", "params": {}, "sealed": None,
+    body = {"schema_version": 1, "operation_id": oid, "op": "library.catalog_page", "params": {}, "sealed": None,
             "created_at": created.isoformat(), "expires_at": (created + timedelta(seconds=lifetime)).isoformat()}
     responder.requests.mkdir(parents=True, exist_ok=True)
     (responder.requests / f"{oid}.json").write_text(json.dumps(body))

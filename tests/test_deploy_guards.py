@@ -26,7 +26,7 @@ from composer.launcher import DockerComposeLauncher
 def _labels(app, dlux):
     return {
         "org.opencontainers.image.version": app,
-        "org.archive.dlux_baked_version": dlux,
+        "org.library.dlux_baked_version": dlux,
     }
 
 
@@ -45,11 +45,11 @@ CONFIG = {
 }
 #: What DjangoLux 1.16.3 ships, and what 1.17.0b2 added (dlux.0031, 0032).
 OLD_KNOWN = {"dlux": [f"00{n:02d}_x" for n in range(1, 31)], "auth": ["0001_initial", "0012_alter"],
-             "archive": ["0001_initial", "0002_more"]}
+             "library": ["0001_initial", "0002_more"]}
 NEW_EXTRA = [("dlux", "0031_background_jobs"), ("dlux", "0032_singleton_cache_revision")]
 
 
-def scan_output(known, project=("archive",), manifest=None):
+def scan_output(known, project=("library",), manifest=None):
     groups = [{"root": "/app", "kind": "project", "known": {k: v for k, v in known.items() if k in project},
                "manifest": None},
               {"root": "/usr/lib/site-packages", "kind": "package",
@@ -295,10 +295,10 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
         self.assertIn("1.17.0b2", message)
 
     def test_the_project_apps_own_migrations_are_never_covered(self):
-        self.applied.add(("archive", "0003_newer"))
+        self.applied.add(("library", "0003_newer"))
         ok, message = self.launcher.downgrade_guard()
         self.assertFalse(ok)
-        self.assertIn("the project's own app archive is among them", message)
+        self.assertIn("the project's own app library is among them", message)
 
     def test_an_older_app_version_is_never_covered(self):
         self.images[TARGET] = _labels("1.6.2", "1.16.3")
@@ -496,14 +496,14 @@ class MigrationsScriptTests(unittest.TestCase):
 
     def test_the_working_directory_is_the_project(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self._tree(Path(tmp), "archive", ["0001_initial"])
+            self._tree(Path(tmp), "library", ["0001_initial"])
             out = subprocess.run(
                 [sys.executable, "-I", "-c", downgrade_guard.MIGRATIONS_SCRIPT],
                 capture_output=True, text=True, check=True, cwd=tmp,
             ).stdout
         known, project = downgrade_guard.merged_known(downgrade_guard.parse_scan(out))
-        self.assertEqual(known["archive"], {"0001_initial"})
-        self.assertIn("archive", project)
+        self.assertEqual(known["library"], {"0001_initial"})
+        self.assertIn("library", project)
 
     def test_applied_rows_parse(self):
         self.assertEqual(

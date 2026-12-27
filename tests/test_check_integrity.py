@@ -1,8 +1,7 @@
 """Regression tests for the `check` / `check --fix` findings of the 2026-11-25 break-it run.
 
 An old project's stack went from stack schema 3 and DjangoLux 1.15.1 to schema 5 and
-1.16.6b1, then was attacked. Each class names the finding it pins
-(``pkg-django-lux/main/.xclude/validation/staging-migration-breakit-2026-11-25/FINDINGS.md``).
+1.16.6b1, then was attacked. Each class names the finding it pins.
 """
 
 import contextlib

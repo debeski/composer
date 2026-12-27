@@ -1,8 +1,8 @@
 """The operator's `dlux update` / `dlux rollback` back up before they swap.
 
 DjangoLux takes its own backup before it hands Composer an update, but the CLI
-never passed through DjangoLux, so an operator's update ran with no snapshot
-(django-lux testbed_break_scenarios.md S4). These tests pin where the backup
+never passed through DjangoLux, so an operator's update ran with no
+snapshot. These tests pin where the backup
 happens (after resolving, before anything changes), that a failed backup
 changes nothing, how the snapshot is taken in the stack, and when the CLI
 leaves it to DjangoLux.

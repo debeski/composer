@@ -60,16 +60,16 @@ class ChoiceTests(unittest.TestCase):
         for site in (":80", "", "http://app.example.com", "app.example.com:8443", "192.0.2.4", "localhost"):
             with self.subTest(site):
                 self.assertTrue(edge.read({**ON, "CADDY_SITE_ADDRESS": site})["problems"])
-        for site in ("app.example.com", "app.example.com, other.example.org", "https://app.example.com", "app.office.test"):
+        for site in ("app.example.com", "app.example.com, other.example.org", "https://app.example.com", "app.lan.test"):
             with self.subTest(site):
                 self.assertEqual(edge.read({**ON, "CADDY_SITE_ADDRESS": site})["problems"], [])
 
     def test_a_private_certificate_takes_an_address_or_a_short_name(self):
-        for site in ("192.0.2.4", "[2001:db8::4]", "archive", "localhost", "archive, archive.office.test"):
+        for site in ("192.0.2.4", "[2001:db8::4]", "library", "localhost", "library, library.lan.test"):
             with self.subTest(site):
                 self.assertEqual(edge.read({"CADDY_HTTPS": "internal", "CADDY_SITE_ADDRESS": site})["problems"], [])
                 self.assertTrue(edge.read({"CADDY_HTTPS": "on", "CADDY_SITE_ADDRESS": site})["problems"])
-        for site in ("", ":80", "http://archive", "archive:8443", "192.0.2.999"):
+        for site in ("", ":80", "http://library", "library:8443", "192.0.2.999"):
             with self.subTest(site):
                 self.assertTrue(edge.read({"CADDY_HTTPS": "internal", "CADDY_SITE_ADDRESS": site})["problems"])
         self.assertTrue(edge.read({"CADDY_HTTPS": "on", "CADDY_SITE_ADDRESS": "192.0.2.44"})["problems"])

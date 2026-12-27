@@ -1,6 +1,6 @@
 """`check --fix` finishes what it changes: dropped services removed, changed ones recreated.
 
-Section A of the stack recovery design. A repair that rewrites the Compose files
+A repair that rewrites the Compose files
 used to leave the running stack on its old definition (and dropped services
 running orphaned) until the operator found the right Compose command.
 """
@@ -1238,7 +1238,7 @@ class SharedEnvironmentExpectationTests(_InTempProject):
         self.assertEqual(Path("compose.yml").read_text(encoding="utf-8"), self.COMPOSE, "the project is untouched")
 
     def test_the_update_policy_line_recreates_only_its_readers(self):
-        """Ledger E25: the line goes into each reader's own environment, so db is not recreated."""
+        """The line goes into each reader's own environment, so db is not recreated."""
         launcher, _, compose = self._launcher()
         plan = {"pending": True, "refused": False, "update_policy_files": ["compose.yml"],
                 "update_policy_services": ["web", "worker", "composer-agent", "composer-executor"]}

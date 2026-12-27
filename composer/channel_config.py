@@ -4,7 +4,7 @@ Distinct from the DjangoLux channel in ``dlux_channel``. That one decides which
 django-lux *releases* a deployment installs and is owned by the DjangoLux
 administrator; this one decides which *Composer* image the wrapper, the deployer
 and the resident agent/executor pair run, and is owned by whoever administers
-the host. The plan keeps them independent on purpose: running a Composer beta to
+the host. They are independent on purpose: running a Composer beta to
 test Composer is not a reason to start feeding a production deployment beta
 framework releases, and vice versa.
 

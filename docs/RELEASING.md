@@ -227,7 +227,7 @@ first entry; Compose's main branch has not bumped `golang.org/x/net`.
 **Known findings in 1.12.6 and 1.12.7 (2026-12-19).** Both were prepared while the scan failed on
 CVE-2026-97044, -97047, -97048, -97049, -97050 and -97053 (HIGH, Go 1.27.4 and
 `golang.org/x/net`) in both plugins, which are still the newest upstream releases; 1.12.5
-has the same findings. Releasing 1.12.6 with them was the owner's decision. They were not assessed, so they are
+has the same findings. 1.12.6 was released with them. They were not assessed, so they are
 not in `.trivyignore` and the scan keeps failing until Docker ships rebuilt plugins.
 
 **Known findings in 1.13.0 (2026-12-23).** The scan of 1.13.0b4 fails on the same findings except

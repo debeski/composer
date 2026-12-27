@@ -180,14 +180,14 @@ def published_image_tags(tags, *, runner=subprocess.run) -> list:
 def validate_beta_first(version, *, tags=None, fetch_published=published_image_tags) -> list:
     """Refuse any stable release, patches included, that no published beta preceded.
 
-    Enforces release_channels_plan.md §1 — 1.4.0 must not first appear as stable
+    Enforces the beta-first rule (docs/RELEASING.md) — 1.4.0 must not first appear as stable
     — in CI rather than in someone's memory. Two conditions, both required: a
     prerelease tag of this exact version is in the tagged commit's history, and
     Docker Hub serves that image. A tag whose build died before the push was never
     pullable, so it was never tested either.
 
-    Deliberately narrower than the plan's final gate: it proves a beta was
-    published, not that it passed acceptance (plan §3.5/§3.8, still ahead). A
+    Deliberately narrow: it proves a beta was published, not that it passed
+    acceptance. A
     registry that cannot be reached reads as "not published", which refuses.
     """
     if not requires_beta_first(version):
