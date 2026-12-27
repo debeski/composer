@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.14.0
+
+- **Stable 1.14.0**: Promote the published and accepted 1.14.0b1, 1.14.0b2 and 1.14.0b3: the code in small modules, `check --fix` that touches each service once at the end of the run, a way up for stacks from before DjangoLux 1.16, clear names for Composer's own containers, a maintenance page with a readable time, and more proxy files whose stored files `check --fix` closes to visitors (security). No change in code since 1.14.0b3. Works with DjangoLux 1.19 and later, pairs with DjangoLux 1.21.0. **After the update, run `./start.sh check` once**: a proxy file that leaves `/media/` public is a FAIL now where it was a warning, and `./start.sh check --fix` repairs it.
+
 ## v1.14.0b3
 
 - **Base Image And Release Action**: the image builds on a newer `python:3.15-slim` (Python 3.15.3 as before, newer Debian packages; #123), and the release workflow uses `softprops/action-gh-release` 3.1.0, which checks every uploaded file before a release goes public (#124).
