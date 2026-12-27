@@ -64,7 +64,7 @@ changelog records which versions each release moves to.
    (`DLUX_CHECKOUT` picks it).
 
    Then run the whole suite with the paired DjangoLux checkout beside this one
-   (`~/Desktop/depy/pkg-django-lux/main`), using its interpreter:
+   (`../../pkg-django-lux/main`), using its interpreter:
 
    ```bash
    ../../pkg-django-lux/main/.venv/bin/python -m unittest discover -s tests

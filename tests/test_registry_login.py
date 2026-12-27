@@ -19,8 +19,8 @@ from composer.watcher import check_availability
 
 LOGIN = ("deploy-token-1", "s3cret")
 BASIC = "Basic " + base64.b64encode(b"deploy-token-1:s3cret").decode("ascii")
-IMAGE = "registry.office.test/web/eservices:latest"
-MANIFEST = "https://registry.office.test/v2/web/eservices/manifests/latest"
+IMAGE = "registry.office.test/web/portal:latest"
+MANIFEST = "https://registry.office.test/v2/web/portal/manifests/latest"
 REALM = "https://gitlab.office.test/jwt/auth"
 
 
@@ -71,7 +71,7 @@ class FakeGitLab:
                 raise _error(url, 401, {"WWW-Authenticate": 'Basic realm="Registry"'})
             raise _error(url, 401, {
                 "WWW-Authenticate": f'Bearer realm="{REALM}",service="container_registry",'
-                                    'scope="repository:web/eservices:pull"',
+                                    'scope="repository:web/portal:pull"',
             })
         raise AssertionError(f"unexpected request {url}")
 
@@ -136,7 +136,7 @@ class RegistryLoginTransportTests(unittest.TestCase):
 
     def test_the_storage_hop_gets_no_credentials(self):
         cdn = "https://cdn.office.test/blob"
-        blob = "https://registry.office.test/v2/web/eservices/blobs/sha256:c"
+        blob = "https://registry.office.test/v2/web/portal/blobs/sha256:c"
         seen = []
 
         def server(url, headers, *, method="GET", timeout=15):
@@ -405,7 +405,7 @@ class RegistryLoginCheckTests(unittest.TestCase):
     def test_bare_names(self):
         for image in ("myapp", "myapp:2.2.0", "myapp@sha256:abc"):
             self.assertTrue(registry_login.is_bare_name(image), image)
-        for image in ("", "team/app:1", "localhost:5220/decrees:latest", "registry.local.eidc.gov.ly/web/eservices:main"):
+        for image in ("", "team/app:1", "localhost:5220/shop:latest", "registry.local.office.test/web/portal:main"):
             self.assertFalse(registry_login.is_bare_name(image), image)
 
     def test_local_build_reads_repo_digests(self):

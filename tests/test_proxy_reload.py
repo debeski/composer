@@ -120,8 +120,8 @@ class TakesItsFileTests(unittest.TestCase):
         self.assertEqual(proxy_reload.mounted_at(self.file, elsewhere, {}), "")
 
     def test_docker_desktops_own_prefix(self):
-        seen = proxy_reload.as_it_runs({"Image": "x", "Config": {}, "Mounts": [self.mount("/host_mnt/Users/a/f", "/f")]})
-        self.assertEqual(seen["volumes"][0]["source"], "/Users/a/f")
+        seen = proxy_reload.as_it_runs({"Image": "x", "Config": {}, "Mounts": [self.mount("/host_mnt/srv/a/f", "/f")]})
+        self.assertEqual(seen["volumes"][0]["source"], "/srv/a/f")
 
     def test_no_container_is_no_answer(self):
         self.assertIsNone(self.ask(ids="")[0])

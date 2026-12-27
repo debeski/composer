@@ -236,7 +236,7 @@ registry, so whoever can push to Docker Hub cannot change what a deployment runs
    content, so the registry cannot substitute another image.
 
 **A shipped `compose.yml` does not undo the pin.** A deploy that writes the
-project's files from a repository (Eldorado's `deploy-prod` ships the recipe's
+project's files from a repository (a deploy job ships the recipe's
 `compose.yml`, whose block names `debeski/composer:latest`) brings the channel tag
 back. Every `./start.sh` start (`up`, `update`, `pull`) therefore compares the block
 with `.composer-image` before it pulls or recreates anything and, when they differ,

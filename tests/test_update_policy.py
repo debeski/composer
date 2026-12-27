@@ -339,7 +339,7 @@ class ComposeMappingTests(unittest.TestCase):
                          ["worker"])
 
 
-SHARED_WITH_DB = """name: trademarks
+SHARED_WITH_DB = """name: shop
 
 x-environment:
   # Database settings

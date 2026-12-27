@@ -19,7 +19,7 @@ and `.proxy/*`. The `stack-schema` finding of `composer check` reads them
 
 | Files | Finding |
 | --- | --- |
-A file may carry more than one stamp: Decrees' and CRM gov's `compose.yml` have a
+A file may carry more than one stamp: some projects' `compose.yml` has a
 `# dlux stack schema N` header above the `DLUX_STACK_SCHEMA` value. Composer reads
 every stamp:
 
@@ -48,7 +48,7 @@ other rewritten file keeps its line endings.
 ### Repairing stamps that disagree
 
 Composer 1.10 and earlier restamped only the first stamp in a file, so after 3 → 4
-→ 5 Decrees' `compose.yml` read `# dlux stack schema 5` above `DLUX_STACK_SCHEMA:
+→ 5 such a `compose.yml` read `# dlux stack schema 5` above `DLUX_STACK_SCHEMA:
 "3"`. `check --fix` repairs any file whose own stamps disagree, after every other
 repair: it reads the schema the stack's layout follows from the files themselves (no
 `tools/` runtime modules: 2; the published maintenance page: 3; private stored files:

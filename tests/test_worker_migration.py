@@ -149,7 +149,7 @@ class Schema4ComposeTests(unittest.TestCase):
 
 
 class ProjectExtrasTests(unittest.TestCase):
-    """Archive mounts ScanLink releases; Trademarks merges a second anchor."""
+    """One project mounts ScanLink releases; another merges a second anchor."""
 
     SOURCE = (
         SCHEMA_4_COMPOSE.replace(
@@ -362,7 +362,7 @@ class SecretsRestampTests(unittest.TestCase):
 
 
 class OldLayoutTests(unittest.TestCase):
-    """dhub, dlux-panel and min-survey reach schema 5 in one `check --fix`.
+    """Projects on the oldest layouts reach schema 5 in one `check --fix`.
 
     The steps run in `check --fix` order: maintenance page (3), stored files (4),
     dlux-updater retirement, the dev override, the packaged runtime (2), restart
@@ -604,17 +604,17 @@ class CheckFixTests(unittest.TestCase):
     def test_a_pulled_image_on_dlux_1_16_gets_its_worker_before_the_deploy(self):
         """S2 (1.11.0b1 live proof): the advised order is pull, check --fix, deploy.
 
-        The stack still runs DjangoLux 1.15.5; WEB_IMAGE names Decrees 2.2.1
-        (DjangoLux 1.16.3), which Docker already has.
+        The stack still runs DjangoLux 1.15.5; WEB_IMAGE names a release
+        on DjangoLux 1.16.3, which Docker already has.
         """
         reads = []
 
         def docker(argv, **_kw):
             reads.append(list(argv))
             if argv[:2] == ["docker", "compose"] and argv[-3:] == ["config", "--format", "json"]:
-                return True, json.dumps({"services": {"web": {"image": "debeski/decrees:v2.2.1"}}}), ""
-            if argv[:4] == ["docker", "image", "inspect", "debeski/decrees:v2.2.1"]:
-                return True, json.dumps({"org.decrees.dlux_baked_version": "1.16.3"}), ""
+                return True, json.dumps({"services": {"web": {"image": "debeski/shop:v2.2.1"}}}), ""
+            if argv[:4] == ["docker", "image", "inspect", "debeski/shop:v2.2.1"]:
+                return True, json.dumps({"org.shop.dlux_baked_version": "1.16.3"}), ""
             return True, "5.6.1", ""
 
         fixes, _launcher = self._fix((1, 15, 5), docker=docker)
@@ -627,7 +627,7 @@ class CheckFixTests(unittest.TestCase):
     def test_an_image_docker_does_not_have_leaves_the_running_release_to_decide(self):
         def docker(argv, **_kw):
             if argv[:2] == ["docker", "compose"] and argv[-3:] == ["config", "--format", "json"]:
-                return True, json.dumps({"services": {"web": {"image": "debeski/decrees:v2.2.1"}}}), ""
+                return True, json.dumps({"services": {"web": {"image": "debeski/shop:v2.2.1"}}}), ""
             if argv[:3] == ["docker", "image", "inspect"]:
                 return False, "", "No such image"
             return True, "5.6.1", ""
@@ -660,7 +660,7 @@ class TaskWorkerCheckTests(unittest.TestCase):
         launcher = DockerComposeLauncher()
         launcher.services = list(services)
         launcher.dev_mode = False
-        config = {"services": {"web": {"image": "debeski/decrees:v2.2.1"}}}
+        config = {"services": {"web": {"image": "debeski/shop:v2.2.1"}}}
         with (
             patch.object(launcher, "_running_dlux_version", return_value=running),
             patch.object(launcher, "compose_config_json", return_value=config),
@@ -670,9 +670,9 @@ class TaskWorkerCheckTests(unittest.TestCase):
             return launcher._check_task_worker()
 
     def test_a_pulled_image_on_1_16_is_named_with_the_step_before_its_deploy(self):
-        result = self._check(["web", "celery"], (1, 15, 5), labels={"org.decrees.dlux_baked_version": "1.16.3"})
+        result = self._check(["web", "celery"], (1, 15, 5), labels={"org.shop.dlux_baked_version": "1.16.3"})
         self.assertEqual(result["level"], OK)
-        self.assertIn("debeski/decrees:v2.2.1", result["message"])
+        self.assertIn("debeski/shop:v2.2.1", result["message"])
         self.assertIn("DjangoLux 1.16.3", result["message"])
         self.assertIn("before deploying it", result["message"])
 

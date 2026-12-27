@@ -224,7 +224,7 @@ def _manifest_label(baked):
 
 
 class StackGateTests(unittest.TestCase):
-    """A card image update across a stack-layout change (CRM sales, 2026-11-26).
+    """A card image update across a stack-layout change (a live server, 2026-11-26).
 
     A 1.15 app on a schema-4 stack took the 1.16 image; its updater runs only in
     `worker`, which that stack lacked, so the maintenance flag stayed up.

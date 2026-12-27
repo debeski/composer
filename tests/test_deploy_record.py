@@ -22,21 +22,21 @@ OTHER = "sha256:" + "e" * 64
 
 class RepoDigestTests(unittest.TestCase):
     def test_the_entry_for_the_stacks_repository_is_taken(self):
-        digests = [f"registry.example/other@{OTHER}", f"docker.io/debeski/decrees@{DIGEST}"]
-        self.assertEqual(downgrade_guard.repo_digest_for("debeski/decrees:v2.2.2", digests),
-                         f"docker.io/debeski/decrees@{DIGEST}")
+        digests = [f"registry.example/other@{OTHER}", f"docker.io/debeski/shop@{DIGEST}"]
+        self.assertEqual(downgrade_guard.repo_digest_for("debeski/shop:v2.2.2", digests),
+                         f"docker.io/debeski/shop@{DIGEST}")
 
     def test_official_images_and_registries_with_ports_match(self):
         self.assertEqual(downgrade_guard.repo_digest_for("nginx:1.27", [f"docker.io/library/nginx@{DIGEST}"]),
                          f"docker.io/library/nginx@{DIGEST}")
         self.assertEqual(
-            downgrade_guard.repo_digest_for("gitlab.office:5050/apps/decrees:2.2",
-                                            [f"gitlab.office:5050/apps/decrees@{DIGEST}"]),
-            f"gitlab.office:5050/apps/decrees@{DIGEST}")
+            downgrade_guard.repo_digest_for("gitlab.example:5050/apps/shop:2.2",
+                                            [f"gitlab.example:5050/apps/shop@{DIGEST}"]),
+            f"gitlab.example:5050/apps/shop@{DIGEST}")
 
     def test_another_repository_or_a_local_build_gives_nothing(self):
-        self.assertEqual(downgrade_guard.repo_digest_for("debeski/decrees:v2", [f"debeski/other@{DIGEST}"]), "")
-        self.assertEqual(downgrade_guard.repo_digest_for("decrees:latest", []), "")
+        self.assertEqual(downgrade_guard.repo_digest_for("debeski/shop:v2", [f"debeski/other@{DIGEST}"]), "")
+        self.assertEqual(downgrade_guard.repo_digest_for("shop:latest", []), "")
 
 
 class DeployRecordIdentityTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class DeployRecordIdentityTests(unittest.TestCase):
 
         def run_command(argv, timeout=None, env=None):
             if argv[:3] == ["docker", "image", "inspect"] and "{{json .Id}}" in argv[-1]:
-                return True, f'"sha256:imageid" ["docker.io/debeski/decrees@{DIGEST}"]', ""
+                return True, f'"sha256:imageid" ["docker.io/debeski/shop@{DIGEST}"]', ""
             if argv[:3] == ["docker", "image", "inspect"]:
                 return True, json.dumps(NEWER), ""
             return False, "", "unexpected"
@@ -64,7 +64,7 @@ class DeployRecordIdentityTests(unittest.TestCase):
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
         self.launcher.record_deployed_release()
         deployed = downgrade_guard.read_deployed_image()
-        self.assertEqual(deployed["repo_digest"], f"docker.io/debeski/decrees@{DIGEST}")
+        self.assertEqual(deployed["repo_digest"], f"docker.io/debeski/shop@{DIGEST}")
         self.assertEqual(deployed["image_id"], "sha256:imageid")
         self.assertEqual(downgrade_guard.read_record(), {"app": "2.2.2", "dlux": "1.16.6"},
                          "the version floor is unchanged by the identity fields")

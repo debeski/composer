@@ -31,9 +31,9 @@ def _st(uid, gid, mode, kind=stat.S_IFDIR, nlink=1):
 
 
 def _config(project):
-    image = "debeski/archive:latest"
+    image = "debeski/library:latest"
     return {
-        "name": "testbed-archive",
+        "name": "testbed-library",
         "services": {
             "web": {"image": image, "volumes": [
                 {"type": "volume", "source": "static", "target": "/app/staticfiles"},
@@ -84,7 +84,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertFalse(targets["./media"].read_only)
         runtime = targets["volume dlux_runtime"]
         self.assertEqual((runtime.source, runtime.role, runtime.read_only), ("custom_runtime", "runtime", False))
-        self.assertEqual(targets["volume static"].source, "testbed-archive_static")
+        self.assertEqual(targets["volume static"].source, "testbed-library_static")
         self.assertEqual(targets["./logs"].role, "logs")
 
     def test_no_app_image_means_nothing_to_do(self):
@@ -94,7 +94,7 @@ class DiscoveryTests(unittest.TestCase):
 def _dev_config(project):
     """`./start.sh -d`: the dev file resets `image:` and builds web/worker instead."""
     config = _config(project)
-    config["name"] = "eservices"
+    config["name"] = "portal"
     for name in ("web", "worker", "ocr"):
         config["services"][name].pop("image")
         config["services"][name]["build"] = {"context": project, "dockerfile": "Dockerfile"}
@@ -107,7 +107,7 @@ class DevModeTests(unittest.TestCase):
     stopped at DjangoLux's mount_access gate (exit 78)."""
 
     def test_the_built_image_is_composes_own_name(self):
-        self.assertEqual(ap.app_image(_dev_config("/srv/e")), "eservices-web")
+        self.assertEqual(ap.app_image(_dev_config("/srv/e")), "portal-web")
 
     def test_every_service_built_from_the_app_build_counts(self):
         self.assertEqual(ap.app_services(_dev_config("/srv/e")), ["ocr", "web", "worker"])
@@ -129,7 +129,7 @@ class DevModeTests(unittest.TestCase):
         self.assertEqual(ap.app_services(config), ["web", "worker"])
 
     def test_production_matching_is_unchanged(self):
-        self.assertEqual(ap.app_image(_config("/srv/a")), "debeski/archive:latest")
+        self.assertEqual(ap.app_image(_config("/srv/a")), "debeski/library:latest")
         self.assertEqual(ap.app_services(_config("/srv/a")), ["ocr", "web", "worker"])
 
     def test_without_a_project_name_nothing_is_guessed(self):
@@ -144,7 +144,7 @@ class DevModeTests(unittest.TestCase):
         launcher.compose_config_json = lambda: _dev_config("/srv/e")
         with patch.object(ap, "ensure_for_image", return_value=(True, "granted")) as ensure:
             self.assertEqual(launcher.prepare_app_data(), (True, "granted"))
-        self.assertEqual(ensure.call_args.args[1], "eservices-web")
+        self.assertEqual(ensure.call_args.args[1], "portal-web")
 
 
 class RuleTests(unittest.TestCase):
@@ -212,10 +212,10 @@ class _TreeCase(unittest.TestCase):
 
     def _tree(self):
         media = self.root / "media"
-        (media / "decree").mkdir(parents=True)
-        (media / "decree" / "a.pdf").write_bytes(b"%PDF original")
-        os.chmod(media / "decree" / "a.pdf", 0o644)
-        os.chmod(media / "decree", 0o755)
+        (media / "letters").mkdir(parents=True)
+        (media / "letters" / "a.pdf").write_bytes(b"%PDF original")
+        os.chmod(media / "letters" / "a.pdf", 0o644)
+        os.chmod(media / "letters", 0o755)
         os.chmod(media, 0o755)
         return media
 
@@ -226,7 +226,7 @@ class _TreeCase(unittest.TestCase):
 class WalkTests(_TreeCase):
     def test_scan_changes_nothing(self):
         media = self._tree()
-        before = {p: os.lstat(p).st_mode for p in (media, media / "decree", media / "decree" / "a.pdf")}
+        before = {p: os.lstat(p).st_mode for p in (media, media / "letters", media / "letters" / "a.pdf")}
 
         summary = ap.process_target(self._spec(media), apply=False, uid=self.uid, gid=self.gid, depth=None)
 
@@ -235,7 +235,7 @@ class WalkTests(_TreeCase):
 
     def test_apply_grants_directories_keeps_contents_and_mtime_and_records_a_manifest(self):
         media = self._tree()
-        pdf = media / "decree" / "a.pdf"
+        pdf = media / "letters" / "a.pdf"
         mtime = os.lstat(pdf).st_mtime_ns
         manifest_path = self.root / "manifest.tsv.gz"
         manifest = ap._LazyManifest(str(manifest_path))
@@ -246,13 +246,13 @@ class WalkTests(_TreeCase):
 
         self.assertEqual(summary["changed"], 2)
         self.assertEqual(stat.S_IMODE(os.lstat(media).st_mode), 0o775)
-        self.assertEqual(stat.S_IMODE(os.lstat(media / "decree").st_mode), 0o775)
+        self.assertEqual(stat.S_IMODE(os.lstat(media / "letters").st_mode), 0o775)
         self.assertEqual(stat.S_IMODE(os.lstat(pdf).st_mode), 0o644)
         self.assertEqual(pdf.read_bytes(), b"%PDF original")
         self.assertEqual(os.lstat(pdf).st_mtime_ns, mtime)
         with gzip.open(manifest_path, "rt", encoding="utf-8") as stream:
             rows = [line.rstrip("\n").split("\t") for line in stream]
-        self.assertEqual(sorted(row[1] for row in rows), [".", "decree"])
+        self.assertEqual(sorted(row[1] for row in rows), [".", "letters"])
         self.assertTrue(all(row[3] == "0755" and row[5] == "0775" for row in rows))
 
         again = ap.process_target(self._spec(media), apply=True, uid=self.uid, gid=self.gid, depth=None)
@@ -275,7 +275,7 @@ class WalkTests(_TreeCase):
     def test_no_change_means_no_manifest_file(self):
         media = self._tree()
         os.chmod(media, 0o775)
-        os.chmod(media / "decree", 0o775)
+        os.chmod(media / "letters", 0o775)
         manifest = ap._LazyManifest(str(self.root / "m.tsv.gz"))
 
         ap.process_target(self._spec(media), apply=True, uid=self.uid, gid=self.gid, depth=None, manifest=manifest)
@@ -477,7 +477,7 @@ class FakeLauncher:
         if args[0] == "build":
             self.local = True
             return True, "", ""
-        return False, "", "pull access denied for debeski/archive"
+        return False, "", "pull access denied for debeski/library"
 
     def run_command(self, argv, timeout=None, env=None):
         self.commands.append(argv)
@@ -492,7 +492,7 @@ class FakeLauncher:
             status = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("status="))
             return True, "\n".join(cid for cid, state in self.leftover_walks if state == status), ""
         if argv[:3] == ["docker", "ps", "-a"]:
-            rows = [f"id-{name} {name} testbed-archive-{name}-1" for name in sorted(self.containers or {})]
+            rows = [f"id-{name} {name} testbed-library-{name}-1" for name in sorted(self.containers or {})]
             return True, "\n".join(rows), ""
         if argv[:2] == ["docker", "inspect"] and "{{.State.Status}}" in " ".join(argv):
             rows = [f"{cid} {' '.join(self.containers[cid[3:]])}" for cid in argv[4:]]
@@ -527,7 +527,7 @@ class RunTests(unittest.TestCase):
         os.mkdir(os.path.join(self.project, "scanlink_releases"))
 
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertEqual((ready, note), (True, ""))
         actions = [c[c.index("app-permissions") + 1] for c in launcher.commands if c[:2] == ["docker", "run"]]
@@ -541,7 +541,7 @@ class RunTests(unittest.TestCase):
 
         launcher = FakeLauncher(self.project, answer)
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertTrue(ready)
         self.assertIn("granted group access to 2 entries", note)
@@ -559,7 +559,7 @@ class RunTests(unittest.TestCase):
         launcher.volumes_exist = False
         os.mkdir(os.path.join(self.project, "scanlink_releases"))
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertTrue(ready, note)
         self.assertIn("granted group access to 1 entries", note)
@@ -568,7 +568,7 @@ class RunTests(unittest.TestCase):
         walks = [i for i, event in enumerate(launcher.events) if event[:2] == ["docker", "run"]]
         self.assertTrue(walks and create < walks[0], launcher.events)
         scan = launcher.events[walks[0]]
-        self.assertTrue(any(arg.startswith("type=volume,source=testbed-archive_static,") for arg in scan), scan)
+        self.assertTrue(any(arg.startswith("type=volume,source=testbed-library_static,") for arg in scan), scan)
         self.assertTrue(any("source=custom_runtime" in arg for arg in scan), scan)
         self.assertFalse(any(event[:2] == ["compose", "up"] and "--no-start" not in event for event in launcher.events))
 
@@ -576,7 +576,7 @@ class RunTests(unittest.TestCase):
         launcher = FakeLauncher(self.project, lambda action: [])
         launcher.volumes_exist, launcher.create_ok = False, False
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertFalse(ready)
         self.assertIn("volume static", note)
@@ -587,7 +587,7 @@ class RunTests(unittest.TestCase):
         launcher = FakeLauncher(self.project, lambda action: [{"label": "./media", "wrong": 0}])
         os.mkdir(os.path.join(self.project, "scanlink_releases"))
         with patch("os.getcwd", return_value=self.project):
-            ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ap.ensure_for_image(launcher, "debeski/library:latest")
         self.assertFalse(any(args[:1] == ["up"] for args in launcher.compose), launcher.compose)
 
     def test_a_failed_grant_refuses(self):
@@ -598,7 +598,7 @@ class RunTests(unittest.TestCase):
 
         launcher = FakeLauncher(self.project, answer)
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertFalse(ready)
         self.assertIn("nothing was recreated", note)
@@ -619,7 +619,7 @@ class RunTests(unittest.TestCase):
 
         launcher = FakeLauncher(self.project, answer, user="", local=False, pulled_user="10001:0")
         with patch("os.getcwd", return_value=self.project):
-            ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+            ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
 
         self.assertTrue(ready)
         self.assertIn("granted group access to 2 entries", note)
@@ -636,7 +636,7 @@ class RunTests(unittest.TestCase):
 
     def test_an_image_that_cannot_be_pulled_refuses_with_the_reason(self):
         launcher = FakeLauncher(self.project, lambda action: [], local=False, pull_ok=False)
-        ready, note = ap.ensure_for_image(launcher, "debeski/archive:latest")
+        ready, note = ap.ensure_for_image(launcher, "debeski/library:latest")
         self.assertFalse(ready)
         self.assertIn("nothing was recreated", note)
         self.assertIn("pull access denied", note)
@@ -675,7 +675,7 @@ class ContainerFirstTests(unittest.TestCase):
 
     def _ensure(self, launcher):
         with patch("os.getcwd", return_value=self.project):
-            return ap.ensure_for_image(launcher, "debeski/archive:latest")
+            return ap.ensure_for_image(launcher, "debeski/library:latest")
 
     def test_volumes_left_by_an_earlier_check_still_get_the_containers_created_first(self):
         # C3-01: a plain check (or check --fix) made the volumes, empty; nothing was missing, so
@@ -793,7 +793,7 @@ class ContainerFirstTests(unittest.TestCase):
         with patch("os.getcwd", return_value=self.project):
             ap.run(launcher, "scan", project_dir=self.project)
         walk = next(c for c in launcher.commands if c[:2] == ["docker", "run"])
-        self.assertEqual(walk[walk.index("--label") + 1], f"{ap.WALK_LABEL}=testbed-archive")
+        self.assertEqual(walk[walk.index("--label") + 1], f"{ap.WALK_LABEL}=testbed-library")
         self.assertIn(["docker", "rm", "-f", "dead1"], launcher.commands)
         self.assertLess(launcher.commands.index(["docker", "rm", "-f", "dead1"]), launcher.commands.index(walk))
 
@@ -817,7 +817,7 @@ class DevModeGrantTests(unittest.TestCase):
         self.assertTrue(ready, note)
         self.assertEqual(launcher.compose[-1], ["build", "ocr", "web", "worker"])
         inspected = [argv[3] for argv in launcher.commands if argv[:3] == ["docker", "image", "inspect"]]
-        self.assertEqual(set(inspected), {"eservices-web"})
+        self.assertEqual(set(inspected), {"portal-web"})
         self.assertTrue(any(argv[:2] == ["docker", "run"] and "apply" in argv for argv in launcher.commands))
 
 

@@ -2,7 +2,7 @@
 
 Composer runs as root in its container. Up to 1.11.1 a rewrite by rename gave
 the file a new inode owned by root, so a deploy user could no longer overwrite
-its own ``compose.yml`` (an Eldorado ``deploy-prod`` failed at the recipe copy).
+its own ``compose.yml`` (a deploy job failed at the recipe copy).
 Every stack file is now rewritten in place, except the wrappers and the secrets
 file, which are replaced by rename with the owner ``safe_files.owner_for``
 gives; ``check --fix`` gives root-owned stack files back to the folder's owner.
@@ -626,7 +626,7 @@ class RootMatrixTests(_Project):
         compose = self.owned("compose.yml", "a: 1\n")
         _write_compose(self.root, compose, "a: 2\n")
         child = os.fork()
-        if child == 0:  # the deploy user's `cp` in eldorado-deploy
+        if child == 0:  # the deploy user's `cp` in a deploy job
             try:
                 os.setgid(DEPLOY[1])
                 os.setuid(DEPLOY[0])

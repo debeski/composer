@@ -1,6 +1,6 @@
 """Regression tests for the `check` / `check --fix` findings of the 2026-11-25 break-it run.
 
-An old Decrees stack went from stack schema 3 and DjangoLux 1.15.1 to schema 5 and
+An old project's stack went from stack schema 3 and DjangoLux 1.15.1 to schema 5 and
 1.16.6b1, then was attacked. Each class names the finding it pins
 (``pkg-django-lux/main/.xclude/validation/staging-migration-breakit-2026-11-25/FINDINGS.md``).
 """
@@ -53,7 +53,7 @@ check_lock = _Lazy("check_lock")
 dlux_upgrade_path = _Lazy("dlux_upgrade_path")
 stack_layout = _Lazy("stack_layout")
 
-# Decrees' and CRM gov's compose.yml: a header comment above the value DjangoLux reads.
+# A compose.yml stamped twice: a header comment above the value DjangoLux reads.
 HALF_RESTAMPED = '# dlux stack schema 5\n\nx-environment: &de\n  DLUX_STACK_SCHEMA: "3"\n'
 
 
