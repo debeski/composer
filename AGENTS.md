@@ -6,8 +6,21 @@ updates, `check`/`check --fix`, the egress relay and deployment operations. It i
 the home for anything a stack needs that is not DjangoLux itself (the maintenance
 page moves here in DjangoLux 1.13.0).
 
-Project state, tasks and known bugs: see `tracker.md`. These rules are
-self-contained so a fresh clone, a cloud session or Codex can read them.
+@../AGENTS.private.md
+
+That import is a local file outside the repository, so a fresh clone, a cloud session or
+Codex cannot read it. It holds what must not be public: the names of projects, customers and
+servers, and what waits for the owner. The rules below are therefore self-contained; keep them that way.
+
+Project state, tasks and known bugs: see `tracker.md`.
+
+## This repository is public
+
+This file and `tracker.md` included. Internal working rules belong here. Private and personal
+things belong in `../AGENTS.private.md`, beside the checkouts and outside Git: names of private
+or government projects, customers, colleagues and servers, logins, paths of a computer, who
+runs what. None of them goes into a file, commit message, pull request or release text; write
+"a project". `tests/test_private_names.py` checks every tracked file where the list of names is present.
 
 ## Branches
 
@@ -16,8 +29,8 @@ self-contained so a fresh clone, a cloud session or Codex can read them.
   pass.
 - **Branch names are `<release line>/<work>`** in snake_case, using this repo's
   own release line: `1.7/maintenance_page`, `1.7/operations`. Its checkout
-  directory is the last path segment (`../maintenance_page`) under
-  `~/Desktop/depy/app-composer/`.
+  directory is the last path segment (`../maintenance_page`), beside
+  the other checkouts.
 - **Retire merged branches without asking.** Once a branch is merged into `main`
   and safe to discard, move its ignored leftovers (`.xclude/`, venv links, scratch
   output) into `main/.xclude/retired-worktrees/<date>/<checkout>/`,
@@ -42,7 +55,7 @@ cycle, never a release later:
 - the generated stack (owner, 2026-11-25: "imperative"): DjangoLux's scaffold and Composer's `check` / `--fix` describe the same stack. A change to its shape (services, stamps, proxy, wrappers, labels, resident block) lands in the scaffold and in Composer's checks and repairs in the same paired release. `scripts/scaffold_alignment.py` must report "aligned" against the paired DjangoLux checkout. `tests/test_scaffold_alignment.py` runs it whenever a sibling checkout is present.
 
 When a DjangoLux change needs Composer, cut the paired Composer beta alongside it,
-accept both together on `~/Desktop/depy/testbed-dlux`, and record the pairing
+accept both together on `testbed-dlux`, and record the pairing
 (versions and floors such as `services.composer`) in both trackers.
 
 ## Releases
