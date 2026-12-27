@@ -15,8 +15,8 @@ from composer.relay import operation_digest
 from tests.test_agent import agent_args
 
 PAGE = {
-    "name": "finance.rates_page",
-    "url": "https://rates.example.com/exchange/",
+    "name": "library.catalog_page",
+    "url": "https://catalog.example.com/new/",
     "response": {"type": "text", "max_bytes": 4096},
 }
 

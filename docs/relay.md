@@ -56,8 +56,8 @@ or command. Operations come from:
 
 ```json
 {"schema_version": 1, "operations": [{
-  "name": "finance.cbl_page",
-  "url": "https://cbl.gov.ly/currency-exchange-rates/",
+  "name": "library.catalog_page",
+  "url": "https://catalog.example.com/new/",
   "headers": {"User-Agent": "Mozilla/5.0 (my-app)"},
   "response": {"type": "text", "max_bytes": 524288},
   "rate": {"per_minute": 6}

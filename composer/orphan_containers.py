@@ -2,7 +2,7 @@
 
 Copying newer release files in first (a pipeline deploy, a hand upgrade) leaves a
 retired service's container running: no Compose file names it any more, so the
-file-based obsolete-service cleanup never sees it (ledgers E16, E28). Compose
+file-based obsolete-service cleanup never sees it. Compose
 labels every container it creates with its project and service, which is how
 they are found here.
 

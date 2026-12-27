@@ -617,7 +617,7 @@ class ResidentCommandTests(unittest.TestCase):
         with patch.object(self.launcher, "run_docker_compose", return_value=(compose_ok, model, "")):
             return self.launcher._check_resident_commands()
 
-    def test_the_flat_form_found_on_a_live_decrees_stack_fails(self):
+    def test_the_flat_form_found_on_a_live_stack_fails(self):
         result = self._check(
             agent=["agent", "--trigger-file", "/opt/dlux-runtime/state/image-update-request.json"],
             executor=["executor", "--socket", "/run/composer-exec/composer-exec.sock"],

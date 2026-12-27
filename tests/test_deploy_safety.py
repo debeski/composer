@@ -472,7 +472,7 @@ def _labels(app, dlux):
     if app:
         labels["org.dlux.project.release-manifest"] = _manifest_label(app)
     if dlux:
-        labels["org.decrees.dlux_baked_version"] = dlux
+        labels["org.shop.dlux_baked_version"] = dlux
     return labels
 
 
@@ -480,8 +480,8 @@ OLD = _labels("2.1.26", "1.15.1")
 NEW = _labels("2.2.1", "1.16.3")
 NEWER = _labels("2.2.2", "1.16.6")
 CONFIG = {"services": {
-    "web": {"image": "debeski/decrees:v2.1.26"},
-    "worker": {"image": "debeski/decrees:v2.1.26"},
+    "web": {"image": "debeski/shop:v2.1.26"},
+    "worker": {"image": "debeski/shop:v2.1.26"},
     "caddy": {"image": "caddy:latest"},
 }}
 
@@ -498,7 +498,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.launcher = DockerComposeLauncher()
         self.launcher.services = ["web", "worker", "caddy"]
         self.launcher.compose_config_json = lambda: CONFIG
-        self.image = {"debeski/decrees:v2.1.26": OLD}
+        self.image = {"debeski/shop:v2.1.26": OLD}
         self.containers = {"w1": NEW, "k1": NEW}
         self.started = {}
         self.pulled = []
@@ -518,7 +518,7 @@ class DowngradeGuardTests(unittest.TestCase):
         def run_docker_compose(args, timeout=None):
             if args[:1] == ["pull"]:
                 self.pulled.append(args[-1])
-                self.image["debeski/decrees:v2.1.26"] = OLD
+                self.image["debeski/shop:v2.1.26"] = OLD
             return True, "", ""
 
         self.launcher.run_command = run_command
@@ -548,13 +548,13 @@ class DowngradeGuardTests(unittest.TestCase):
 
     def test_a_container_that_never_started_does_not_count(self):
         """S4 (1.11.0b1 live proof): a raw `docker compose create` ran no migrator."""
-        self.image["debeski/decrees:v2.1.26"] = NEW
+        self.image["debeski/shop:v2.1.26"] = NEW
         self.containers = {"w1": NEW, "w2": NEWER}
         self.started = {"w2": "0001-01-01T00:00:00Z"}
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
 
     def test_the_record_still_refuses_after_down_removed_the_containers(self):
-        downgrade_guard.write_record(downgrade_guard.label_versions(NEW), "debeski/decrees:v2.2.1", replace=False)
+        downgrade_guard.write_record(downgrade_guard.label_versions(NEW), "debeski/shop:v2.2.1", replace=False)
         self.containers = {}
         self.assertFalse(self.launcher.downgrade_guard()[0])
 
@@ -567,7 +567,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.assertEqual(downgrade_guard.read_record(), {"app": "2.1.26", "dlux": "1.15.1"})
 
     def test_an_upgrade_passes_and_raises_the_record(self):
-        self.image["debeski/decrees:v2.1.26"] = NEWER
+        self.image["debeski/shop:v2.1.26"] = NEWER
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
         self.launcher.record_deployed_release()
         self.assertEqual(downgrade_guard.read_record(), {"app": "2.2.2", "dlux": "1.16.6"})
@@ -583,7 +583,7 @@ class DowngradeGuardTests(unittest.TestCase):
         # console log the live page shows, and the deploy status Operations reads.
         Path(".xclude").mkdir()
         Path(".xclude/composer-deploy").write_text("not a directory")
-        self.image["debeski/decrees:v2.1.26"] = NEWER
+        self.image["debeski/shop:v2.1.26"] = NEWER
         self.launcher.status_file = str(Path(self.tmp.name) / "deploy-status.json")
         self.launcher.log_file = str(Path(self.tmp.name) / "deploy-log.txt")
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
@@ -603,7 +603,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.assertIn("downgrade guard now relies", status["warnings"][0])
 
     def test_a_written_record_adds_no_warning(self):
-        self.image["debeski/decrees:v2.1.26"] = NEWER
+        self.image["debeski/shop:v2.1.26"] = NEWER
         self.launcher.downgrade_guard()
         with patch("builtins.print") as printed:
             self.launcher.record_deployed_release()
@@ -611,7 +611,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.assertFalse(getattr(self.launcher, "deploy_warnings", None))
 
     def test_an_unlabelled_image_over_a_labelled_release_is_refused(self):
-        self.image["debeski/decrees:v2.1.26"] = {}
+        self.image["debeski/shop:v2.1.26"] = {}
         ok, message = self.launcher.downgrade_guard()
         self.assertFalse(ok)
         self.assertIn("no app or DjangoLux version label", message)
@@ -621,7 +621,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.assertEqual(self.launcher.downgrade_guard(), (True, ""))
 
     def test_an_image_not_pulled_yet_is_pulled_to_read_it(self):
-        del self.image["debeski/decrees:v2.1.26"]
+        del self.image["debeski/shop:v2.1.26"]
         self.assertFalse(self.launcher.downgrade_guard()[0])
         self.assertEqual(self.pulled, ["web"])
 
@@ -639,7 +639,7 @@ class DowngradeGuardTests(unittest.TestCase):
         self.assertEqual(self.launcher.launched, [])
         status, error = self.launcher.statuses[-1]
         self.assertEqual(status, "failed")
-        self.assertIn("Refusing to deploy debeski/decrees:v2.1.26", error)
+        self.assertIn("Refusing to deploy debeski/shop:v2.1.26", error)
 
 
 class DatabaseRecordTests(unittest.TestCase):
@@ -652,7 +652,7 @@ class DatabaseRecordTests(unittest.TestCase):
     CONFIG = {
         "name": "stack",
         "services": {
-            "web": {"image": "debeski/decrees:v2.1.26"},
+            "web": {"image": "debeski/shop:v2.1.26"},
             "db": {"image": "postgres:17", "volumes": [
                 {"type": "volume", "source": "postgres_data", "target": "/var/lib/postgresql/data"}]},
         },
@@ -685,7 +685,7 @@ class DatabaseRecordTests(unittest.TestCase):
         # The records alone: the database's migrations cannot be read here.
         self.launcher.applied_migrations = lambda database: (None, "")
         downgrade_guard.write_record(
-            downgrade_guard.label_versions(NEW), "debeski/decrees:v2.2.1", replace=False, database=self.MIGRATED
+            downgrade_guard.label_versions(NEW), "debeski/shop:v2.2.1", replace=False, database=self.MIGRATED
         )
 
     def test_the_record_names_the_database_it_describes(self):
@@ -734,7 +734,7 @@ class RuntimeFloorTests(unittest.TestCase):
         "name": "stack",
         "services": {
             "web": {
-                "image": "debeski/decrees:v2.1.26",
+                "image": "debeski/shop:v2.1.26",
                 "volumes": [{"type": "volume", "source": "dlux_runtime", "target": "/opt/dlux-runtime"}],
             },
         },

@@ -714,7 +714,7 @@ class MigrationApplierRestartTests(unittest.TestCase):
 
     Compose runs `pre_start` on create only, so restarting the applier activates
     a release whose migrations nobody runs: web and the worker then wait for them
-    for ever, and the health gate rolls the update back (seen on the decrees
+    for ever, and the health gate rolls the update back (seen on the
     acceptance stack, DjangoLux 1.9.0b2 with its migration 0022).
     """
 

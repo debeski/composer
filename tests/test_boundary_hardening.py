@@ -327,7 +327,7 @@ class RequestFileTests(StateDirTestCase):
 def _relay(state, base):
     declared = base / "declared"
     declared.mkdir(exist_ok=True)
-    page = {"name": "finance.rates_page", "url": "https://rates.example.com/exchange/",
+    page = {"name": "library.catalog_page", "url": "https://catalog.example.com/new/",
             "response": {"type": "text", "max_bytes": 4096}}
     (declared / "operations.json").write_text(json.dumps({"schema_version": 1, "operations": [page]}))
     (declared / "operations.lock").write_text(json.dumps(
@@ -347,7 +347,7 @@ def _relay(state, base):
 def _submit(responder, *, created=None, lifetime=60):
     oid = str(uuid.uuid4())
     created = created or datetime.now(timezone.utc)
-    body = {"schema_version": 1, "operation_id": oid, "op": "finance.rates_page", "params": {}, "sealed": None,
+    body = {"schema_version": 1, "operation_id": oid, "op": "library.catalog_page", "params": {}, "sealed": None,
             "created_at": created.isoformat(), "expires_at": (created + timedelta(seconds=lifetime)).isoformat()}
     responder.requests.mkdir(parents=True, exist_ok=True)
     (responder.requests / f"{oid}.json").write_text(json.dumps(body))
@@ -677,7 +677,8 @@ const context = { document, navigator: { languages: [lang] }, Date, String, isNa
   window: { location: { href: "https://site.test/" }, setInterval() {}, setTimeout() { return 1; } } };
 vm.runInNewContext(fs.readFileSync(script, "utf8"), context);
 setImmediate(() => setImmediate(() => process.stdout.write(JSON.stringify({
-  title: document.title, heading: elements.heading.textContent, meta_hidden: elements.meta.hidden }))));
+  title: document.title, heading: elements.heading.textContent, meta_hidden: elements.meta.hidden,
+  updated: elements.updated.textContent }))));
 """
 
 
@@ -688,7 +689,7 @@ class MaintenancePageWordingTests(unittest.TestCase):
     def render(self, doc, lang="en"):
         out = subprocess.run(
             ["node", "-e", _PAGE_HARNESS, "--", str(mp.BUNDLE / "maintenance.js"), json.dumps(doc), lang],
-            capture_output=True, text=True, timeout=30, check=True,
+            capture_output=True, text=True, timeout=30, check=True, env={**os.environ, "TZ": "Etc/GMT-2"},
         )
         return json.loads(out.stdout)
 
@@ -718,6 +719,29 @@ class MaintenancePageWordingTests(unittest.TestCase):
                 arabic = self.render(doc, "ar")
                 self.assertEqual(arabic["title"], "الموقع غير متاح مؤقتًا")
                 self.assertTrue(arabic["meta_hidden"])
+
+    def test_the_last_update_is_a_readable_local_time(self):
+        # A time ahead of the clock counts as an update under way, so the date can be fixed.
+        doc = {"status": "restarting", "updated_at": "2099-12-27T12:42:28.930335+00:00"}
+        for lang, start, words in (
+            ("en-US", "Updated ", ("Dec 27, 2099", "2:42:28", "PM")),
+            ("en-GB", "Updated ", ("27 Dec 2099", "14:42:28")),
+            ("ar", "آخر تحديث ", ("27 ديسمبر 2099", "2:42:28", "م")),
+            ("ar-LY", "آخر تحديث ", ("27 ديسمبر 2099", "2:42:28", "م")),
+            ("ar-EG", "آخر تحديث ", ("27 ديسمبر 2099", "2:42:28", "م")),  # Arabic digits by default
+            ("ar-SA", "آخر تحديث ", ("27 ديسمبر 2099", "2:42:28", "م")),  # the Islamic calendar by default
+            ("ar-x", "آخر تحديث ", ("27 ديسمبر 2099", "2:42:28")),  # not a valid language tag
+        ):
+            with self.subTest(lang=lang):
+                shown = self.render(doc, lang)["updated"]
+                self.assertTrue(shown.startswith(start), shown)
+                for word in words:
+                    self.assertIn(word, shown)
+                self.assertNotIn("T12:42", shown)
+
+    def test_a_time_it_cannot_read_is_not_shown(self):
+        for doc in ({"status": "restarting", "updated_at": "soon"}, {"status": "restarting"}):
+            self.assertEqual(self.render(doc)["updated"], "Waiting for status...")
 
 
 if __name__ == "__main__":

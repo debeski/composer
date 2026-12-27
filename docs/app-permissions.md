@@ -25,7 +25,7 @@ a start Composer has Compose create it first ([before every start](#before-every
 The app image is the one `web` (or else `worker`) runs, and the app services are
 every service running that image. In development mode (`-d`) the dev compose file
 resets `image:` and builds instead. There a built service's image is the name
-Compose gives what it builds, `<project>-<service>` (`eservices-web`), and the app
+Compose gives what it builds, `<project>-<service>` (`shop-web`), and the app
 services are every service built from the same `build:` section as `web`, so
 `worker` and `celery` count too.
 

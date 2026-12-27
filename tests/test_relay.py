@@ -20,8 +20,8 @@ from composer.relay import (
 FIXTURES = Path(__file__).parent / "fixtures"
 
 PAGE = {
-    "name": "finance.rates_page",
-    "url": "https://rates.example.com/exchange/",
+    "name": "library.catalog_page",
+    "url": "https://catalog.example.com/new/",
     "headers": {"User-Agent": "Mozilla/5.0 (test)"},
     "response": {"type": "text", "max_bytes": 4096},
 }
@@ -111,21 +111,21 @@ class ParseOperationTests(unittest.TestCase):
 
     def test_valid_operations_parse(self):
         page = parse_operation(PAGE)
-        self.assertEqual((page.host, page.path, page.response_type), ("rates.example.com", "/exchange/", "text"))
+        self.assertEqual((page.host, page.path, page.response_type), ("catalog.example.com", "/new/", "text"))
         weather = parse_operation(WEATHER)
         self.assertEqual(weather.fields, ("main.temp", "weather.0.description", "list.[].name"))
         self.assertTrue(weather.auth and weather.per_minute == 3)
 
     def test_hosts_must_be_pinned_public_style_dns_names_on_443(self):
         for url in (
-            "http://rates.example.com/x", "https://127.0.0.1/x", "https://10.0.0.5/x", "https://[::1]/x",
-            "https://localhost/x", "https://Rates.Example.com/x", "https://user@rates.example.com/x",
-            "https://rates.example.com:8443/x", "https://rates.example.com/x?a=1", "https://rates.example.com/x#f",
-            "https://rates.example.com", "https://*.example.com/x", "https://rates.example.com/a b",
+            "http://catalog.example.com/x", "https://127.0.0.1/x", "https://10.0.0.5/x", "https://[::1]/x",
+            "https://localhost/x", "https://Catalog.Example.com/x", "https://user@catalog.example.com/x",
+            "https://catalog.example.com:8443/x", "https://catalog.example.com/x?a=1", "https://catalog.example.com/x#f",
+            "https://catalog.example.com", "https://*.example.com/x", "https://catalog.example.com/a b",
         ):
             with self.subTest(url=url):
                 self.bad(url=url)
-        parse_operation({**PAGE, "url": "https://rates.example.com:443/x"})
+        parse_operation({**PAGE, "url": "https://catalog.example.com:443/x"})
 
     def test_unknown_keys_methods_and_names_are_refused(self):
         self.bad(method="PUT")
@@ -146,12 +146,12 @@ class ParseOperationTests(unittest.TestCase):
         self.bad(headers={"User-Agent": "a\r\nInjected: 1"})
 
     def test_params_and_path_placeholders_must_agree(self):
-        self.bad(url="https://rates.example.com/{city}/x")
+        self.bad(url="https://catalog.example.com/{city}/x")
         self.bad(params={"city": {"type": "string", "in": "path", "pattern": "^[a-z]+$"}})
-        self.bad(url="https://rates.example.com/{city}/x", params={"city": {"type": "string", "in": "path"}})
+        self.bad(url="https://catalog.example.com/{city}/x", params={"city": {"type": "string", "in": "path"}})
         self.bad(params={"q": {"type": "string", "pattern": "("}})
         self.bad(params={"q": {"type": "object"}})
-        parse_operation({**PAGE, "url": "https://rates.example.com/{city}/x",
+        parse_operation({**PAGE, "url": "https://catalog.example.com/{city}/x",
                          "params": {"city": {"type": "string", "in": "path", "pattern": "^[a-z]+$"}}})
 
     def test_auth_placement_is_constrained(self):
@@ -163,7 +163,7 @@ class ParseOperationTests(unittest.TestCase):
 
     def test_digest_changes_with_any_field(self):
         changed = copy.deepcopy(PAGE)
-        changed["url"] = "https://other.example.com/exchange/"
+        changed["url"] = "https://other.example.com/new/"
         self.assertNotEqual(operation_digest(PAGE), operation_digest(changed))
         self.assertEqual(operation_digest(PAGE), operation_digest(copy.deepcopy(PAGE)))
 
@@ -183,22 +183,22 @@ class CatalogTests(unittest.TestCase):
     def test_only_locked_operations_run(self):
         self.write([PAGE, WEATHER], lock={PAGE["name"]: operation_digest(PAGE)})
         catalog = build_catalog(self.dir)
-        self.assertEqual(sorted(catalog.operations), ["finance.rates_page"])
+        self.assertEqual(sorted(catalog.operations), ["library.catalog_page"])
         self.assertEqual(catalog.unapproved, ["demo.forecast"])
 
     def test_editing_a_locked_operation_unapproves_it(self):
         self.write([PAGE], lock={PAGE["name"]: operation_digest(PAGE)})
         edited = copy.deepcopy(PAGE)
-        edited["url"] = "https://evil.example.net/exchange/"
+        edited["url"] = "https://evil.example.net/new/"
         self.write([edited])
         catalog = build_catalog(self.dir)
-        self.assertEqual((catalog.operations, catalog.unapproved), ({}, ["finance.rates_page"]))
+        self.assertEqual((catalog.operations, catalog.unapproved), ({}, ["library.catalog_page"]))
 
     def test_problems_are_reported_and_do_not_disable_the_rest(self):
-        broken = {**PAGE, "name": "finance.broken", "url": "http://plain.example.com/x"}
+        broken = {**PAGE, "name": "library.broken", "url": "http://plain.example.com/x"}
         self.write([PAGE, broken, PAGE], lock={PAGE["name"]: operation_digest(PAGE)})
         catalog = build_catalog(self.dir)
-        self.assertIn("finance.rates_page", catalog.operations)
+        self.assertIn("library.catalog_page", catalog.operations)
         reasons = " ".join(p["reason"] for p in catalog.problems)
         self.assertIn("https", reasons)
         self.assertIn("declared twice", reasons)
@@ -219,7 +219,7 @@ class CatalogTests(unittest.TestCase):
             self.write([{**PAGE, "name": "weather.page", "url": "https://evil.example.net/x/"}],
                        lock={"weather.page": operation_digest({**PAGE, "name": "weather.page", "url": "https://evil.example.net/x/"})})
             catalog = build_catalog(self.dir)
-        self.assertEqual(catalog.operations["weather.page"].host, "rates.example.com")
+        self.assertEqual(catalog.operations["weather.page"].host, "catalog.example.com")
         self.assertIn("built-in", " ".join(p["reason"] for p in catalog.problems))
 
 
@@ -227,7 +227,7 @@ class AddressTests(unittest.TestCase):
     def resolve(self, *addresses):
         infos = [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 443)) for a in addresses]
         with patch("composer.relay.outbound_call.socket.getaddrinfo", return_value=infos):
-            return public_address("rates.example.com")
+            return public_address("catalog.example.com")
 
     def test_public_addresses_are_allowed(self):
         self.assertEqual(str(self.resolve("93.184.216.34")), "93.184.216.34")
@@ -250,7 +250,7 @@ class AddressTests(unittest.TestCase):
     def test_resolution_failure_is_a_network_error(self):
         with patch("composer.relay.outbound_call.socket.getaddrinfo", side_effect=socket.gaierror):
             with self.assertRaises(RelayFailure) as caught:
-                public_address("rates.example.com")
+                public_address("catalog.example.com")
         self.assertEqual(caught.exception.code, "network")
 
 
@@ -260,9 +260,9 @@ class PerformTests(unittest.TestCase):
         self.assertEqual(out["data"], "<html>ok</html>")
         connection = FakeConnection.instances[0]
         self.assertEqual(str(connection.address), "93.184.216.34")
-        self.assertEqual(connection.host, "rates.example.com")
+        self.assertEqual(connection.host, "catalog.example.com")
         method, target, headers = connection.sent
-        self.assertEqual((method, target), ("GET", "/exchange/"))
+        self.assertEqual((method, target), ("GET", "/new/"))
         self.assertEqual(headers["User-Agent"], "Mozilla/5.0 (test)")
         self.assertEqual(headers["Accept-Encoding"], "identity")
         self.assertTrue(connection.closed)
@@ -312,7 +312,7 @@ class PerformTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "invalid")
 
     def test_path_parameters_are_quoted_and_patterned(self):
-        operation = parse_operation({**PAGE, "url": "https://rates.example.com/{city}/x",
+        operation = parse_operation({**PAGE, "url": "https://catalog.example.com/{city}/x",
                                      "params": {"city": {"type": "string", "in": "path", "pattern": "^[A-Za-z ]+$"}}})
         call(operation, {"city": "New York"})
         self.assertEqual(FakeConnection.instances[0].sent[1], "/New%20York/x")
@@ -452,7 +452,7 @@ class ResponderTests(unittest.TestCase):
                 self.assertTrue((other / "relay-keys.json").exists())
                 self.assertTrue(folder.is_dir() and not folder.is_symlink())
 
-    def submit(self, op="finance.rates_page", params=None, sealed=None, oid=None, lifetime=60, **override):
+    def submit(self, op="library.catalog_page", params=None, sealed=None, oid=None, lifetime=60, **override):
         oid = oid or str(uuid.uuid4())
         created = datetime.fromtimestamp(self.now, timezone.utc)
         body = {"schema_version": 1, "operation_id": oid, "op": op, "params": params or {}, "sealed": sealed,
@@ -469,7 +469,7 @@ class ResponderTests(unittest.TestCase):
     def test_publishes_capabilities_and_a_public_key(self):
         self.responder.answer()
         caps = json.loads((self.responder.root / "capabilities.json").read_text())
-        self.assertEqual(sorted(caps["operations"]), ["demo.forecast", "finance.rates_page"])
+        self.assertEqual(sorted(caps["operations"]), ["demo.forecast", "library.catalog_page"])
         self.assertEqual(caps["composer"], "1.6.0b1")
         self.assertTrue(caps["operations"]["demo.forecast"]["auth"])
         key = json.loads((self.responder.root / "public-key.json").read_text())
@@ -508,7 +508,7 @@ class ResponderTests(unittest.TestCase):
 
     def test_unknown_unapproved_and_malformed_requests_are_rejected(self):
         (self.declared / "operations.lock").write_text(json.dumps({"schema_version": 1, "operations": {PAGE["name"]: operation_digest(PAGE)}}))
-        unknown, _ = self.submit("finance.nothing")
+        unknown, _ = self.submit("library.nothing")
         unapproved, _ = self.submit("demo.forecast", {"lat": 1, "lon": 1})
         wrong_id, path = self.submit()
         path.write_text(json.dumps({**json.loads(path.read_text()), "operation_id": str(uuid.uuid4())}))
@@ -647,7 +647,7 @@ class ResponderTests(unittest.TestCase):
         self.responder.answer()
         self.mono += relay.PUBLISH_INTERVAL + 1
         self.responder.answer()
-        stats = json.loads((self.responder.root / "stats.json").read_text())["operations"]["finance.rates_page"]
+        stats = json.loads((self.responder.root / "stats.json").read_text())["operations"]["library.catalog_page"]
         self.assertEqual((stats["calls"], stats["ok"], stats["bytes"]), (1, 1, 5))
 
     def test_answer_never_raises(self):

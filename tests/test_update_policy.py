@@ -339,7 +339,7 @@ class ComposeMappingTests(unittest.TestCase):
                          ["worker"])
 
 
-SHARED_WITH_DB = """name: trademarks
+SHARED_WITH_DB = """name: shop
 
 x-environment:
   # Database settings
@@ -381,7 +381,7 @@ def _block(text, service):
 
 
 class SharedBlockTests(unittest.TestCase):
-    """Ledger E25: the line in x-environment recreated db, which merges it on older stacks."""
+    """The line in x-environment recreated db, which merges it on older stacks."""
 
     def setUp(self):
         self.updated = update_policy_env.transform(SHARED_WITH_DB)

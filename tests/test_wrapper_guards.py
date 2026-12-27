@@ -127,10 +127,10 @@ class WrapperGuardTests(unittest.TestCase):
     # R2-128 -----------------------------------------------------------------
     def test_a_compose_variable_set_only_in_the_shell_is_named(self):
         (self.project / ".secrets" / ".env").write_text("POSTGRES_PASSWORD=x\n")
-        result, calls = self.run_wrapper(env={"WEB_IMAGE": "debeski/archive:latest"})
+        result, calls = self.run_wrapper(env={"WEB_IMAGE": "debeski/library:latest"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("WEB_IMAGE set in this shell, not in .secrets/.env", result.stderr)
-        self.assertNotIn("debeski/archive:latest", "\n".join(calls))
+        self.assertNotIn("debeski/library:latest", "\n".join(calls))
 
     def test_a_variable_the_secrets_file_supplies_is_not_named(self):
         result, _ = self.run_wrapper(env={"WEB_IMAGE": "other"})

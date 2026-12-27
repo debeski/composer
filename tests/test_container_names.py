@@ -18,13 +18,13 @@ DOCKER_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]+")
 
 #: ``(folder, compose.yml or None, project part of the name)``, the same for the code and both wrappers.
 PROJECTS = (
-    ("decrees", None, "decrees-"),
-    ("Decrees (old) 2", None, "decreesold2-"),
+    ("shop", None, "shop-"),
+    ("Shop (old) 2", None, "shopold2-"),
     ("مشروع", None, ""),
     ("-_app", None, "app-"),
     ("a" * 60, None, "a" * 40 + "-"),
-    ("app", "name: decrees\nservices: {}\n", "decrees-"),
-    ("app", 'name: "decrees"  # the live one\r\nservices: {}\r\n', "decrees-"),
+    ("app", "name: shop\nservices: {}\n", "shop-"),
+    ("app", 'name: "shop"  # the live one\r\nservices: {}\r\n', "shop-"),
     ("app", 'name: ""  # none\nservices: {}\n', "app-"),
     ("app", "name: ${PROJECT:-x}\nservices: {}\n", "app-"),
     ("app", "services:\n  web:\n    name: web\n", "app-"),

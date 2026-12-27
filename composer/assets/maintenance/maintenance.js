@@ -74,12 +74,13 @@
     var wanted = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || "en"];
     for (var i = 0; i < wanted.length; i++) {
       var code = String(wanted[i] || "").toLowerCase().split("-")[0];
-      if (STRINGS[code]) return code;
+      if (STRINGS[code]) return { code: code, locale: String(wanted[i]) };
     }
-    return "en";
+    return { code: "en", locale: "en" };
   }
 
-  var lang = pickLanguage();
+  var picked = pickLanguage();
+  var lang = picked.code;
   var text = STRINGS[lang];
   var root = document.documentElement;
   root.lang = lang;
@@ -125,6 +126,23 @@
   function label(value) {
     var key = String(value || "maintenance");
     return text.phases[key] || key.replace(/_/g, " ");
+  }
+
+  // The visitor's own time, with the month as a word. The calendar and the digits
+  // are fixed: some Arabic locales would name another year or other digits.
+  function localTime(value) {
+    var stamp = new Date(value || NaN);
+    if (isNaN(stamp.getTime())) return "";
+    var parts = {
+      day: "numeric", month: "short", year: "numeric",
+      hour: "numeric", minute: "2-digit", second: "2-digit",
+      calendar: "gregory", numberingSystem: "latn"
+    };
+    try {
+      return stamp.toLocaleString(picked.locale, parts);
+    } catch (error) {
+      return stamp.toLocaleString(lang, parts);
+    }
   }
 
   // Update wording only while an update run is reporting progress without an
@@ -187,7 +205,8 @@
     }
     var percent = shownPercent = Math.max(shownPercent, percentByStatus[status] || 20);
     phaseEl.textContent = label(status);
-    updatedEl.textContent = doc && doc.updated_at ? text.updated + doc.updated_at : text.waiting;
+    var updated = localTime(doc.updated_at);
+    updatedEl.textContent = updated ? text.updated + updated : text.waiting;
     barEl.style.width = percent + "%";
     progressEl.setAttribute("aria-valuenow", String(percent));
     statusTextEl.textContent = text.phase + label(status);

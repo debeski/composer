@@ -14,8 +14,8 @@ from composer.agent_installer import (
 
 def _topology():
     return {
-        "web_image": "debeski/decrees:latest",
-        "version_label": "org.decrees.dlux_baked_version",
+        "web_image": "debeski/shop:latest",
+        "version_label": "org.shop.dlux_baked_version",
         "executor_networks": ["docker_proxy"],
         "agent_networks": ["egress", "docker_proxy"],
     }
@@ -32,7 +32,7 @@ def _section(block, name):
 
 class HardenedStackTests(unittest.TestCase):
     def setUp(self):
-        self.block = _hardened_stack("decrees", {"web", "celery", "db", "redis"}, _topology())
+        self.block = _hardened_stack("shop", {"web", "celery", "db", "redis"}, _topology())
 
     def test_both_roles_present_between_markers(self):
         self.assertTrue(self.block.startswith(COMPOSER_AGENT_START))
@@ -76,7 +76,7 @@ class HardenedStackTests(unittest.TestCase):
             frozenset({"web", "worker", "smtp-relay", "caddy", "ocr", "db"}): "web,worker,smtp-relay,caddy,ocr",
         }
         for services, expected in cases.items():
-            block = _hardened_stack("decrees", set(services), _topology())
+            block = _hardened_stack("shop", set(services), _topology())
             self.assertEqual(block.count(f'COMPOSER_AGENT_RESTART_SERVICES: "{expected}"'), 2, expected)
 
     def test_agent_stays_read_only_without_the_file_override(self):
@@ -91,11 +91,11 @@ class HardenedStackTests(unittest.TestCase):
 
         stripped = self.block.replace("    cap_add:\n      - DAC_OVERRIDE\n", "")
         self.assertNotIn("cap_add", stripped)
-        healed = _ensure_deployer_read_cap(stripped, "decrees")
+        healed = _ensure_deployer_read_cap(stripped, "shop")
         self.assertIn("cap_add:\n      - DAC_OVERRIDE\n", _section(healed, "composer-executor"))
         self.assertNotIn("cap_add", _section(healed, "composer-agent"))
         # Idempotent once the cap is present.
-        self.assertEqual(_ensure_deployer_read_cap(healed, "decrees"), healed)
+        self.assertEqual(_ensure_deployer_read_cap(healed, "shop"), healed)
 
     def test_retired_read_cap_is_swapped_on_every_role(self):
         from composer.agent_installer import _ensure_deployer_read_cap
@@ -106,7 +106,7 @@ class HardenedStackTests(unittest.TestCase):
         )
         self.assertIn("DAC_READ_SEARCH", _section(old, "composer-agent"))
 
-        healed = _ensure_deployer_read_cap(old, "decrees")
+        healed = _ensure_deployer_read_cap(old, "shop")
 
         self.assertEqual(healed, self.block)
 
@@ -144,12 +144,12 @@ class DropDockerProxyTests(unittest.TestCase):
 """
 
     def setUp(self):
-        self.block = _hardened_stack("decrees", {"web", "worker", "db", "redis"}, _topology())
-        self.contents = f"name: decrees\nservices:\n  web:\n    image: x\n\n{self.block}\n\nvolumes:\n  dlux_runtime:\n"
+        self.block = _hardened_stack("shop", {"web", "worker", "db", "redis"}, _topology())
+        self.contents = f"name: shop\nservices:\n  web:\n    image: x\n\n{self.block}\n\nvolumes:\n  dlux_runtime:\n"
         old = self.block.replace(COMPOSER_AGENT_START + "\n", COMPOSER_AGENT_START + "\n" + self.PROXY, 1)
         old = old.replace(
-            '    environment:\n      WEB_IMAGE: "debeski/decrees:latest"\n      COMPOSER_REGISTRY_USERNAME: "${COMPOSER_REGISTRY_USERNAME:-}"\n      COMPOSER_REGISTRY_PASSWORD: "${COMPOSER_REGISTRY_PASSWORD:-}"\n      COMPOSER_REGISTRY_HOST: "${COMPOSER_REGISTRY_HOST:-}"\n      DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"\n      COMPOSER_CONTROL_URL',
-            '    environment:\n      DOCKER_HOST: "tcp://docker-socket-proxy:2375"\n      WEB_IMAGE: "debeski/decrees:latest"\n      COMPOSER_REGISTRY_USERNAME: "${COMPOSER_REGISTRY_USERNAME:-}"\n      COMPOSER_REGISTRY_PASSWORD: "${COMPOSER_REGISTRY_PASSWORD:-}"\n      COMPOSER_REGISTRY_HOST: "${COMPOSER_REGISTRY_HOST:-}"\n      DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"\n      COMPOSER_CONTROL_URL', 1)
+            '    environment:\n      WEB_IMAGE: "debeski/shop:latest"\n      COMPOSER_REGISTRY_USERNAME: "${COMPOSER_REGISTRY_USERNAME:-}"\n      COMPOSER_REGISTRY_PASSWORD: "${COMPOSER_REGISTRY_PASSWORD:-}"\n      COMPOSER_REGISTRY_HOST: "${COMPOSER_REGISTRY_HOST:-}"\n      DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"\n      COMPOSER_CONTROL_URL',
+            '    environment:\n      DOCKER_HOST: "tcp://docker-socket-proxy:2375"\n      WEB_IMAGE: "debeski/shop:latest"\n      COMPOSER_REGISTRY_USERNAME: "${COMPOSER_REGISTRY_USERNAME:-}"\n      COMPOSER_REGISTRY_PASSWORD: "${COMPOSER_REGISTRY_PASSWORD:-}"\n      COMPOSER_REGISTRY_HOST: "${COMPOSER_REGISTRY_HOST:-}"\n      DLUX_UPDATE_POLICY: "${DLUX_UPDATE_POLICY:-all}"\n      COMPOSER_CONTROL_URL', 1)
         old = old.replace(
             "    depends_on:\n      composer-executor:",
             "    depends_on:\n      docker-socket-proxy:\n        condition: service_started\n      composer-executor:", 1)
@@ -157,25 +157,25 @@ class DropDockerProxyTests(unittest.TestCase):
         self.old = self.contents.replace(self.block, old)
 
     def test_the_proxy_its_route_and_its_dependency_go(self):
-        self.assertEqual(_drop_docker_proxy(self.old, "decrees"), self.contents)
+        self.assertEqual(_drop_docker_proxy(self.old, "shop"), self.contents)
 
     def test_the_proxy_leaves_the_exclusion_lists(self):
         listed = self.old.replace(
             'COMPOSER_EXCLUDE_SERVICES: "composer-agent,composer-executor,db,redis"',
             'COMPOSER_EXCLUDE_SERVICES: "composer-agent,composer-executor,docker-socket-proxy,db,redis"')
         self.assertEqual(listed.count("composer-executor,docker-socket-proxy,db"), 2)
-        self.assertEqual(_drop_docker_proxy(listed, "decrees"), self.contents)
+        self.assertEqual(_drop_docker_proxy(listed, "shop"), self.contents)
 
     def test_idempotent_on_a_block_without_a_proxy(self):
-        self.assertEqual(_drop_docker_proxy(self.contents, "decrees"), self.contents)
+        self.assertEqual(_drop_docker_proxy(self.contents, "shop"), self.contents)
 
     def test_a_proxy_outside_the_generated_block_is_left_alone(self):
         outside = self.contents.replace("services:\n", "services:\n" + self.PROXY, 1)
-        self.assertEqual(_drop_docker_proxy(outside, "decrees"), outside)
+        self.assertEqual(_drop_docker_proxy(outside, "shop"), outside)
 
     def test_a_legacy_agent_without_an_executor_keeps_its_proxy(self):
         legacy = self.old.replace("  composer-executor:\n", "  composer-executor-off:\n", 1)
-        self.assertEqual(_drop_docker_proxy(legacy, "decrees"), legacy)
+        self.assertEqual(_drop_docker_proxy(legacy, "shop"), legacy)
 
 
 DLUX_CHECKOUT = Path(

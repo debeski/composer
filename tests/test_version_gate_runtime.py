@@ -224,7 +224,7 @@ def _manifest_label(baked):
 
 
 class StackGateTests(unittest.TestCase):
-    """A card image update across a stack-layout change (CRM sales, 2026-11-26).
+    """A card image update across a stack-layout change.
 
     A 1.15 app on a schema-4 stack took the 1.16 image; its updater runs only in
     `worker`, which that stack lacked, so the maintenance flag stayed up.
@@ -324,7 +324,7 @@ _RESIDENT_ENV = {
 
 
 class StackGateDeployPathTests(unittest.TestCase):
-    """Owner, 2026-12-01 (option A): refuse card and agent deploys, warn the shell.
+    """An image the stack files are too old for: card and agent deploys are refused, the shell is warned.
 
     The E3b shape: schema-3 files, a running DjangoLux 1.11.0 that `check --fix`
     cannot step forward, and an image labelled schema 5. The operator's way out

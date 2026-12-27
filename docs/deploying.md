@@ -463,7 +463,7 @@ healthy. The run fails, naming the service and its last log lines, when:
 
 The failure also names the likely cause when the service's last log lines or exit
 code show one: a Python module missing from the image (a service left over from an
-older release, such as `celery` after Decrees 2.2), another CPU architecture, a
+older release, such as `celery` after a move to DjangoLux 1.16), another CPU architecture, a
 missing command, a port already in use, an unreachable database or Redis, a schema
 that does not match the code, incomplete settings, a permission problem, or exit 137
 (out of memory). It ends with the next steps: `./start.sh logs SERVICE`, and adding

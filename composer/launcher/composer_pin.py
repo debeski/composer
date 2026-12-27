@@ -180,8 +180,8 @@ class ComposerPinMixin:
     def restore_resident_pin(self) -> str:
         """Point the generated block back at ``.composer-image`` when a shipped file moved it (E26).
 
-        A deploy that writes the project's ``compose.yml`` from a repository
-        (Eldorado's ``deploy-prod``) brings back the block's channel tag, and
+        A deploy job that writes the project's ``compose.yml`` from a
+        repository brings back the block's channel tag, and
         ``up`` would recreate the resident pair on it. The pin is the image the
         last verified update chose, so it is restored offline, without asking,
         before anything is pulled or recreated: the same rewrite as

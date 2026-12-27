@@ -26,11 +26,11 @@ from composer.launcher import DockerComposeLauncher
 def _labels(app, dlux):
     return {
         "org.opencontainers.image.version": app,
-        "org.archive.dlux_baked_version": dlux,
+        "org.library.dlux_baked_version": dlux,
     }
 
 
-TARGET = "debeski/archive:latest"
+TARGET = "debeski/library:latest"
 OLD = _labels("1.6.3", "1.16.3")
 NEW = _labels("1.6.3", "1.17.0b2")
 CONFIG = {
@@ -45,11 +45,11 @@ CONFIG = {
 }
 #: What DjangoLux 1.16.3 ships, and what 1.17.0b2 added (dlux.0031, 0032).
 OLD_KNOWN = {"dlux": [f"00{n:02d}_x" for n in range(1, 31)], "auth": ["0001_initial", "0012_alter"],
-             "archive": ["0001_initial", "0002_more"]}
+             "library": ["0001_initial", "0002_more"]}
 NEW_EXTRA = [("dlux", "0031_background_jobs"), ("dlux", "0032_singleton_cache_revision")]
 
 
-def scan_output(known, project=("archive",), manifest=None):
+def scan_output(known, project=("library",), manifest=None):
     groups = [{"root": "/app", "kind": "project", "known": {k: v for k, v in known.items() if k in project},
                "manifest": None},
               {"root": "/usr/lib/site-packages", "kind": "package",
@@ -132,7 +132,7 @@ class MigrationComparisonTests(GuardHarness, unittest.TestCase):
     def test_a_restore_into_a_new_volume_is_refused(self):
         # The record names the old volume: a host move / DR restore.
         downgrade_guard.write_record(
-            downgrade_guard.label_versions(NEW), "debeski/archive:overlay", replace=False,
+            downgrade_guard.label_versions(NEW), "debeski/library:overlay", replace=False,
             database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:27:28Z"},
         )
         ok, message = self.launcher.downgrade_guard()
@@ -165,7 +165,7 @@ class MigrationComparisonTests(GuardHarness, unittest.TestCase):
         self.launcher.force = True
         ok, message = self.launcher.downgrade_guard()
         self.assertTrue(ok)
-        self.assertTrue(message.startswith("--force: Deploying debeski/archive:latest"))
+        self.assertTrue(message.startswith("--force: Deploying debeski/library:latest"))
 
     def test_a_database_the_target_knows_passes(self):
         self.applied -= set(NEW_EXTRA)
@@ -173,7 +173,7 @@ class MigrationComparisonTests(GuardHarness, unittest.TestCase):
 
     def refused_over_a_newer_record(self):
         downgrade_guard.write_record(
-            downgrade_guard.label_versions(NEW), "debeski/archive:next", replace=False,
+            downgrade_guard.label_versions(NEW), "debeski/library:next", replace=False,
             database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
         )
         ok, message = self.launcher.downgrade_guard()
@@ -263,13 +263,13 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.images["debeski/archive:overlay"] = NEW
-        self.image_scans["debeski/archive:overlay"] = scan_output(
+        self.images["debeski/library:overlay"] = NEW
+        self.image_scans["debeski/library:overlay"] = scan_output(
             {**OLD_KNOWN, "dlux": OLD_KNOWN["dlux"] + ["0031_background_jobs", "0032_singleton_cache_revision"]},
             manifest={"version": "1.17.0b2", "rollback_compatible": True},
         )
         downgrade_guard.write_record(
-            downgrade_guard.label_versions(NEW), "debeski/archive:overlay", replace=False,
+            downgrade_guard.label_versions(NEW), "debeski/library:overlay", replace=False,
             database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
         )
 
@@ -282,23 +282,23 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
         self.assertIn("“Ignore database version mismatch”", self.output())
 
     def test_a_release_that_does_not_declare_it_is_refused(self):
-        self.image_scans["debeski/archive:overlay"] = self.image_scans["debeski/archive:overlay"].replace(
+        self.image_scans["debeski/library:overlay"] = self.image_scans["debeski/library:overlay"].replace(
             '"rollback_compatible": true', '"rollback_compatible": false')
         ok, message = self.launcher.downgrade_guard()
         self.assertFalse(ok)
         self.assertIn("DjangoLux 1.17.0b2 does not declare migrations.rollback_compatible", message)
 
     def test_a_release_being_left_that_cannot_be_read_is_refused(self):
-        del self.images["debeski/archive:overlay"]
+        del self.images["debeski/library:overlay"]
         ok, message = self.launcher.downgrade_guard()
         self.assertFalse(ok)
         self.assertIn("1.17.0b2", message)
 
     def test_the_project_apps_own_migrations_are_never_covered(self):
-        self.applied.add(("archive", "0003_newer"))
+        self.applied.add(("library", "0003_newer"))
         ok, message = self.launcher.downgrade_guard()
         self.assertFalse(ok)
-        self.assertIn("the project's own app archive is among them", message)
+        self.assertIn("the project's own app library is among them", message)
 
     def test_an_older_app_version_is_never_covered(self):
         self.images[TARGET] = _labels("1.6.2", "1.16.3")
@@ -331,9 +331,9 @@ class RollbackRuleTests(GuardHarness, unittest.TestCase):
 
     def test_an_update_that_was_rolled_back_by_itself_counts(self):
         """It lies in failed/, and its migrations stay in the database."""
-        self.images.pop("debeski/archive:overlay")
+        self.images.pop("debeski/library:overlay")
         downgrade_guard.write_record(
-            downgrade_guard.label_versions(OLD), "debeski/archive:old", replace=True,
+            downgrade_guard.label_versions(OLD), "debeski/library:old", replace=True,
             database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
         )
         self.launcher.runtime_state = lambda volume: {
@@ -409,7 +409,7 @@ class ActiveRuntimeReleaseTests(GuardHarness, unittest.TestCase):
         super().setUp()
         self.applied = {(app, name) for app, names in OLD_KNOWN.items() for name in names}
         downgrade_guard.write_record(
-            {"app": "1.6.3", "dlux": "1.17.2b1"}, "debeski/archive:candidate", replace=False,
+            {"app": "1.6.3", "dlux": "1.17.2b1"}, "debeski/library:candidate", replace=False,
             database={"volume": "stack_postgres_data", "created_at": "2026-11-27T09:36:32Z"},
         )
         self.runtime = {"active": "1.17.4b2", "floor": "1.16.0b1"}
@@ -496,14 +496,14 @@ class MigrationsScriptTests(unittest.TestCase):
 
     def test_the_working_directory_is_the_project(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self._tree(Path(tmp), "archive", ["0001_initial"])
+            self._tree(Path(tmp), "library", ["0001_initial"])
             out = subprocess.run(
                 [sys.executable, "-I", "-c", downgrade_guard.MIGRATIONS_SCRIPT],
                 capture_output=True, text=True, check=True, cwd=tmp,
             ).stdout
         known, project = downgrade_guard.merged_known(downgrade_guard.parse_scan(out))
-        self.assertEqual(known["archive"], {"0001_initial"})
-        self.assertIn("archive", project)
+        self.assertEqual(known["library"], {"0001_initial"})
+        self.assertIn("library", project)
 
     def test_applied_rows_parse(self):
         self.assertEqual(
